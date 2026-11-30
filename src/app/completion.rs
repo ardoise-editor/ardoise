@@ -1733,7 +1733,7 @@ mod tests {
             snippets: Vec::new(),
             ..Config::default()
         });
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         let _ = app.update(Message::TabRead(Ok(Loaded {
             path: path.clone(),
             text: text.to_string(),

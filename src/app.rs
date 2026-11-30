@@ -56,11 +56,30 @@ impl RefList {
     }
 }
 
-/// The language servers that can be run, and the ones that can be removed.
+/// The language servers that can be run, the ones that can be removed, and
+/// the languages with settings of their own that have a server.
 pub type Servers = (
     std::collections::HashSet<&'static str>,
     std::collections::HashSet<&'static str>,
+    std::collections::HashSet<&'static str>,
 );
+
+/// Looks for the language servers, off the interface thread.
+fn check_servers() -> Task<Message> {
+    Task::perform(
+        async {
+            tokio::task::spawn_blocking(|| {
+                (
+                    crate::lsp_install::ready(),
+                    crate::lsp_install::removable(),
+                    crate::lsp_install::languages(),
+                )
+            })
+            .await
+        },
+        |servers| Message::ServersChecked(servers.unwrap_or_default()),
+    )
+}
 
 /// What the Git shortcuts ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -240,6 +259,9 @@ pub enum Message {
     /// The tab the save was started from, and the path + exact text written.
     FileSaved(Option<PathBuf>, Result<(PathBuf, String), String>),
     NewFile,
+    /// A new untitled file of a kind: its extension gives its language and
+    /// the name offered when it is saved.
+    NewFileOfKind(&'static str),
     CloseFile,
     /// Closes every tab but this one (none: all of them).
     CloseTabs(Option<PathBuf>),
@@ -1080,7 +1102,7 @@ enum PreviewDoc {
 }
 
 impl ArdoiseApp {
-    /// An app with one empty untitled tab, reading nothing from disk.
+    /// An app without any tab, reading nothing from disk.
     fn blank(config: Config) -> Self {
         crate::trust::set_all(&config.trusted_folders);
         crate::lsp::set_completion_options(&config.completion_options);
@@ -1179,7 +1201,7 @@ impl ArdoiseApp {
             status_is_error: false,
             format_error: None,
             show_error_panel: false,
-            untitled_counter: 1,
+            untitled_counter: 0,
             file_cache: HashMap::new(),
             overlay: ActiveOverlay::None,
             goto_line_input: String::new(),
@@ -1306,7 +1328,13 @@ impl ArdoiseApp {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
-        let task = self.update_message(message);
+        let had_preferences = self.show_preferences;
+        let mut task = self.update_message(message);
+        // However they were opened, the Preferences (and their search) show
+        // what depends on the servers installed.
+        if self.show_preferences && !had_preferences {
+            task = Task::batch([task, check_servers()]);
+        }
         self.plugins_follow_settings();
         self.plugins_follow_active();
         self.plugins_follow_workspace();
@@ -1675,7 +1703,7 @@ impl ArdoiseApp {
         let editor_with_context = self.with_split(editor_with_context, dark);
 
         // The search card floats over the top-right corner of the editor.
-        let body: Element<'_, Message> = if self.show_search {
+        let body: Element<'_, Message> = if self.show_search && !self.no_tab() {
             crate::floating::top_right(
                 editor_with_context,
                 self.search.view(dark),
@@ -1702,6 +1730,7 @@ impl ArdoiseApp {
         );
         let selection_info = self.selection_info.clone();
         let status_bar = crate::editor::statusbar::view(crate::editor::statusbar::Info {
+            has_tab: !self.no_tab(),
             status: &self.status_message,
             is_error: self.status_is_error,
             offer: self.status_offer(),
@@ -1781,11 +1810,13 @@ impl ArdoiseApp {
         };
 
         // The editor panel: toolbar, (formatting banner), body, (errors), status.
-        let mut panel = column![
-            self.tab_bar(dark),
-            self.toolbar_view(preview_kind, view_mode, dark),
-            rule(dark)
-        ];
+        let mut panel = column![];
+        if !self.no_tab() {
+            panel = panel
+                .push(self.tab_bar(dark))
+                .push(self.toolbar_view(preview_kind, view_mode, dark))
+                .push(rule(dark));
+        }
         if self.is_formatting {
             panel = panel.push(
                 container(
@@ -2471,17 +2502,8 @@ impl ArdoiseApp {
                 }
                 Task::none()
             }
-            Message::NewFile => {
-                self.stash_current();
-                self.untitled_counter += 1;
-                let path = untitled_path(self.untitled_counter);
-                let mut blank = CachedBuffer::blank();
-                // Stored as the settings say (encoding, line ending).
-                blank.format = self.config.new_file_format();
-                self.load_buffer(path, blank);
-                self.set_status(t!("status.new_file"), false);
-                Task::none()
-            }
+            Message::NewFile => self.new_file(None),
+            Message::NewFileOfKind(extension) => self.new_file(Some(extension)),
             Message::OpenFile => Task::perform(open_file(), Message::FileOpened),
             Message::FileOpened(result) => {
                 match result {
@@ -4123,15 +4145,7 @@ impl ArdoiseApp {
                     self.config_dirty = true;
                 }
                 if servers_page {
-                    return Task::perform(
-                        async {
-                            tokio::task::spawn_blocking(|| {
-                                (crate::lsp_install::ready(), crate::lsp_install::removable())
-                            })
-                            .await
-                        },
-                        |servers| Message::ServersChecked(servers.unwrap_or_default()),
-                    );
+                    return check_servers();
                 }
                 Task::none()
             }
@@ -5148,6 +5162,7 @@ impl ArdoiseApp {
                         self.servers.ready.insert(binary);
                         self.servers.removable.insert(binary);
                         self.set_status(t!("status.server_installed", name = binary), false);
+                        return check_servers();
                     }
                     Err(error) => {
                         self.set_status(
@@ -5158,7 +5173,8 @@ impl ArdoiseApp {
                 }
                 Task::none()
             }
-            Message::ServersChecked((ready, removable)) => {
+            Message::ServersChecked((ready, removable, languages)) => {
+                self.servers.languages = languages;
                 self.servers.ready = ready;
                 self.servers.removable = removable;
                 Task::none()
@@ -5178,6 +5194,7 @@ impl ArdoiseApp {
                         self.servers.ready.remove(binary);
                         self.servers.removable.remove(binary);
                         self.set_status(t!("status.server_uninstalled", name = binary), false);
+                        return check_servers();
                     }
                     Err(error) => {
                         let (name, why) = (binary, error);
@@ -7282,9 +7299,8 @@ impl ArdoiseApp {
         command
     }
 
-    /// The editor is never left without a tab: when the last one is closed, a
-    /// blank untitled one takes its place (text typed with nowhere to live
-    /// would be lost).
+    /// Shows a tab if one is left. Without any, the editor stays empty:
+    /// nothing is created in its place.
     fn ensure_tab(&mut self) -> Task<Message> {
         if self.current_file.is_some() {
             return Task::none();
@@ -7292,8 +7308,9 @@ impl ArdoiseApp {
         if let Some(first) = self.sidebar.files().first().cloned() {
             return self.activate(first);
         }
-        self.untitled_counter = 1;
-        self.load_buffer(untitled_path(1), CachedBuffer::blank());
+        self.untitled_counter = 0;
+        self.split = None;
+        self.show_search = false;
         Task::none()
     }
 
@@ -7523,7 +7540,11 @@ impl ArdoiseApp {
                 };
                 self.stash_current();
                 self.untitled_counter += 1;
-                let reopened = untitled_path(self.untitled_counter);
+                let mut reopened = untitled_path(self.untitled_counter);
+                if let Some(extension) = path.extension() {
+                    reopened.as_mut_os_string().push(".");
+                    reopened.as_mut_os_string().push(extension);
+                }
                 let buffer = CachedBuffer {
                     content: Some(crate::code_editor::Content::with_text(&text)),
                     dirty: true,
@@ -7601,6 +7622,35 @@ impl ArdoiseApp {
             );
             self.enforce_undo_budget();
         }
+    }
+
+    /// Opens an empty untitled tab, of the kind of `extension` if any.
+    fn new_file(&mut self, extension: Option<&str>) -> Task<Message> {
+        self.stash_current();
+        self.untitled_counter += 1;
+        let mut path = untitled_path(self.untitled_counter);
+        if let Some(extension) = extension {
+            path.as_mut_os_string().push(format!(".{extension}"));
+        }
+        let mut blank = CachedBuffer::blank();
+        // Stored as the settings say (encoding, line ending).
+        blank.format = self.config.new_file_format();
+        self.load_buffer(path, blank);
+        self.set_status(t!("status.new_file"), false);
+        Task::none()
+    }
+
+    /// For the tests that need a text to work on: one empty untitled tab.
+    #[cfg(test)]
+    fn start_untitled(&mut self) {
+        let _ = self.restore_session(crate::session::Session::default());
+        self.untitled_counter = 1;
+        self.load_buffer(untitled_path(1), CachedBuffer::blank());
+    }
+
+    /// No tab at all: the editor gives way to what opens one.
+    fn no_tab(&self) -> bool {
+        self.current_file.is_none() && self.sidebar.files().is_empty()
     }
 
     /// Puts a buffer in the editor and makes it the current tab.
@@ -8150,6 +8200,9 @@ impl ArdoiseApp {
 
     /// Opens the "Save as" dialog; the chosen path comes back as `SaveAsChosen`.
     fn start_save_as(&self, origin: Option<PathBuf>) -> Task<Message> {
+        if origin.is_none() {
+            return Task::none();
+        }
         let suggestion = origin.clone().filter(|p| !is_untitled(p));
         let name = origin.as_deref().map(file_label);
         Task::perform(pick_save_path(suggestion, name), move |result| {
@@ -8306,6 +8359,9 @@ impl ArdoiseApp {
         mode: ViewMode,
         dark: bool,
     ) -> Element<'_, Message> {
+        if self.no_tab() {
+            return self.empty_view(dark);
+        }
         if let Some(tab) = self
             .current_file
             .as_ref()

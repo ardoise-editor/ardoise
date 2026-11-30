@@ -147,6 +147,20 @@ pub fn ready() -> HashSet<&'static str> {
         .collect()
 }
 
+/// The languages with completion settings of their own (the family in the
+/// key of a setting, and an extension of the language).
+const WITH_SETTINGS: &[(&str, &str)] = &[("typescript", "ts"), ("rust", "rs"), ("python", "py")];
+
+/// Of those, the ones that have a server that can be run, whichever it is
+/// (blocking, like [`ready`]).
+pub fn languages() -> HashSet<&'static str> {
+    WITH_SETTINGS
+        .iter()
+        .filter(|(_, extension)| crate::lsp::installed(extension))
+        .map(|(family, _)| *family)
+        .collect()
+}
+
 /// The server worth offering for a file of this extension: one that can be
 /// installed from here, while no server for the language can be run.
 pub fn offer_for(extension: &str) -> Option<&'static ServerInfo> {

@@ -1023,12 +1023,8 @@ impl ArdoiseApp {
         }
 
         if self.sidebar.files().is_empty() {
-            // First launch (or nothing restorable): a blank untitled file
-            let path = untitled_path(1);
-            self.sidebar.add_file(path.clone());
-            self.current_file = Some(path);
-            self.untitled_counter = 1;
-            self.saved_fp = Some(fingerprint(""));
+            // First launch (or nothing restorable): no file is made up
+            self.untitled_counter = 0;
             return Task::none();
         }
 
@@ -1190,6 +1186,42 @@ impl ArdoiseApp {
         .height(Length::Fill)
         .style(se_theme::panel(dark))
         .into()
+    }
+
+    /// In place of the editor when no tab is open: a card with what opens
+    /// one.
+    pub(super) fn empty_view(&self, dark: bool) -> Element<'_, Message> {
+        let action = |label: String, message: Message| {
+            button(
+                text(label)
+                    .size(13)
+                    .width(Length::Fill)
+                    .align_x(Alignment::Center),
+            )
+            .padding([9, 14])
+            .width(Length::Fill)
+            .on_press(message)
+            .style((se_theme::GhostButton { dark, active: true }).style())
+        };
+        let card = container(
+            column![
+                text(t!("empty.title").to_string())
+                    .size(15)
+                    .font(se_theme::UI_SEMIBOLD),
+                action(t!("empty.new_file").to_string(), Message::NewFile),
+                action(t!("empty.open_file").to_string(), Message::OpenFile),
+                action(t!("menu.file_add_project").to_string(), Message::AddProject),
+            ]
+            .spacing(10)
+            .align_x(Alignment::Center),
+        )
+        .padding(24)
+        .width(320)
+        .style(se_theme::card(dark));
+        container(card)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .into()
     }
 
     /// The open files as tabs above the editor.

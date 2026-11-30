@@ -478,7 +478,7 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("src")).unwrap();
         std::fs::write(dir.path().join("src/main.rs"), "fn main() {}\n").unwrap();
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         let _ = app.update(Message::ProjectPicked(Some(dir.path().to_path_buf())));
         (app, dir)
     }

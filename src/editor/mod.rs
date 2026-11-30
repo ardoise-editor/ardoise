@@ -577,6 +577,8 @@ pub mod statusbar {
 
     /// What the status bar shows.
     pub struct Info<'a> {
+        /// A tab is open: without one, only the message shows.
+        pub has_tab: bool,
         pub status: &'a str,
         pub is_error: bool,
         pub dark: bool,
@@ -737,19 +739,21 @@ pub mod statusbar {
         if let Some(bytes) = info.file_size {
             right = right.push(text(size_label(bytes)).size(11.5).color(muted));
         }
-        right = right
-            .push(
-                text(t!("status.cursor", line = line + 1, col = col + 1).to_string())
-                    .size(11.5)
-                    .color(muted),
-            )
-            .push(choice(indent, crate::app::TextOption::Indent))
-            .push(choice(info.line_ending, crate::app::TextOption::LineEnding))
-            .push(choice(
-                info.encoding.to_string(),
-                crate::app::TextOption::Encoding,
-            ))
-            .push(text(lang_label).size(11.5).color(p.text));
+        if info.has_tab {
+            right = right
+                .push(
+                    text(t!("status.cursor", line = line + 1, col = col + 1).to_string())
+                        .size(11.5)
+                        .color(muted),
+                )
+                .push(choice(indent, crate::app::TextOption::Indent))
+                .push(choice(info.line_ending, crate::app::TextOption::LineEnding))
+                .push(choice(
+                    info.encoding.to_string(),
+                    crate::app::TextOption::Encoding,
+                ))
+                .push(text(lang_label).size(11.5).color(p.text));
+        }
 
         let message: Element<'a, Message> = match info.offer {
             Some((message, label, action)) => row![

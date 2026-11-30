@@ -13,6 +13,7 @@ use crate::preferences::PreferencesMessage;
 /// The submenus that can be open (one at a time, beside their menu).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SubMenu {
+    FileNew,
     Recents,
     ViewPanel,
     ViewSplit,
@@ -148,6 +149,45 @@ pub fn entries(menu: TopMenu, state: &MenuState, native: bool) -> Vec<Entry> {
     }
 }
 
+/// The kinds of file "New" offers, by extension, with the name of each.
+const NEW_FILE_KINDS: &[(&str, &str)] = &[
+    ("md", "Markdown"),
+    ("json", "JSON"),
+    ("yaml", "YAML"),
+    ("toml", "TOML"),
+    ("xml", "XML"),
+    ("html", "HTML"),
+    ("css", "CSS"),
+    ("js", "JavaScript"),
+    ("ts", "TypeScript"),
+    ("py", "Python"),
+    ("rs", "Rust"),
+    ("php", "PHP"),
+    ("sh", "Shell"),
+    ("sql", "SQL"),
+];
+
+/// What "New" offers: a file without an extension, or one of a kind.
+fn new_file_entries(shortcut: &ShortcutConfig) -> Vec<Entry> {
+    let mut entries = vec![
+        item(t!("menu.file_new_blank"), Some(shortcut), Message::NewFile),
+        Entry::Separator,
+        item(
+            format!("{} (.txt)", t!("status.plain_text")),
+            None,
+            Message::NewFileOfKind("txt"),
+        ),
+    ];
+    entries.extend(NEW_FILE_KINDS.iter().map(|&(extension, name)| {
+        item(
+            format!("{name} (.{extension})"),
+            None,
+            Message::NewFileOfKind(extension),
+        )
+    }));
+    entries
+}
+
 fn file(state: &MenuState, native: bool) -> Vec<Entry> {
     let sh = &state.config.shortcuts;
     let ed = state.editor;
@@ -169,7 +209,11 @@ fn file(state: &MenuState, native: bool) -> Vec<Entry> {
         Message::ClearRecents,
     ));
     let mut entries = vec![
-        item(t!("menu.file_new"), Some(&sh.new_file), Message::NewFile),
+        sub(
+            SubMenu::FileNew,
+            t!("menu.file_new_sub"),
+            new_file_entries(&sh.new_file),
+        ),
         item(t!("menu.file_open"), Some(&sh.open_file), Message::OpenFile),
         item(t!("menu.file_add_project"), None, Message::AddProject),
         item_if(
@@ -901,7 +945,7 @@ mod tests {
             );
         }
         // What always works stays on.
-        for key in ["menu.file_new", "menu.file_open", "menu.edit_find"] {
+        for key in ["menu.file_new_blank", "menu.file_open", "menu.edit_find"] {
             assert_eq!(is_on(&shown, &t!(key)), Some(true), "{key}");
         }
         // Each wakes up with what it needs.
@@ -1040,6 +1084,30 @@ mod tests {
         assert!(!on(&split));
         split.split = true;
         assert!(on(&split));
+    }
+
+    #[test]
+    fn new_offers_a_file_without_an_extension_or_of_a_kind() {
+        let config = Config::default();
+        let file = entries(TopMenu::File, &state(&config), false);
+        let new = submenu(&file, SubMenu::FileNew);
+        let shown = labels(new);
+        assert_eq!(shown[0], t!("menu.file_new_blank"));
+        assert!(shown.contains(&"Markdown (.md)".to_string()));
+        // Every kind offered is a language the editor knows, or plain text.
+        for entry in new {
+            if let Entry::Item {
+                message: Message::NewFileOfKind(extension),
+                ..
+            } = entry
+            {
+                let path = PathBuf::from(format!("a.{extension}"));
+                assert!(
+                    *extension == "txt" || crate::editor::detect_language(&path, "").is_some(),
+                    "{extension}"
+                );
+            }
+        }
     }
 
     #[test]

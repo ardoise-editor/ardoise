@@ -1,5 +1,15 @@
 # Journal des modifications
 
+## [2.12.0] - 2026-11-30
+
+### Ajouté
+- Fichier › Nouveau est un sous-menu : un fichier sans extension (Ctrl+N), ou d’un type (texte, Markdown, JSON, Python, Rust…), avec sa coloration et son extension proposée à l’enregistrement.
+- Sans fichier ouvert, un cadre propose d’ajouter un fichier, d’en ouvrir un ou d’ajouter un dossier au projet.
+
+### Modifié
+- Plus aucun fichier « Sans titre 1 » n’est créé, au démarrage ou à la fermeture du dernier onglet.
+- Les réglages de complétion de TypeScript / JavaScript, Rust et Python ne s’affichent qu’une fois leur serveur de langage installé.
+
 ## [2.11.0] - 2026-11-26
 
 ### Ajouté

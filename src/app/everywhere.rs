@@ -1988,7 +1988,7 @@ mod tests {
 
     fn app_on(dir: &Path) -> ArdoiseApp {
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         let _ = app.update(Message::ProjectPicked(Some(dir.to_path_buf())));
         app
     }

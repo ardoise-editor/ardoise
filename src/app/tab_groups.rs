@@ -467,7 +467,7 @@ mod tests {
         let path = dir.path().join("a.rs");
         std::fs::write(&path, "").unwrap();
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         let root = Some(dir.path().to_path_buf());
         let _ = app.update(Message::TabGroupToggle(root.clone()));
         assert!(app.folded_tabs.contains(&root));
@@ -485,7 +485,7 @@ mod tests {
     fn two_projects() -> (tempfile::TempDir, tempfile::TempDir, ArdoiseApp) {
         let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         for dir in [a.path(), b.path()] {
             let _ = app.update(Message::ProjectPicked(Some(dir.to_path_buf())));
             let path = dir.join("main.rs");
@@ -552,7 +552,7 @@ mod tests {
         };
         let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         for dir in [a.path(), b.path()] {
             let _ = app.update(Message::ProjectPicked(Some(dir.to_path_buf())));
             std::fs::write(dir.join("main.rs"), "fn main() {}\n").unwrap();

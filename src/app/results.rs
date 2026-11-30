@@ -779,7 +779,7 @@ mod tests {
 
     fn app() -> ArdoiseApp {
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         app
     }
 

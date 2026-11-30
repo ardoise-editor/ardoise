@@ -176,6 +176,9 @@ const LOCALES: [LocaleChoice; 2] = [
 pub struct ServerStatus {
     /// Programs of the language servers that can be run.
     pub ready: std::collections::HashSet<&'static str>,
+    /// The languages with completion settings that have a server
+    /// (`typescript`, `rust`, `python`).
+    pub languages: std::collections::HashSet<&'static str>,
     /// Of those, the ones Ardoise installed and can remove.
     pub removable: std::collections::HashSet<&'static str>,
     /// Programs being installed.
@@ -564,6 +567,7 @@ impl PreferencesState {
                 dark,
                 plugins: plugin_state,
                 spell_choices,
+                languages: &servers.languages,
             },
         );
         let searching = !self.settings_filter.trim().is_empty();
@@ -1523,6 +1527,7 @@ mod tests {
                 dark: true,
                 plugins,
                 spell_choices: &["en_US".to_string(), "fr_FR".to_string()],
+                languages: &Default::default(),
             },
         )
     }
@@ -1580,6 +1585,41 @@ mod tests {
             .iter()
             .filter(|s| s.group == Group::Display)
             .all(|s| s.label != t!("prefs.high_contrast")));
+    }
+
+    #[test]
+    fn the_settings_of_a_language_show_only_once_its_server_is_installed() {
+        let config = Config::default();
+        let state = PreferencesState::from_config(&config);
+        let plugins = crate::plugins::Plugins::default();
+        let shown = |installed: &[&'static str]| -> Vec<String> {
+            let languages = installed.iter().copied().collect();
+            groups::all(
+                &state,
+                &groups::Context {
+                    config: &config,
+                    dark: true,
+                    plugins: &plugins,
+                    spell_choices: &[],
+                    languages: &languages,
+                },
+            )
+            .into_iter()
+            .filter(|s| s.group == Group::Completion)
+            .map(|s| s.label)
+            .collect()
+        };
+        // Nothing installed: only what is for every language.
+        let general = [
+            t!("prefs.completion").to_string(),
+            t!("prefs.completion_auto").to_string(),
+        ];
+        assert_eq!(shown(&[]), general);
+        let rust = shown(&["rust"]);
+        assert_eq!(rust.len(), 5);
+        assert!(rust.contains(&t!("prefs.completion_rust_postfix").to_string()));
+        assert!(!rust.contains(&t!("prefs.completion_python_imports").to_string()));
+        assert_eq!(shown(&["typescript", "rust", "python"]).len(), 7);
     }
 
     #[test]
