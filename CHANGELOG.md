@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.14.0] - 2026-11-30
+
+### Added
+- Copy the path (file tree and tabs) is a submenu of what can be copied, each with its value: the absolute path, the name, the path from the project or the repository root, and the GitHub or GitLab address.
+- File › New in the project…: a file made in an open project and opened at once. With several projects, the card lists them, the one of the file in front picked; the name may start with folders (`src/utils.py`).
+
 ## [2.13.0] - 2026-11-30
 
 ### Added

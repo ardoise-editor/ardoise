@@ -1,5 +1,11 @@
 # Journal des modifications
 
+## [2.14.0] - 2026-11-30
+
+### Ajouté
+- Copier le chemin (arborescence et onglets) est un sous-menu de ce qui peut être copié, avec la valeur de chacun : le chemin absolu, le nom, le chemin depuis la racine du projet ou du dépôt, et l’adresse GitHub ou GitLab.
+- Fichier › Nouveau dans le projet… : un fichier créé dans un projet ouvert, puis ouvert aussitôt. Avec plusieurs projets, la fenêtre les liste, celui du fichier actif présélectionné ; le nom peut commencer par des dossiers (`src/utils.py`).
+
 ## [2.13.0] - 2026-11-30
 
 ### Ajouté

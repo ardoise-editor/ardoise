@@ -51,6 +51,7 @@ mod scratch;
 mod search;
 mod session;
 mod sidebar;
+mod submenu;
 mod tab_strip;
 mod tabs;
 mod text_ops;

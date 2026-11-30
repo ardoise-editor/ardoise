@@ -169,6 +169,7 @@ impl SidebarState {
         tree_view: (f32, f32),
         width: f32,
         plugin_menus: std::sync::Arc<Vec<crate::plugins::MenuItem>>,
+        copy_menu: Option<std::sync::Arc<crate::app::copy_path::CopyMenu>>,
     ) -> Element<'a, Message> {
         let lbl_close = t!("sidebar.close").to_string();
         let lbl_close_others = t!("menu.file_close_others").to_string();
@@ -451,6 +452,7 @@ impl SidebarState {
                         tree_view,
                         dark,
                         &plugin_menus,
+                        &copy_menu,
                     ))
                     .id(tree_id())
                     .on_scroll(|v| Message::TreeScrolled(v.absolute_offset().y, v.bounds().height))
@@ -601,7 +603,6 @@ struct ProjectMenuLabels {
     bookmark: String,
     delete: String,
     rename: String,
-    copy: String,
     hide_ignored: String,
     duplicate: String,
     terminal: String,
@@ -626,7 +627,6 @@ impl ProjectMenuLabels {
             },
             delete: t!("sidebar.delete").to_string(),
             rename: t!("sidebar.rename").to_string(),
-            copy: t!("sidebar.copy_path").to_string(),
             duplicate: t!("sidebar.duplicate").to_string(),
             terminal: t!("sidebar.open_terminal").to_string(),
             reveal: t!("sidebar.reveal").to_string(),
@@ -651,6 +651,7 @@ fn project_tree<'a>(
     tree_view: (f32, f32),
     dark: bool,
     plugin_menus: &std::sync::Arc<Vec<crate::plugins::MenuItem>>,
+    copy_menu: &Option<std::sync::Arc<crate::app::copy_path::CopyMenu>>,
 ) -> Element<'a, Message> {
     let p = theme::palette(dark);
     // Only the lines in view (and a few around them) become widgets: a tree
@@ -753,7 +754,9 @@ fn project_tree<'a>(
             let hide_ignored = projects.hide_ignored;
             let menu_path = path.clone();
             let plugin_menus = plugin_menus.clone();
-            let with_menu = crate::pointer_area::context_menu(entry, move || {
+            let copy_menu = copy_menu.clone();
+            let opened = Message::CopySubmenu(None);
+            let with_menu = crate::submenu::context_menu(entry, opened, move || {
                 // Built when the menu opens, not for every line of every view.
                 let lbl = ProjectMenuLabels::new(bookmarked, hide_ignored);
                 let item = |label: String, msg: Message| -> Element<'static, Message> {
@@ -808,7 +811,8 @@ fn project_tree<'a>(
                         Message::ToggleFileBookmark(menu_path.clone()),
                     ));
                 }
-                entries.push(item(lbl.copy.clone(), Message::CopyPath(menu_path.clone())));
+                let copy_at = entries.len();
+                entries.push(crate::app::copy_path::entry(dark, &menu_path, 196.0));
                 entries.push(item(
                     lbl.reveal.clone(),
                     Message::RevealInFileManager(menu_path.clone()),
@@ -846,9 +850,20 @@ fn project_tree<'a>(
                 for m in plugin_menus.iter().filter(|m| m.menu == kind) {
                     entries.push(item(m.label.clone(), m.message(&menu_path)));
                 }
-                container(column(entries).spacing(1).padding(6))
-                    .style(theme::card(dark))
-                    .into()
+                let entries = entries.into_iter().enumerate().map(|(i, entry)| {
+                    if i == copy_at {
+                        entry
+                    } else {
+                        crate::app::copy_path::other_entry(entry)
+                    }
+                });
+                crate::submenu::Menu {
+                    card: container(column(entries).spacing(1).padding(6))
+                        .style(theme::card(dark))
+                        .into(),
+                    entry: copy_at,
+                    submenu: crate::app::copy_path::submenu(dark, copy_menu.as_deref(), &menu_path),
+                }
             });
             iced::widget::tooltip(
                 with_menu,
