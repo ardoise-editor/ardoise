@@ -72,11 +72,14 @@ right-click the app and choose **Open**, or run:
 xattr -dr com.apple.quarantine /Applications/Ardoise.app
 ```
 
-**Uninstall:**
+**Uninstall completely** (close Ardoise Editor first). This also deletes the settings, session (**including the text of unsaved files**), plugins and their data, language servers and the plugins' passwords in the keychain. A scratch folder you chose yourself is left alone. To keep your data, only run the command that removes the application.
 ```bash
-brew uninstall --cask ardoise
-# also drop your settings:
 brew uninstall --zap --cask ardoise
+rm -rf "$HOME/Library/Application Support/ardoise"
+rm -rf "$HOME/Library/Caches/app.ardoise.Ardoise"
+rm -rf "$HOME/Library/Saved Application State/app.ardoise.Ardoise.savedState"
+rm -f "$HOME/Library/Preferences/app.ardoise.Ardoise.plist"
+while security delete-generic-password -s "Ardoise data source" >/dev/null 2>&1; do :; done
 ```
 
 ---
@@ -94,12 +97,14 @@ sudo apt install ./ardoise_*.deb && rm ardoise_*.deb
 
 This command does not verify the download. The [one-liner](#one-liner-linux--macos) does (Ed25519 signature on `SHA256SUMS`, then the file's checksum); to check by hand, download `SHA256SUMS` from the [Releases page](https://github.com/ardoise-editor/ardoise/releases/latest) next to the `.deb` and run `sha256sum -c --ignore-missing SHA256SUMS`.
 
-**Uninstall:**
+**Uninstall completely** (close Ardoise Editor first). This also deletes the settings, session (**including the text of unsaved files**), plugins and their data, language servers and the plugins' passwords in the keychain. A scratch folder you chose yourself is left alone. To keep your data, only run the command that removes the application. `apt remove` alone leaves all that data on your machine.
 ```bash
-sudo apt remove ardoise
-# or
-sudo dpkg -r ardoise
+sudo apt purge ardoise
+rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/ardoise" "${XDG_DATA_HOME:-$HOME/.local/share}/ardoise"
+secret-tool clear service "Ardoise data source"
 ```
+
+`secret-tool` comes with the `libsecret-tools` package on Ubuntu / Debian (`sudo apt install libsecret-tools`).
 
 ---
 
@@ -111,10 +116,14 @@ curl -fsSL "https://github.com/ardoise-editor/ardoise/releases/download/${VERSIO
 sudo mv ardoise /usr/local/bin/
 ```
 
-**Uninstall:**
+**Uninstall completely** (close Ardoise Editor first). This also deletes the settings, session (**including the text of unsaved files**), plugins and their data, language servers and the plugins' passwords in the keychain. A scratch folder you chose yourself is left alone. To keep your data, only run the command that removes the application.
 ```bash
 sudo rm /usr/local/bin/ardoise
+rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/ardoise" "${XDG_DATA_HOME:-$HOME/.local/share}/ardoise"
+secret-tool clear service "Ardoise data source"
 ```
+
+`secret-tool` comes with the `libsecret-tools` package on Ubuntu / Debian (`sudo apt install libsecret-tools`).
 
 ---
 
@@ -127,6 +136,25 @@ sudo apt-get install libgtk-3-dev libxkbcommon-dev
 # Build & run
 cargo build --release
 ./target/release/ardoise
+```
+
+**Uninstall completely** (close Ardoise Editor first). This also deletes the settings, session (**including the text of unsaved files**), plugins and their data, language servers and the plugins' passwords in the keychain. A scratch folder you chose yourself is left alone. To keep your data, only run the command that removes the application. To remove the application, delete the cloned `ardoise` folder, after saving anything of yours in it.
+
+Linux:
+```bash
+rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/ardoise" "${XDG_DATA_HOME:-$HOME/.local/share}/ardoise"
+secret-tool clear service "Ardoise data source"
+```
+
+`secret-tool` comes with the `libsecret-tools` package on Ubuntu / Debian (`sudo apt install libsecret-tools`).
+
+macOS:
+```bash
+rm -rf "$HOME/Library/Application Support/ardoise"
+rm -rf "$HOME/Library/Caches/app.ardoise.Ardoise"
+rm -rf "$HOME/Library/Saved Application State/app.ardoise.Ardoise.savedState"
+rm -f "$HOME/Library/Preferences/app.ardoise.Ardoise.plist"
+while security delete-generic-password -s "Ardoise data source" >/dev/null 2>&1; do :; done
 ```
 
 ---

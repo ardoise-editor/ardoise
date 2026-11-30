@@ -4,6 +4,25 @@ from pages_home import ONELINER
 
 RAW = "https://raw.githubusercontent.com/ardoise-editor/ardoise/main"
 
+# What uninstall.sh deletes, to be run by hand.
+LINUX_DATA = ['rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/ardoise" "${XDG_DATA_HOME:-$HOME/.local/share}/ardoise"', 'secret-tool clear service "Ardoise data source"']
+MAC_DATA = ['rm -rf "$HOME/Library/Application Support/ardoise"', 'rm -rf "$HOME/Library/Caches/app.ardoise.Ardoise"', 'rm -rf "$HOME/Library/Saved Application State/app.ardoise.Ardoise.savedState"', 'rm -f "$HOME/Library/Preferences/app.ardoise.Ardoise.plist"', 'while security delete-generic-password -s "Ardoise data source" >/dev/null 2>&1; do :; done']
+
+
+def shell(*lines):
+    return code("\n".join("$ " + line for line in lines))
+
+
+def manual(fr="", en=""):
+    return (f'<h3 style="margin-top:28px">{L("Désinstaller complètement", "Uninstall completely")}</h3>'
+            + P("Fermez Ardoise avant. Ces commandes suppriment aussi les réglages, la session (<b>y compris le texte des fichiers non enregistrés</b>), les plugins et leurs données, les serveurs de langage et les mots de passe des plugins dans le trousseau. Un dossier Scratch choisi par vous est laissé intact. Pour garder vos données, lancez seulement la commande qui retire l'application." + fr,
+                "Close Ardoise first. These commands also delete the settings, session (<b>including the text of unsaved files</b>), plugins and their data, language servers and the plugins' passwords in the keychain. A scratch folder you chose yourself is left alone. To keep your data, only run the command that removes the application." + en))
+
+
+def keychain_note():
+    return P("<code>secret-tool</code> vient du paquet <code>libsecret-tools</code> sous Ubuntu / Debian (<code>sudo apt install libsecret-tools</code>).",
+             "<code>secret-tool</code> comes with the <code>libsecret-tools</code> package on Ubuntu / Debian (<code>sudo apt install libsecret-tools</code>).", "muted")
+
 
 def build(out):
     tabs = [("auto", "Recommandé", "Recommended"), ("brew", "macOS · Homebrew", "macOS · Homebrew"),
@@ -27,10 +46,8 @@ def build(out):
  {cmd("brew install --cask ardoise-editor/tap/ardoise")}
  {callout("l'application est signée « ad hoc », pas notarisée. Si Gatekeeper bloque le premier lancement, faites un clic droit sur l'app puis <b>Ouvrir</b>, ou lancez :", "the app is signed ad-hoc, not notarised. If Gatekeeper blocks the first launch, right-click the app and choose <b>Open</b>, or run:", label=("macOS", "macOS"), warn=True)}
  {cmd("xattr -dr com.apple.quarantine /Applications/Ardoise.app")}
- <h3 style="margin-top:28px">{L("Désinstaller", "Uninstall")}</h3>
- {cmd("brew uninstall --cask ardoise")}
- <p class="muted" style="margin-top:12px">{L("Pour supprimer aussi vos réglages :", "To drop your settings too:")}</p>
- {cmd("brew uninstall --zap --cask ardoise")}
+ {manual()}
+ {shell("brew uninstall --zap --cask ardoise", *MAC_DATA)}
 </div>
 
 <div class="tabpanel" id="deb" role="tabpanel" hidden>
@@ -41,8 +58,9 @@ def build(out):
 $ sudo apt install ./ardoise_*.deb && rm ardoise_*.deb""")}
  {callout("cette commande ne vérifie pas le téléchargement ; le script recommandé, lui, le fait. Pour contrôler à la main, téléchargez <code>SHA256SUMS</code> depuis la page des versions, à côté du <code>.deb</code>, puis :", "this command does not verify the download; the recommended script does. To check by hand, download <code>SHA256SUMS</code> from the Releases page next to the <code>.deb</code> and run:", label=("Vérification", "Verification"))}
  {cmd("sha256sum -c --ignore-missing SHA256SUMS")}
- <h3 style="margin-top:28px">{L("Désinstaller", "Uninstall")}</h3>
- {code("$ sudo apt remove ardoise\n# ou\n$ sudo dpkg -r ardoise")}
+ {manual(" <code>apt remove</code> seul laisse toutes ces données sur votre machine.", " <code>apt remove</code> alone leaves all that data on your machine.")}
+ {shell("sudo apt purge ardoise", *LINUX_DATA)}
+ {keychain_note()}
 </div>
 
 <div class="tabpanel" id="tar" role="tabpanel" hidden>
@@ -50,8 +68,9 @@ $ sudo apt install ./ardoise_*.deb && rm ardoise_*.deb""")}
  {code("""$ VERSION=$(curl -fsSL https://api.github.com/repos/ardoise-editor/ardoise/releases/latest | grep '"tag_name"' | head -1 | sed 's/.*"\\(.*\\)".*/\\1/')
 $ curl -fsSL "https://github.com/ardoise-editor/ardoise/releases/download/${VERSION}/ardoise-${VERSION}-x86_64-linux.tar.gz" | tar xz
 $ sudo mv ardoise /usr/local/bin/""")}
- <h3 style="margin-top:28px">{L("Désinstaller", "Uninstall")}</h3>
- {cmd("sudo rm /usr/local/bin/ardoise")}
+ {manual()}
+ {shell("sudo rm /usr/local/bin/ardoise", *LINUX_DATA)}
+ {keychain_note()}
 </div>
 
 <div class="tabpanel" id="src" role="tabpanel" hidden>
@@ -65,12 +84,18 @@ $ cd ardoise
 $ cargo build --release
 $ ./target/release/ardoise""")}
  <p class="muted" style="margin-top:12px">{L("Pour développer : <code>cargo run</code>, <code>cargo test</code>, <code>cargo clippy</code>, <code>cargo fmt</code>.", "To develop: <code>cargo run</code>, <code>cargo test</code>, <code>cargo clippy</code>, <code>cargo fmt</code>.")}</p>
+ {manual(" Pour retirer l'application, supprimez le dossier <code>ardoise</code> cloné, après y avoir sauvegardé ce que vous voulez garder.", " To remove the application, delete the cloned <code>ardoise</code> folder, after saving anything of yours in it.")}
+ {P("Linux :", "Linux:")}
+ {shell(*LINUX_DATA)}
+ {keychain_note()}
+ {P("macOS :", "macOS:")}
+ {shell(*MAC_DATA)}
 </div>'''
 
     head = f'''<section class="page-head"><div class="wrap">
 <div class="crumbs"><a href="index.html">{L("Accueil", "Home")}</a> / {L("Installation", "Install")}</div>
 <h1>{L("Installer Ardoise", "Install Ardoise")}</h1>
-<p class="lead">{L("Choisissez la méthode qui vous convient. Chacune a sa commande de désinstallation, et rien ne demande de compte.", "Pick the method that suits you. Each has its own uninstall command, and nothing asks for an account.")}</p></div></section>'''
+<p class="lead">{L("Choisissez la méthode qui vous convient. Chacune a ses commandes de désinstallation, et rien ne demande de compte.", "Pick the method that suits you. Each has its own uninstall commands, and nothing asks for an account.")}</p></div></section>'''
 
     pick = f'''<section class="block tight" style="padding-top:24px"><div class="wrap" style="max-width:900px">
 <div data-tabs data-detect="1" data-default="auto" data-mac="brew" data-linux="auto">
@@ -106,13 +131,11 @@ $ ardoise nouveau.txt      # un fichier qui n'existe pas s'ouvre vide ; enregist
 ])}
 {callout("la session n'est lisible que par vous. Supprimez le dossier pour l'oublier. Les fichiers de plus de 64 Mo sont refusés ; ils doivent être en UTF-8, et les fins de ligne (LF / CRLF) et le retour final sont conservés tels quels.", "the session is readable by you only. Delete the folder to forget it. Files over 64 MB are refused; they must be UTF-8, and line endings (LF / CRLF) and the final newline are kept as they were.")}
 {H(2, "Désinstaller", "Uninstall", "uninstall")}
-{P("Chaque méthode d'installation a sa propre désinstallation, détaillée dans son onglet ci-dessus. Le résumé :", "Each install method has its own uninstall, detailed in its tab above. In short:")}
-{table([("Installé avec", "Installed with"), ("Désinstaller avec", "Uninstall with")], [
-    [("Script", "Script"), "<code>curl -fsSL …/uninstall.sh | bash</code> ( <code>--keep-data</code> )"],
-    [("Homebrew", "Homebrew"), "<code>brew uninstall --cask ardoise</code> ( <code>--zap</code> )"],
-    [(".deb", ".deb"), "<code>sudo apt remove ardoise</code>"],
-    [("tar.gz", "tar.gz"), "<code>sudo rm /usr/local/bin/ardoise</code>"],
-])}
+{P("Une seule commande pour Linux et macOS, que vous ayez installé Ardoise avec le script, Homebrew, le <code>.deb</code> ou le <code>tar.gz</code>. Elle détecte l'installation et la retire, avec les réglages, la session (le texte des fichiers non enregistrés), les plugins et leurs données, les serveurs de langage et les mots de passe enregistrés dans le trousseau du système. Un dossier Scratch choisi par vous est laissé intact. Fermez Ardoise avant.", "One command for Linux and macOS, whether you installed Ardoise with the script, Homebrew, the <code>.deb</code> or the <code>tar.gz</code>. It detects the install and removes it, with the settings, session (the text of unsaved files), plugins and their data, language servers and the passwords saved in the system keychain. A scratch folder you chose yourself is left alone. Close Ardoise first.")}
+ {cmd(f"curl -fsSL {RAW}/uninstall.sh | bash")}
+ {callout("pour garder vos données en vue d'une réinstallation, ajoutez <code>--keep-data</code> :", "to keep your data for a reinstall, add <code>--keep-data</code>:")}
+ {cmd(f"curl -fsSL {RAW}/uninstall.sh | bash -s -- --keep-data")}
+{P("Vous préférez ne pas lancer de script ? Chaque onglet ci-dessus donne les commandes de désinstallation complète pour sa méthode. Si vous avez installé Ardoise avec la commande recommandée, suivez l'onglet correspondant à ce qu'elle a utilisé : <code>.deb</code> sur Ubuntu / Debian, <code>tar.gz</code> sur les autres Linux, Homebrew sur macOS.", "Rather not run a script? Each tab above gives the complete uninstall commands of its method. If you installed Ardoise with the recommended command, follow the tab of what it used: <code>.deb</code> on Ubuntu / Debian, <code>tar.gz</code> on other Linux, Homebrew on macOS.")}
 </div></div></div></section>'''
     page("install.html", "install",
          ("Installation et désinstallation", "Install and uninstall"),
