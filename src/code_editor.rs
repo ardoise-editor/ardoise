@@ -37,6 +37,7 @@ use std::ops::DerefMut;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use unicode_segmentation::UnicodeSegmentation;
 
 pub use iced::widget::text_editor::{Action, Edit, Motion};
 
@@ -1395,6 +1396,16 @@ struct Internal {
     /// still `extras_revision` (any other edit makes them stale).
     extras: Vec<Caret>,
     extras_revision: u64,
+    humps: Humps,
+}
+
+/// Where a word stops at its changes of case and its `_` too (CamelHumps).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Humps {
+    /// For a double click.
+    pub double_click: bool,
+    /// For the moves and selections by word at the keyboard.
+    pub keyboard: bool,
 }
 
 /// A cursor and, if it selects, where the selection started: (line, byte).
@@ -1498,12 +1509,12 @@ impl Internal {
 
     /// Selects the word at the cursor (a double click). The library's own
     /// takes two words when the cursor is at an end of one.
-    fn select_word(&mut self) {
+    fn select_word(&mut self, humps: bool) {
         let at = self.editor.cursor().position;
         let Some((from, to)) = self
             .editor
             .line(at.line)
-            .and_then(|line| word_bounds(&line.text, at.column))
+            .and_then(|line| word_bounds(&line.text, at.column, humps))
         else {
             return;
         };
@@ -1515,6 +1526,41 @@ impl Internal {
             position: place(to),
             selection: Some(place(from)),
         });
+    }
+
+    /// A move or a selection by word that stops at the parts of the words.
+    /// `false` when it is the library's to do: another action, the end of a
+    /// line, or a line where there are no parts to stop at.
+    fn step_by_part(&mut self, action: &Action) -> bool {
+        let (motion, selects) = match action {
+            Action::Move(motion) => (*motion, false),
+            Action::Select(motion) => (*motion, true),
+            _ => return false,
+        };
+        let forward = match motion {
+            Motion::WordRight => true,
+            Motion::WordLeft => false,
+            _ => return false,
+        };
+        let from = self.main_caret();
+        // A move leaves a selection by one of its ends, as without parts.
+        if !selects && from.anchor.is_some() {
+            return false;
+        }
+        let (line, column) = from.position;
+        let Some(to) = self
+            .editor
+            .line(line)
+            .and_then(|l| part_step(&l.text, column, forward))
+        else {
+            return false;
+        };
+        let position = (line, to);
+        let anchor = selects
+            .then(|| from.anchor.unwrap_or(from.position))
+            .filter(|&anchor| anchor != position);
+        self.set_caret(Caret { position, anchor });
+        true
     }
 
     /// Lines picked (a triple click) become an ordinary selection, from one
@@ -1659,7 +1705,20 @@ impl Content {
             reveal_cursor: false,
             extras: Vec::new(),
             extras_revision: 0,
+            humps: Humps::default(),
         }))
+    }
+
+    pub fn set_humps(&self, humps: Humps) {
+        self.0.borrow_mut().humps = humps;
+    }
+
+    /// Selects the whole word at the cursor, its parts together.
+    pub fn select_whole_word(&mut self) {
+        self.clear_extras();
+        let internal = self.0.get_mut();
+        internal.select_word(false);
+        internal.is_dirty = true;
     }
 
     /// Runs an action. With several cursors, an edit or a move applies to
@@ -2240,12 +2299,16 @@ impl Content {
             internal.minimap_kept.set((h.min(head), t.min(tail)));
         }
         match action {
-            Action::SelectWord => internal.select_word(),
+            Action::SelectWord => internal.select_word(internal.humps.double_click),
             Action::SelectLine => {
                 internal.editor.perform(action);
                 internal.spell_out_selection();
             }
-            action => internal.editor.perform(action),
+            action => {
+                if !(internal.humps.keyboard && internal.step_by_part(&action)) {
+                    internal.editor.perform(action);
+                }
+            }
         }
         if let Some(before) = touched {
             let after = internal.editor.cursor().position.line;
@@ -5028,7 +5091,8 @@ mod multi_cursor_regressions {
 /// The bytes of the word at byte `col` of `line`: the run of characters of
 /// one kind there (letters, digits and `_`; blanks; or signs). Between a
 /// word and something else, the word is taken. `None` on an empty line.
-fn word_bounds(line: &str, col: usize) -> Option<(usize, usize)> {
+/// With `humps`, only the part of the word at `col`.
+fn word_bounds(line: &str, col: usize, humps: bool) -> Option<(usize, usize)> {
     let kind = |c: char| {
         if c.is_alphanumeric() || c == '_' {
             2
@@ -5054,12 +5118,210 @@ fn word_bounds(line: &str, col: usize) -> Option<(usize, usize)> {
         + line[col..]
             .find(|c| kind(c) != picked)
             .unwrap_or(line.len() - col);
-    Some((from, to))
+    if !humps || picked != 2 {
+        return Some((from, to));
+    }
+    let parts = word_parts(&line[from..to]);
+    // The part going on after `col`, else the one that ends there; on `_`
+    // only, those.
+    let around = |&&(start, end): &&(usize, usize)| from + start <= col && col <= from + end;
+    let part = parts.iter().rev().find(around);
+    Some(match part {
+        Some(&(start, end)) => (from + start, from + end),
+        None => underscores_at(&line[from..to], col - from)
+            .map_or((from, to), |(start, end)| (from + start, from + end)),
+    })
+}
+
+/// The parts of a name, `_` left out: a part starts at a capital that
+/// follows a small letter or a digit, and at the last capital of a run that
+/// small letters follow (`HTMLParser` is `HTML` and `Parser`).
+fn word_parts(word: &str) -> Vec<(usize, usize)> {
+    let mut parts = Vec::new();
+    let mut start = None;
+    let mut previous: Option<char> = None;
+    let mut chars = word.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        if c == '_' {
+            parts.extend(start.take().map(|s| (s, at)));
+            previous = None;
+            continue;
+        }
+        let breaks = c.is_uppercase()
+            && previous.is_some_and(|p| {
+                !p.is_uppercase() || chars.peek().is_some_and(|&(_, n)| n.is_lowercase())
+            });
+        if breaks {
+            parts.extend(start.replace(at).map(|s| (s, at)));
+        } else {
+            start.get_or_insert(at);
+        }
+        previous = Some(c);
+    }
+    parts.extend(start.map(|s| (s, word.len())));
+    parts
+}
+
+/// The run of `_` around byte `col` of `word`.
+fn underscores_at(word: &str, col: usize) -> Option<(usize, usize)> {
+    let from = word[..col].trim_end_matches('_').len();
+    let to = word.len() - word[col..].trim_start_matches('_').len();
+    (from < to).then_some((from, to))
+}
+
+/// Where a move by word from byte `col` of `line` stops when words have
+/// parts: the end of the next one going `forward`, the start of the one
+/// before going back, else the end of the line that way. `None` at that end,
+/// and on a line with neither capital nor `_` (the library's move is the
+/// same there, and knows the right-to-left scripts).
+fn part_step(line: &str, col: usize, forward: bool) -> Option<usize> {
+    let edge = if forward { line.len() } else { 0 };
+    if col == edge || !line.chars().any(|c| c == '_' || c.is_uppercase()) {
+        return None;
+    }
+    let mut parts = line.unicode_word_indices().flat_map(|(at, word)| {
+        word_parts(word)
+            .into_iter()
+            .map(move |(start, end)| (at + start, at + end))
+    });
+    let found = if forward {
+        parts.map(|(_, end)| end).find(|&end| end > col)
+    } else {
+        parts
+            .by_ref()
+            .map(|(start, _)| start)
+            .take_while(|&start| start < col)
+            .last()
+    };
+    Some(found.unwrap_or(edge))
 }
 
 #[cfg(test)]
 mod picked_selection_tests {
     use super::*;
+
+    const BOTH: Humps = Humps {
+        double_click: true,
+        keyboard: true,
+    };
+
+    fn picked_at(line: &str, col: usize, humps: Humps) -> String {
+        let mut content = Content::with_text(line);
+        content.set_humps(humps);
+        content.select_bytes(0, col, 0);
+        content.perform(Action::SelectWord);
+        content.selection().unwrap_or_default()
+    }
+
+    /// The columns the cursor stops at, one word move after the other.
+    fn stops(line: &str, humps: Humps, motion: Motion, from: usize) -> Vec<usize> {
+        let mut content = Content::with_text(line);
+        content.set_humps(humps);
+        content.select_bytes(0, from, 0);
+        let mut stops = Vec::new();
+        loop {
+            let before = content.cursor_position();
+            content.perform(Action::Move(motion));
+            let after = content.cursor_position();
+            if after == before || after.0 != 0 {
+                return stops;
+            }
+            stops.push(after.1);
+        }
+    }
+
+    #[test]
+    fn a_double_click_takes_one_part_of_a_word_when_asked() {
+        for (line, col, part) in [
+            ("coucouCestmoi", 2, "coucou"),
+            ("coucouCestmoi", 9, "Cestmoi"),
+            ("coucouCestmoi", 6, "Cestmoi"),
+            ("coucouCestmoi", 13, "Cestmoi"),
+            ("HTMLParser", 1, "HTML"),
+            ("HTMLParser", 7, "Parser"),
+            ("version2Final", 3, "version2"),
+            ("version2Final", 10, "Final"),
+            ("mon_nom", 1, "mon"),
+            // Just before and just after the `_`: the letters win.
+            ("mon_nom", 3, "mon"),
+            ("mon_nom", 4, "nom"),
+            ("a __ b", 3, "__"),
+            ("maÉtape", 1, "ma"),
+            ("maÉtape", 5, "Étape"),
+            ("MAX_SIZE", 5, "SIZE"),
+        ] {
+            assert_eq!(picked_at(line, col, BOTH), part, "{line} at {col}");
+        }
+        for line in ["coucouCestmoi", "mon_nom"] {
+            assert_eq!(picked_at(line, 2, Humps::default()), line);
+        }
+    }
+
+    #[test]
+    fn moves_by_word_stop_at_the_parts_when_asked() {
+        let line = "getHTMLParser(mon_nom) fin";
+        assert_eq!(
+            stops(line, BOTH, Motion::WordRight, 0),
+            [3, 7, 13, 17, 21, 26]
+        );
+        assert_eq!(
+            stops(line, BOTH, Motion::WordLeft, line.len()),
+            [23, 18, 14, 7, 3, 0]
+        );
+        let whole = stops(line, Humps::default(), Motion::WordRight, 0);
+        assert_eq!(whole, [13, 21, 26]);
+        // Each option is on its own.
+        let click_only = Humps {
+            keyboard: false,
+            ..BOTH
+        };
+        assert_eq!(stops(line, click_only, Motion::WordRight, 0), whole);
+        let keys_only = Humps {
+            double_click: false,
+            ..BOTH
+        };
+        assert_eq!(picked_at("monNom", 1, keys_only), "monNom");
+    }
+
+    #[test]
+    fn a_selection_by_word_grows_and_shrinks_one_part_at_a_time() {
+        let mut content = Content::with_text("coucouCestMoi\nsuite");
+        content.set_humps(BOTH);
+        content.select_bytes(0, 0, 0);
+        for expected in [Some("coucou"), Some("coucouCest")] {
+            content.perform(Action::Select(Motion::WordRight));
+            assert_eq!(content.selection().as_deref(), expected);
+        }
+        content.perform(Action::Select(Motion::WordLeft));
+        assert_eq!(content.selection().as_deref(), Some("coucou"));
+        content.perform(Action::Select(Motion::WordLeft));
+        assert_eq!(content.selection_range(), None);
+        assert_eq!(content.cursor_position(), (0, 0));
+        // At the end of a line, the move goes on to the next one.
+        content.select_bytes(0, 13, 0);
+        content.perform(Action::Move(Motion::WordRight));
+        assert_eq!(content.cursor_position(), (1, 0));
+    }
+
+    #[test]
+    fn several_cursors_move_by_part_together() {
+        let mut content = Content::with_text("unDeux\nunDeux");
+        content.set_humps(BOTH);
+        content.select_bytes(0, 0, 0);
+        content.add_cursor(1, 0);
+        content.perform(Action::Move(Motion::WordRight));
+        assert_eq!(content.cursor_position(), (0, 2));
+        assert_eq!(content.extra_carets()[0].position, (1, 2));
+    }
+
+    #[test]
+    fn the_whole_word_can_be_asked_for_whatever_the_option() {
+        let mut content = Content::with_text("monNom");
+        content.set_humps(BOTH);
+        content.select_bytes(0, 1, 0);
+        content.select_whole_word();
+        assert_eq!(content.selection().as_deref(), Some("monNom"));
+    }
 
     #[test]
     fn a_double_or_triple_click_makes_a_selection_with_two_ends() {

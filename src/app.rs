@@ -3642,7 +3642,7 @@ impl ArdoiseApp {
                     return Task::none();
                 }
                 if self.editor.content.selection().is_none() {
-                    self.editor.content.perform(text_editor::Action::SelectWord);
+                    self.editor.content.select_whole_word();
                 }
                 let Some(selected) = self.editor.content.selection_all() else {
                     return Task::none();

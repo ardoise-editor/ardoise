@@ -60,6 +60,8 @@ pub enum PreferencesMessage {
     ShowWhitespaceToggled(bool),
     MatchBracketsToggled(bool),
     HighlightWordToggled(bool),
+    CamelDoubleClickToggled(bool),
+    CamelKeyboardToggled(bool),
     AutoSaveToggled(bool),
     PageGuideColumnChanged(usize),
     ShowMinimapToggled(bool),
@@ -309,6 +311,12 @@ impl PreferencesState {
             PreferencesMessage::HighlightWordToggled(v) => {
                 config.highlight_word = v;
             }
+            PreferencesMessage::CamelDoubleClickToggled(v) => {
+                config.camel_double_click = v;
+            }
+            PreferencesMessage::CamelKeyboardToggled(v) => {
+                config.camel_keyboard = v;
+            }
             PreferencesMessage::MatchBracketsToggled(v) => {
                 config.match_brackets = v;
             }
@@ -370,6 +378,8 @@ impl PreferencesState {
                         config.autocomplete_quotes = d.autocomplete_quotes;
                         config.match_brackets = d.match_brackets;
                         config.highlight_word = d.highlight_word;
+                        config.camel_double_click = d.camel_double_click;
+                        config.camel_keyboard = d.camel_keyboard;
                     }
                     Group::Completion => {
                         config.completion_enabled = d.completion_enabled;

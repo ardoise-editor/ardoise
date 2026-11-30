@@ -335,6 +335,16 @@ pub fn all<'a>(state: &'a PreferencesState, ctx: &Context<'_>) -> Vec<Setting<'a
             config.highlight_word,
             PreferencesMessage::HighlightWordToggled,
         ),
+        (
+            t!("prefs.camel_double_click").to_string(),
+            config.camel_double_click,
+            PreferencesMessage::CamelDoubleClickToggled,
+        ),
+        (
+            t!("prefs.camel_keyboard").to_string(),
+            config.camel_keyboard,
+            PreferencesMessage::CamelKeyboardToggled,
+        ),
     ] {
         let (label, element) = toggle(label, on, message);
         add(Group::Typing, label, element);
