@@ -545,7 +545,7 @@ mod tests {
 
     fn app_with_panel(root: serde_json::Value) -> ArdoiseApp {
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         let manifest = ardoise_plugin::manifest::Manifest::parse(
             r#"{"id": "test.grid", "name": "Grid", "version": "1.0.0", "api": 1, "command": ["bin/none"],
                 "contributes": {"panels": [{"id": "p", "title": "P", "location": "bottom"}]}}"#,
@@ -787,7 +787,7 @@ mod tests {
     fn the_lint_page_is_there_with_the_lint_plugin_and_shows_its_settings() {
         use crate::preferences::{PreferencesMessage, PrefsPage};
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         assert!(!PrefsPage::Lint.shown(&app.plugins), "no plugin, no page");
         // Without it, "Lint settings" lead to the plugins.
         let _ = app.update(Message::OpenLintSettings);
@@ -822,7 +822,7 @@ mod tests {
     #[test]
     fn checking_for_an_update_of_the_app_updates_the_plugins_too() {
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         let manifest = ardoise_plugin::manifest::Manifest::parse(
             r#"{"id": "test.old", "name": "Old", "version": "1.0.0", "api": 1, "command": ["bin/none"]}"#,
         )
@@ -858,7 +858,7 @@ mod tests {
     fn a_plugin_is_uninstalled_with_its_data_only_when_asked() {
         use crate::app::ActiveOverlay;
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         let add = |app: &mut ArdoiseApp, id: &str| {
             let manifest = ardoise_plugin::manifest::Manifest::parse(&format!(
                 r#"{{"id": "{id}", "name": "Kept", "version": "1.0.0", "api": 1, "command": ["bin/none"]}}"#
@@ -913,7 +913,7 @@ mod tests {
         use crate::palette::PaletteCommand;
         use crate::preferences::shortcut_shown;
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         let offered = |app: &ArdoiseApp| {
             let tools = app.plugins.tools();
             let palette: Vec<PaletteCommand> =
@@ -946,7 +946,7 @@ mod tests {
     fn a_plugin_with_settings_has_a_page_of_its_own_in_the_preferences() {
         use crate::preferences::{PreferencesMessage, PrefsPage};
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         let add = |app: &mut ArdoiseApp, json: &str| {
             let manifest = ardoise_plugin::manifest::Manifest::parse(json).unwrap();
             app.plugins.installed.push(crate::plugins::Installed {

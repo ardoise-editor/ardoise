@@ -525,7 +525,7 @@ mod tests {
 
     fn app_with(text: &str, speller: bool) -> ArdoiseApp {
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         if speller {
             with_speller(&mut app);
         }

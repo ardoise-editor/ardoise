@@ -761,7 +761,7 @@ mod tests {
 
     fn blank() -> ArdoiseApp {
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         with_json_linter(&mut app);
         app
     }
@@ -823,7 +823,7 @@ mod tests {
     #[test]
     fn nothing_is_looked_at_without_a_linter_or_a_language_server() {
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         open_json(&mut app, "{\"a\": }\n");
         assert!(app.lint.launched.is_none() && app.problem_counts().is_none());
         // A linter for it is installed: it is looked at.
@@ -1139,7 +1139,7 @@ mod stale_fix_tests {
     #[test]
     fn the_fixes_of_a_kept_problem_do_not_survive_a_new_look() {
         let mut app = ArdoiseApp::blank(crate::config::Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         tests::with_json_linter(&mut app);
         let path = std::env::temp_dir().join("se-lint-stale.json");
         std::fs::write(&path, "{}\n").unwrap();

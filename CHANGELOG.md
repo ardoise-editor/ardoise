@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.12.0] - 2026-11-30
+
+### Added
+- File › New is a submenu: a file without an extension (Ctrl+N), or of a kind (Text, Markdown, JSON, Python, Rust…), with its coloring and its extension offered when saving.
+- With no file open, a card offers to add a file, open one or add a folder to the project.
+
+### Changed
+- No “Untitled 1” file is created any more, at startup or when the last tab is closed.
+- The completion settings of TypeScript / JavaScript, Rust and Python show only once their language server is installed.
+
+### Fixed
+- A word or a line selected by a double or a triple click can be cut and copied from the menus.
+
 ## [2.11.0] - 2026-11-26
 
 ### Added

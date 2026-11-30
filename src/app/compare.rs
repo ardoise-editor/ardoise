@@ -224,7 +224,7 @@ mod tests {
         let path = dir.path().join("a.txt");
         std::fs::write(&path, text).unwrap();
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         let _ = app.update(Message::TabRead(Ok(Loaded {
             path: path.clone(),
             text: text.into(),

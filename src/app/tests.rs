@@ -28,7 +28,7 @@ mod behavior_tests {
 
     fn app() -> ArdoiseApp {
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         app
     }
 
@@ -904,17 +904,81 @@ mod behavior_tests {
     }
 
     #[test]
-    fn closing_the_last_tab_leaves_a_tab_to_type_in() {
+    fn closing_the_last_tab_leaves_no_tab() {
         let mut app = app();
         let first = app.current_file.clone().unwrap();
         let _ = app.close_path(first);
-        assert!(app.current_file.is_some());
-        type_text(&mut app, "hi");
-        let session = app.build_session();
-        assert!(session
-            .files
-            .iter()
-            .any(|f| f.content.as_deref() == Some("hi\n")));
+        assert!(app.no_tab());
+        type_text(&mut app, "lost");
+        assert!(app.build_session().files.is_empty());
+        // The next new file is numbered from the start again.
+        let _ = app.handle(Message::NewFile);
+        assert_eq!(app.current_file, Some(untitled_path(1)));
+    }
+
+    #[test]
+    fn the_app_starts_without_any_file() {
+        let mut app = ArdoiseApp::blank(Config::default());
+        let _ = app.restore_session(crate::session::Session::default());
+        assert!(app.no_tab());
+        // Nothing to save, and nothing is made up by trying.
+        let _ = app.handle(Message::SaveFile);
+        let _ = app.handle(Message::SaveFileAs);
+        assert!(app.no_tab());
+    }
+
+    #[test]
+    fn without_a_tab_a_card_offers_to_create_or_open_something() {
+        let mut app = ArdoiseApp::blank(Config::default());
+        let _ = app.restore_session(crate::session::Session::default());
+        for (label, expected) in [
+            (t!("empty.new_file"), "NewFile"),
+            (t!("empty.open_file"), "OpenFile"),
+            (t!("menu.file_add_project"), "AddProject"),
+        ] {
+            let mut ui = iced_test::Simulator::with_size(
+                iced::Settings::default(),
+                (1280.0, 800.0),
+                app.view(),
+            );
+            ui.click(label.as_ref()).expect("on the card");
+            let sent: Vec<String> = ui.into_messages().map(|m| format!("{m:?}")).collect();
+            assert!(sent.iter().any(|m| m == expected), "{expected}: {sent:?}");
+        }
+        // With a tab, the editor takes its place.
+        let _ = app.handle(Message::NewFile);
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), (1280.0, 800.0), app.view());
+        assert!(ui.find(t!("empty.title").as_ref()).is_err());
+    }
+
+    #[test]
+    fn a_new_file_of_a_kind_has_its_language_and_keeps_it_when_reopened() {
+        let mut app = app();
+        let _ = app.handle(Message::NewFileOfKind("py"));
+        let path = app.current_file.clone().unwrap();
+        assert!(is_untitled(&path));
+        assert!(display_name(&path).ends_with(" 2.py"));
+        assert_eq!(app.editor.language.as_deref(), Some("py"));
+        type_text(&mut app, "x = 1");
+        let _ = app.close_path(path);
+        let _ = app.handle(Message::ReopenTab);
+        let reopened = app.current_file.clone().unwrap();
+        assert!(display_name(&reopened).ends_with(".py"));
+        assert_eq!(app.editor.language.as_deref(), Some("py"));
+        assert_eq!(text(&app), "x = 1\n");
+    }
+
+    #[test]
+    fn a_word_double_clicked_can_be_cut_and_copied() {
+        let mut app = app();
+        type_text(&mut app, "hello world");
+        app.editor.content.select_bytes(0, 2, 0);
+        let _ = app.handle(Message::EditorAction(Action::SelectWord));
+        // What turns Cut and Copy on in the menus.
+        assert!(app.menu_editor().has_selection);
+        let _ = app.handle(Message::ContextCut);
+        assert_eq!(text(&app), " world\n");
     }
 
     #[test]
@@ -1684,7 +1748,7 @@ mod behavior_tests {
     }
 
     #[test]
-    fn closing_clean_tabs_needs_no_answer_and_all_leaves_a_blank_tab() {
+    fn closing_clean_tabs_needs_no_answer_and_all_leaves_none() {
         let mut app = app();
         let _ = app.handle(Message::NewFile);
         let _ = app.handle(Message::NewFile);
@@ -1694,9 +1758,7 @@ mod behavior_tests {
         assert_eq!(app.sidebar.files(), &[keep]);
         let _ = app.handle(Message::CloseTabs(None));
         assert!(matches!(app.overlay, ActiveOverlay::None));
-        // The editor is never left without a tab.
-        assert_eq!(app.sidebar.files().len(), 1);
-        assert!(app.current_file.is_some());
+        assert!(app.no_tab());
     }
 
     #[test]
@@ -1764,7 +1826,7 @@ mod behavior_tests {
             ..Config::default()
         };
         let mut app = ArdoiseApp::blank(config);
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         app
     }
 
@@ -2004,7 +2066,7 @@ mod menu_state_tests {
 
     fn fresh() -> ArdoiseApp {
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         app
     }
 
@@ -2083,7 +2145,7 @@ mod welcome_tests {
             ..Config::default()
         };
         let mut app = ArdoiseApp::blank(config);
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         app
     }
 
@@ -2177,7 +2239,7 @@ mod look_tests {
             ..Config::default()
         };
         let mut app = ArdoiseApp::blank(config);
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         let _ = app.update(Message::ProjectPicked(Some(root.clone())));
         let _ = app.update(Message::ToggleProjectFolder(root.join("src")));
         for name in ["src/theme.rs", "Cargo.toml", "README.md", "src/main.rs"] {
@@ -2222,7 +2284,7 @@ mod look_tests {
             ..Config::default()
         };
         let mut app = ArdoiseApp::blank(config);
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let _ = app.update(Message::ProjectPicked(Some(root.clone())));
         let path = root.join("README.md");
@@ -2373,7 +2435,7 @@ mod text_command_tests {
 
     fn app_with(text: &str) -> ArdoiseApp {
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         let _ = app.update(Message::TabRead(Ok(Loaded {
             path: PathBuf::from("/tmp/text-command-tests/a.txt"),
             text: text.into(),
@@ -2563,7 +2625,7 @@ mod text_command_tests {
         let path = dir.path().join("a.txt");
         std::fs::write(&path, [b'c', b'a', b'f', 0xe9, b'\n']).unwrap();
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         let (raw, encoding) = file_io::read_decoded(&path).unwrap();
         assert_eq!((raw.as_str(), encoding), ("café\n", Encoding::Windows1252));
         let (text, mut format) = TextFormat::decode(&raw);
@@ -2709,7 +2771,7 @@ mod large_file_tests {
     fn a_large_tab_cannot_be_edited_or_saved() {
         let (_dir, path) = file_of(10);
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         let _ = app.update(Message::TabRead(Ok(Loaded {
             path: path.clone(),
             text: "line\n".into(),
@@ -2742,7 +2804,7 @@ mod large_file_tests {
     fn a_large_file_that_changed_keeps_its_part_and_is_forgotten_when_closed() {
         let (_dir, path) = file_of(10);
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         let _ = app.update(Message::TabRead(Ok(Loaded {
             path: path.clone(),
             text: "line\n".into(),
@@ -2773,7 +2835,7 @@ mod large_file_tests {
     fn a_large_tab_is_not_reloaded_whole_with_another_encoding() {
         let (_dir, path) = file_of(10);
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         let _ = app.update(Message::TabRead(Ok(Loaded {
             path: path.clone(),
             text: "line\n".into(),
@@ -2801,7 +2863,7 @@ mod language_server_tests {
 
     fn app_with(path: &Path, text: &str) -> ArdoiseApp {
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         let _ = app.update(Message::TabRead(Ok(Loaded {
             path: path.to_path_buf(),
             text: text.into(),
@@ -2964,7 +3026,7 @@ mod command_line_tests {
         let path = dir.path().join("a.txt");
         std::fs::write(&path, "one\ntwo é three\nfour\n").unwrap();
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         let loaded = Loaded {
             path: path.clone(),
             text: "one\ntwo é three\nfour\n".into(),
@@ -3012,7 +3074,7 @@ mod keyboard_list_tests {
 
     fn app() -> ArdoiseApp {
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         app
     }
 
@@ -3070,7 +3132,7 @@ mod large_file_write_guards {
         let path = dir.path().join("big.log");
         std::fs::write(&path, "line\n").unwrap();
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         let _ = app.update(Message::TabRead(Ok(Loaded {
             path: path.clone(),
             text: "line\n".into(),

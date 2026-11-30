@@ -2781,7 +2781,7 @@ mod tab_tests {
 
     fn app_with_plugin() -> ArdoiseApp {
         let mut app = ArdoiseApp::blank(Config::default());
-        let _ = app.restore_session(crate::session::Session::default());
+        app.start_untitled();
         let manifest = ardoise_plugin::manifest::Manifest::parse(
             r#"{"id": "test.tabs", "name": "Tabs", "version": "1.0.0", "api": 1, "command": ["bin/none"]}"#,
         )

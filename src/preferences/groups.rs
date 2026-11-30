@@ -106,6 +106,8 @@ pub struct Context<'a> {
     pub config: &'a Config,
     pub dark: bool,
     pub plugins: &'a crate::plugins::Plugins,
+    /// The languages whose server is installed: only theirs have settings.
+    pub languages: &'a std::collections::HashSet<&'static str>,
     /// The languages of the dictionaries found.
     pub spell_choices: &'a [String],
 }
@@ -377,6 +379,12 @@ pub fn all<'a>(state: &'a PreferencesState, ctx: &Context<'_>) -> Vec<Setting<'a
             t!("prefs.completion_python_imports").to_string(),
         ),
     ] {
+        let installed = key
+            .split_once('.')
+            .is_some_and(|(language, _)| ctx.languages.contains(language));
+        if !installed {
+            continue;
+        }
         let on = config.completion_options.get(key).copied().unwrap_or(true);
         add(
             Group::Completion,
