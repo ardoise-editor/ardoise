@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.13.0] - 2026-11-30
+
+### Added
+- CamelHumps, as in JetBrains editors: a double click, and the moves and selections by word at the keyboard, can stop at the changes of case and at `_`. Two settings in Preferences › Editor, both off by default.
+
 ## [2.12.0] - 2026-11-30
 
 ### Added

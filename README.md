@@ -32,6 +32,7 @@ A fast, stable, cross-platform text editor for **macOS** and **Linux**. Built in
 - **Dark / Light theme**
 - **Internationalisation** — English and French, switchable in Preferences and remembered across launches
 - Configurable: font size, tab width, word wrap, auto-indent, bracket/quote completion
+- CamelHumps (off by default, two settings): a double click, and the moves and selections by word at the keyboard, stop at the changes of case and at `_` (`getHTMLParser` is `get`, `HTML`, `Parser`)
 - Line editing: duplicate, move, comment/uncomment, indent/dedent
 - Code formatting via external tools (prettier, rustfmt, …)
 - Native binaries — macOS (Apple Silicon) and Linux (x86_64)

@@ -569,6 +569,10 @@ pub struct Config {
     pub match_brackets: bool,
     /// The other places of the word under the cursor are marked.
     pub highlight_word: bool,
+    /// A double click takes one part of a camelCase or snake_case word.
+    pub camel_double_click: bool,
+    /// So do the moves and selections by word at the keyboard.
+    pub camel_keyboard: bool,
     /// The user's snippets: a word that Ctrl+Space (or the list of a language
     /// server) offers, and the text it becomes (`${1:place}` and `$0` as in
     /// the language server protocol). They are written in the config file.
@@ -723,6 +727,8 @@ impl Default for Config {
             show_whitespace: false,
             match_brackets: true,
             highlight_word: true,
+            camel_double_click: false,
+            camel_keyboard: false,
             snippets: example_snippets(),
             page_guide_column: 80,
             show_minimap: true,

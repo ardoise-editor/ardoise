@@ -226,6 +226,7 @@ impl EditorState {
     ) -> Element<'a, Message> {
         let dark = config.dark_mode;
         content.set_wrapping(config.word_wrap);
+        content.set_humps(humps(config));
         let p = crate::theme::palette(dark);
         let mut editor = crate::code_editor::CodeEditor::new(content)
             .size(config.font_size.clamp(8.0, 32.0))
@@ -287,6 +288,7 @@ impl EditorState {
     ) -> Element<'a, Message> {
         let dark = config.dark_mode;
         self.content.set_wrapping(config.word_wrap);
+        self.content.set_humps(humps(config));
         let p = crate::theme::palette(dark);
         let extension = self.language.clone().unwrap_or_default();
 
@@ -451,6 +453,13 @@ fn fold_tooltip(config: &Config) -> Vec<String> {
         t!("fold.tip_subtree").to_string(),
         t!("fold.tip_cursor", shortcut = shortcut).to_string(),
     ]
+}
+
+pub(crate) fn humps(config: &Config) -> crate::code_editor::Humps {
+    crate::code_editor::Humps {
+        double_click: config.camel_double_click,
+        keyboard: config.camel_keyboard,
+    }
 }
 
 /// The editor's own padding (the gutter and the minimap come on top).

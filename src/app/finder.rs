@@ -1369,6 +1369,7 @@ impl ArdoiseApp {
         let extension = crate::editor::detect_language(path, &first)
             .map(str::to_string)
             .unwrap_or_default();
+        content.set_humps(crate::editor::humps(&self.config));
         let editor = crate::code_editor::CodeEditor::new(content)
             .size(12)
             .font(se_theme::MONO)

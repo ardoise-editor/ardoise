@@ -79,6 +79,16 @@ const SETTINGS: &[Setting] = &[
         set: PreferencesMessage::AutocompleteQuotesToggled,
     },
     Setting {
+        label: || t!("prefs.camel_double_click").to_string(),
+        get: |c| c.camel_double_click,
+        set: PreferencesMessage::CamelDoubleClickToggled,
+    },
+    Setting {
+        label: || t!("prefs.camel_keyboard").to_string(),
+        get: |c| c.camel_keyboard,
+        set: PreferencesMessage::CamelKeyboardToggled,
+    },
+    Setting {
         label: || t!("prefs.auto_save").to_string(),
         get: |c| c.auto_save,
         set: PreferencesMessage::AutoSaveToggled,

@@ -218,6 +218,8 @@
   "prefs.show_indent_guides": "Show indent guides",
   "prefs.show_whitespace": "Show whitespace",
   "prefs.highlight_word": "Mark the other places of the word under the cursor",
+  "prefs.camel_double_click": "Double click: stop at case changes (CamelHumps)",
+  "prefs.camel_keyboard": "Keyboard word moves: stop at case changes (CamelHumps)",
   "prefs.match_brackets": "Highlight matching brackets",
   "shortcuts.delete_line": "Delete line",
   "menu.edit_duplicate_line": "Duplicate Line",

@@ -218,6 +218,8 @@
   "prefs.show_indent_guides": "Afficher les guides d'indentation",
   "prefs.show_whitespace": "Afficher les espaces",
   "prefs.highlight_word": "Marquer les autres endroits du mot sous le curseur",
+  "prefs.camel_double_click": "Double-clic : s'arrêter aux changements de casse (CamelHumps)",
+  "prefs.camel_keyboard": "Clavier, déplacement par mot : s'arrêter aux changements de casse (CamelHumps)",
   "prefs.match_brackets": "Surligner les parenthèses jumelles",
   "shortcuts.delete_line": "Supprimer la ligne",
   "menu.edit_duplicate_line": "Dupliquer la ligne",

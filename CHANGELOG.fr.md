@@ -1,5 +1,10 @@
 # Journal des modifications
 
+## [2.13.0] - 2026-11-30
+
+### Ajouté
+- CamelHumps, comme dans les éditeurs JetBrains : le double clic, ainsi que le déplacement et la sélection par mot au clavier, peuvent s’arrêter aux changements de casse et aux `_`. Deux réglages dans Préférences › Éditeur, désactivés par défaut.
+
 ## [2.12.0] - 2026-11-30
 
 ### Ajouté
