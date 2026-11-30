@@ -53,6 +53,8 @@ pub struct EditorState {
     pub can_forward: bool,
     /// A tab was closed, and can be brought back.
     pub can_reopen: bool,
+    /// A folder is in the project.
+    pub has_project: bool,
     /// More than one tab is open.
     pub several_tabs: bool,
     /// The file in front can be checked for problems.
@@ -213,6 +215,12 @@ fn file(state: &MenuState, native: bool) -> Vec<Entry> {
             SubMenu::FileNew,
             t!("menu.file_new_sub"),
             new_file_entries(&sh.new_file),
+        ),
+        item_if(
+            ed.has_project,
+            t!("menu.file_new_in_project"),
+            None,
+            Message::NewInProject,
         ),
         item(t!("menu.file_open"), Some(&sh.open_file), Message::OpenFile),
         item(t!("menu.file_add_project"), None, Message::AddProject),

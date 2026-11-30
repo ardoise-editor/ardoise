@@ -8,6 +8,9 @@ use super::*;
 pub enum NameFor {
     /// A file in this folder.
     File(PathBuf),
+    /// A file in the project at this root, picked in the card when several
+    /// are open: its name may start with folders (`src/utils.py`).
+    NewInProject(PathBuf),
     /// A folder in this folder.
     Folder(PathBuf),
     /// A new name for this file or folder.
@@ -113,6 +116,19 @@ pub struct NameDialog {
     pub input: String,
 }
 
+/// A project in the list of the card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ProjectChoice {
+    root: PathBuf,
+    label: String,
+}
+
+impl std::fmt::Display for ProjectChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
 pub(super) fn name_field_id() -> iced::widget::Id {
     iced::widget::Id::new("project-name")
 }
@@ -126,7 +142,36 @@ fn valid_name(name: &str) -> bool {
         && name.trim() == name
 }
 
+/// A path that stays under its folder: names separated by `/`.
+fn valid_path(path: &str) -> bool {
+    path.split('/').all(valid_name)
+}
+
 impl ArdoiseApp {
+    /// Asks for the name of a new file in a project: the one of the file in
+    /// front is offered, else the first.
+    pub(super) fn ask_new_in_project(&mut self) -> Task<Message> {
+        let roots = &self.projects.roots;
+        let current = self.current_file.as_ref().and_then(|file| {
+            roots
+                .iter()
+                .filter(|root| file.starts_with(root))
+                .max_by_key(|root| root.components().count())
+        });
+        match current.or_else(|| roots.first()).cloned() {
+            Some(root) => self.ask_name(NameFor::NewInProject(root)),
+            None => Task::none(),
+        }
+    }
+
+    /// Another project is picked in the card; the name stays.
+    pub(super) fn new_file_project_picked(&mut self, root: PathBuf) -> Task<Message> {
+        if let ActiveOverlay::ProjectName(dialog) = &mut self.overlay {
+            dialog.purpose = NameFor::NewInProject(root);
+        }
+        iced::widget::operation::focus(name_field_id())
+    }
+
     /// The tabs that are inside `path` (or are it).
     fn tabs_inside(&self, path: &Path) -> Vec<PathBuf> {
         self.sidebar
@@ -162,12 +207,19 @@ impl ArdoiseApp {
             return Task::none();
         };
         let name = dialog.input.clone();
-        if !valid_name(&name) {
+        if matches!(dialog.purpose, NameFor::NewInProject(_)) {
+            if !valid_path(&name) {
+                self.set_status(t!("projects.invalid_path"), true);
+                return Task::none();
+            }
+        } else if !valid_name(&name) {
             self.set_status(t!("projects.invalid_name"), true);
             return Task::none();
         }
         let target = match &dialog.purpose {
-            NameFor::File(dir) | NameFor::Folder(dir) => dir.join(&name),
+            NameFor::File(dir) | NameFor::Folder(dir) | NameFor::NewInProject(dir) => {
+                dir.join(&name)
+            }
             NameFor::Rename(path) | NameFor::Duplicate(path) => path.with_file_name(&name),
         };
         // Case-only rename on a case-insensitive filesystem: `target` "exists" but is the file itself.
@@ -182,8 +234,10 @@ impl ArdoiseApp {
         }
         self.overlay = ActiveOverlay::None;
         match dialog.purpose {
-            NameFor::File(dir) => {
-                let made = std::fs::create_dir_all(&dir).and_then(|()| {
+            NameFor::File(dir) | NameFor::NewInProject(dir) => {
+                // The folders of the name are made too.
+                let parent = target.parent().unwrap_or(&dir).to_path_buf();
+                let made = std::fs::create_dir_all(&parent).and_then(|()| {
                     std::fs::OpenOptions::new()
                         .write(true)
                         .create_new(true)
@@ -193,6 +247,7 @@ impl ArdoiseApp {
                 match made {
                     Ok(()) => {
                         self.projects.open(&dir);
+                        self.projects.show(&target);
                         self.projects.refresh(true);
                         self.save_projects();
                         self.activate(target)
@@ -391,13 +446,13 @@ impl ArdoiseApp {
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
         };
         let icon = match &dialog.purpose {
-            NameFor::File(_) => "file-plus",
+            NameFor::File(_) | NameFor::NewInProject(_) => "file-plus",
             NameFor::Folder(_) => "folder-plus",
             NameFor::Rename(_) => "pencil",
             NameFor::Duplicate(_) => "copy",
         };
         let (title, confirm) = match &dialog.purpose {
-            NameFor::File(dir) => (
+            NameFor::File(dir) | NameFor::NewInProject(dir) => (
                 t!("projects.new_file_title", dir = folder_name(dir).as_str()).to_string(),
                 t!("projects.create").to_string(),
             ),
@@ -425,12 +480,38 @@ impl ArdoiseApp {
             .padding([8, 10])
             .size(14)
             .style(se_theme::Field::new(dark).style());
+        let mut body = iced::widget::column![].spacing(10);
+        if let NameFor::NewInProject(root) = &dialog.purpose {
+            let roots = &self.projects.roots;
+            if roots.len() > 1 {
+                let choices: Vec<ProjectChoice> = roots
+                    .iter()
+                    .zip(unique_labels(roots))
+                    .map(|(root, label)| ProjectChoice {
+                        root: root.clone(),
+                        label,
+                    })
+                    .collect();
+                let chosen = choices.iter().find(|c| &c.root == root).cloned();
+                body = body.push(
+                    iced::widget::pick_list(choices, chosen, |c: ProjectChoice| {
+                        Message::NewInProjectPicked(c.root)
+                    })
+                    .width(iced::Length::Fill)
+                    .padding([8, 10])
+                    .text_size(14)
+                    .style(se_theme::Select { dark }.style())
+                    .menu_style(se_theme::Select { dark }.menu_style()),
+                );
+            }
+        }
+        let body = body.push(field);
         crate::popin::card(
             dark,
             crate::popin::WIDTH_CARD,
             crate::popin::Head::new(icon, title).sub(t!("projects.name_hint").to_string()),
             Some(Message::CloseOverlay),
-            field.into(),
+            body.into(),
             Some((
                 vec![],
                 vec![
@@ -541,6 +622,56 @@ mod tests {
             std::fs::read_to_string(target.join("sub/f.txt")).unwrap(),
             "x"
         );
+    }
+
+    #[test]
+    fn a_file_is_made_in_the_project_from_the_menu() {
+        let (mut app, dir) = app_with_project();
+        let other = tempfile::tempdir().unwrap();
+        let _ = app.update(Message::ProjectPicked(Some(other.path().to_path_buf())));
+        let root_of = |app: &ArdoiseApp| match &app.overlay {
+            ActiveOverlay::ProjectName(NameDialog {
+                purpose: NameFor::NewInProject(root),
+                ..
+            }) => root.clone(),
+            overlay => panic!("{overlay:?}"),
+        };
+        // With no file of a project in front, the first one is offered.
+        let _ = app.update(Message::NewInProject);
+        assert_eq!(root_of(&app), app.projects.roots[0]);
+        let _ = app.view();
+        let _ = app.update(Message::NewInProjectPicked(other.path().to_path_buf()));
+        assert_eq!(root_of(&app), other.path());
+        // Nothing leaves the project.
+        for bad in ["../out.py", "/out.py", "a//b.py", "a/", "a/../b"] {
+            type_name(&mut app, bad);
+            assert!(app.status_is_error, "{bad}");
+            assert_eq!(root_of(&app), other.path());
+        }
+        type_name(&mut app, "tools/utils.py");
+        let made = other.path().join("tools/utils.py");
+        assert!(made.is_file());
+        assert!(!dir.path().join("tools").exists());
+        assert_eq!(app.pending_open.as_ref(), Some(&made), "it is opened");
+        assert!(app
+            .projects
+            .rows()
+            .iter()
+            .any(|r| r.entry.name == "utils.py"));
+        // The project of the file in front is offered next.
+        app.current_file = Some(made);
+        let _ = app.update(Message::NewInProject);
+        assert_eq!(root_of(&app), other.path());
+        // What is there is never written over.
+        type_name(&mut app, "tools/utils.py");
+        assert!(app.status_is_error);
+    }
+
+    #[test]
+    fn without_a_project_there_is_nothing_to_make_a_file_in() {
+        let mut app = ArdoiseApp::blank(Config::default());
+        let _ = app.update(Message::NewInProject);
+        assert!(matches!(app.overlay, ActiveOverlay::None));
     }
 
     #[test]

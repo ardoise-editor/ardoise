@@ -1303,12 +1303,13 @@ impl ArdoiseApp {
                     t!("menu.file_close_others").to_string(),
                     t!("menu.file_close_all").to_string(),
                     t!("sidebar.show_in_tree").to_string(),
-                    t!("sidebar.copy_path").to_string(),
                     t!("tabs.keep").to_string(),
                 );
                 let in_project = self.projects.roots.iter().any(|r| path.starts_with(r));
                 let untitled = is_untitled(path);
-                let with_menu = crate::pointer_area::context_menu(tab, move || {
+                let copy_menu = self.copy_menu.clone();
+                let opened = Message::CopySubmenu(None);
+                let with_menu = crate::submenu::context_menu(tab, opened, move || {
                     let item = |label: String, msg: Option<Message>| -> Element<'static, Message> {
                         let mut b = button(text(label).size(13))
                             .padding([7, 10])
@@ -1326,34 +1327,46 @@ impl ArdoiseApp {
                         }
                         b.into()
                     };
-                    container(
-                        column![
-                            item(
-                                labels.0.clone(),
-                                Some(Message::Sidebar(SidebarMessage::RemoveFile(
-                                    menu_path.clone()
-                                )))
-                            ),
-                            item(
-                                labels.1.clone(),
-                                Some(Message::CloseTabs(Some(menu_path.clone())))
-                            ),
-                            item(labels.2.clone(), Some(Message::CloseTabs(None))),
-                            item(
-                                labels.3.clone(),
-                                in_project.then(|| Message::ShowInProjects(menu_path.clone()))
-                            ),
-                            item(
-                                labels.4.clone(),
-                                (!untitled).then(|| Message::CopyPath(menu_path.clone()))
-                            ),
-                            item(labels.5.clone(), preview.then_some(Message::KeepTab)),
-                        ]
-                        .spacing(1)
-                        .padding(6),
-                    )
-                    .style(se_theme::card(dark))
-                    .into()
+                    // Where "Copy the path" is among the entries.
+                    const COPY: usize = 4;
+                    let copy = if untitled {
+                        item(t!("sidebar.copy_path").to_string(), None)
+                    } else {
+                        copy_path::entry(dark, &menu_path, 190.0)
+                    };
+                    let entries = [
+                        item(
+                            labels.0.clone(),
+                            Some(Message::Sidebar(SidebarMessage::RemoveFile(
+                                menu_path.clone(),
+                            ))),
+                        ),
+                        item(
+                            labels.1.clone(),
+                            Some(Message::CloseTabs(Some(menu_path.clone()))),
+                        ),
+                        item(labels.2.clone(), Some(Message::CloseTabs(None))),
+                        item(
+                            labels.3.clone(),
+                            in_project.then(|| Message::ShowInProjects(menu_path.clone())),
+                        ),
+                        copy,
+                        item(labels.4.clone(), preview.then_some(Message::KeepTab)),
+                    ];
+                    let entries = entries.into_iter().enumerate().map(|(i, entry)| {
+                        if i == COPY {
+                            entry
+                        } else {
+                            copy_path::other_entry(entry)
+                        }
+                    });
+                    crate::submenu::Menu {
+                        card: container(column(entries).spacing(1).padding(6))
+                            .style(se_theme::card(dark))
+                            .into(),
+                        entry: COPY,
+                        submenu: copy_path::submenu(dark, copy_menu.as_deref(), &menu_path),
+                    }
                 });
                 // The open tab has the editor's color, over the bar's bottom
                 // hairline: it joins the editor. A hairline splits the tabs.

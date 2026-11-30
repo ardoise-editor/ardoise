@@ -500,6 +500,9 @@ pub enum Message {
     EntryDuplicated(PathBuf, Result<(), String>),
     /// Asks a name for a file (false) or a folder (true) in a folder.
     NewProjectEntry(PathBuf, bool),
+    /// A new file in a project, from the File menu.
+    NewInProject,
+    NewInProjectPicked(PathBuf),
     RenameProjectEntry(PathBuf),
     ProjectNameChanged(String),
     ProjectNameSubmit,
@@ -507,7 +510,9 @@ pub enum Message {
     DeleteFolder(PathBuf),
     FolderDeleted(Result<PathBuf, String>),
     /// Puts a path on the clipboard.
-    CopyPath(PathBuf),
+    /// The submenu of the ways to copy the path of a file or a folder.
+    CopySubmenu(Option<PathBuf>),
+    CopyChosen(String),
     /// What Git ignores is left out of the trees (or shown again).
     ToggleHideIgnored,
     /// The cursor goes to the next problem (false: the previous one).
@@ -863,6 +868,7 @@ pub struct ArdoiseApp {
     open_menu: Option<TopMenu>,
     /// The submenu showing beside the open menu (the recent files, a line…).
     open_submenu: Option<crate::menus::SubMenu>,
+    copy_menu: Option<std::sync::Arc<copy_path::CopyMenu>>,
     /// What the macOS menu bar was last built from.
     #[cfg(all(target_os = "macos", not(test)))]
     native_menu_state: String,
@@ -1165,6 +1171,7 @@ impl ArdoiseApp {
             folded_tabs: BTreeSet::new(),
             open_menu: None,
             open_submenu: None,
+            copy_menu: None,
             #[cfg(all(target_os = "macos", not(test)))]
             native_menu_state: String::new(),
             menu_bounds: HashMap::new(),
@@ -1382,6 +1389,7 @@ impl ArdoiseApp {
                     | Message::ToggleMenu(_)
                     | Message::HoverMenu(_)
                     | Message::SetSubmenu(_)
+                    | Message::CopySubmenu(_)
                     | Message::SessionWritten(_)
                     | Message::PreviewTick
                     | Message::WindowResized(..)
@@ -1873,6 +1881,7 @@ impl ArdoiseApp {
                     self.tree_view,
                     self.sidebar_width,
                     self.plugin_menus(),
+                    self.copy_menu.clone(),
                 )
             };
             main_row = main_row.push(container(panel).width(Length::Fixed(self.sidebar_width)));
@@ -3051,6 +3060,8 @@ impl ArdoiseApp {
             } else {
                 project_ops::NameFor::File(dir)
             }),
+            Message::NewInProject => self.ask_new_in_project(),
+            Message::NewInProjectPicked(root) => self.new_file_project_picked(root),
             Message::RenameProjectEntry(path) => self.ask_name(project_ops::NameFor::Rename(path)),
             Message::ProjectNameChanged(text) => {
                 self.name_typed(text);
@@ -3063,7 +3074,11 @@ impl ArdoiseApp {
             }
             Message::DeleteFolder(dir) => self.delete_folder(dir),
             Message::FolderDeleted(result) => self.folder_deleted(result),
-            Message::CopyPath(path) => iced::clipboard::write(path.to_string_lossy().into_owned()),
+            Message::CopySubmenu(path) => {
+                self.copy_submenu(path);
+                Task::none()
+            }
+            Message::CopyChosen(value) => self.copy_choice(value),
             Message::ToggleHideIgnored => {
                 let hide = !self.projects.hide_ignored;
                 self.projects.set_hide_ignored(hide);
@@ -5973,6 +5988,7 @@ impl ArdoiseApp {
             can_back: !self.nav_back.is_empty(),
             can_forward: !self.nav_forward.is_empty(),
             can_reopen: !self.closed_tabs.is_empty(),
+            has_project: !self.projects.roots.is_empty(),
             several_tabs: self.sidebar.files().len() > 1,
             can_check: self.config.lint_enabled && self.lint_can_check(),
             has_problems: !self.visible_problems().is_empty(),
@@ -8813,6 +8829,8 @@ impl ArdoiseApp {
     }
 }
 
+#[path = "app/copy_path.rs"]
+pub mod copy_path;
 #[path = "app/file_io.rs"]
 mod file_io;
 use file_io::*;
