@@ -10,6 +10,9 @@
 - No “Untitled 1” file is created any more, at startup or when the last tab is closed.
 - The completion settings of TypeScript / JavaScript, Rust and Python show only once their language server is installed.
 
+### Fixed
+- A word or a line selected by a double or a triple click can be cut and copied from the menus.
+
 ## [2.11.0] - 2026-11-26
 
 ### Added

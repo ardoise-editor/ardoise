@@ -10,6 +10,9 @@
 - Plus aucun fichier « Sans titre 1 » n’est créé, au démarrage ou à la fermeture du dernier onglet.
 - Les réglages de complétion de TypeScript / JavaScript, Rust et Python ne s’affichent qu’une fois leur serveur de langage installé.
 
+### Corrigé
+- Un mot ou une ligne sélectionnés par un double ou un triple clic peuvent être coupés et copiés depuis les menus.
+
 ## [2.11.0] - 2026-11-26
 
 ### Ajouté

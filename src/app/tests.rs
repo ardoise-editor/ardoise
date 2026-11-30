@@ -970,6 +970,18 @@ mod behavior_tests {
     }
 
     #[test]
+    fn a_word_double_clicked_can_be_cut_and_copied() {
+        let mut app = app();
+        type_text(&mut app, "hello world");
+        app.editor.content.select_bytes(0, 2, 0);
+        let _ = app.handle(Message::EditorAction(Action::SelectWord));
+        // What turns Cut and Copy on in the menus.
+        assert!(app.menu_editor().has_selection);
+        let _ = app.handle(Message::ContextCut);
+        assert_eq!(text(&app), " world\n");
+    }
+
+    #[test]
     fn text_typed_with_no_tab_is_ignored() {
         let mut app = app();
         app.current_file = None;

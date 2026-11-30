@@ -1496,6 +1496,59 @@ impl Internal {
         self.is_dirty = true;
     }
 
+    /// Selects the word at the cursor (a double click). The library's own
+    /// takes two words when the cursor is at an end of one.
+    fn select_word(&mut self) {
+        let at = self.editor.cursor().position;
+        let Some((from, to)) = self
+            .editor
+            .line(at.line)
+            .and_then(|line| word_bounds(&line.text, at.column))
+        else {
+            return;
+        };
+        let place = |column| Position {
+            line: at.line,
+            column,
+        };
+        self.editor.move_to(Cursor {
+            position: place(to),
+            selection: Some(place(from)),
+        });
+    }
+
+    /// Lines picked (a triple click) become an ordinary selection, from one
+    /// end to the other: as the editor keeps them, both ends read as the
+    /// place clicked, and the selection as empty (Cut and Copy greyed in
+    /// the menus).
+    fn spell_out_selection(&mut self) {
+        let Some(picked) = self.editor.copy().filter(|t| !t.is_empty()) else {
+            return;
+        };
+        // A move to the right leaves the cursor at the end of a selection.
+        self.editor.perform(Action::Move(Motion::Right));
+        let end = self.editor.cursor().position;
+        let above = picked.matches('\n').count();
+        let first = picked.split('\n').next().map_or(0, str::len);
+        let start = if above == 0 {
+            Position {
+                line: end.line,
+                column: end.column - first,
+            }
+        } else {
+            let line = end.line - above;
+            let length = self.editor.line(line).map_or(0, |l| l.text.len());
+            Position {
+                line,
+                column: length - first,
+            }
+        };
+        self.editor.move_to(Cursor {
+            position: end,
+            selection: Some(start),
+        });
+    }
+
     fn main_caret(&self) -> Caret {
         let c = self.editor.cursor();
         Caret {
@@ -2186,7 +2239,14 @@ impl Content {
             let (h, t) = internal.minimap_kept.get();
             internal.minimap_kept.set((h.min(head), t.min(tail)));
         }
-        internal.editor.perform(action);
+        match action {
+            Action::SelectWord => internal.select_word(),
+            Action::SelectLine => {
+                internal.editor.perform(action);
+                internal.spell_out_selection();
+            }
+            action => internal.editor.perform(action),
+        }
         if let Some(before) = touched {
             let after = internal.editor.cursor().position.line;
             let top = before.min(after);
@@ -4962,5 +5022,72 @@ mod multi_cursor_regressions {
         content.select_bytes(0, 4, 3);
         content.add_next_occurrence(true);
         assert_eq!(content.cursor_count(), 2);
+    }
+}
+
+/// The bytes of the word at byte `col` of `line`: the run of characters of
+/// one kind there (letters, digits and `_`; blanks; or signs). Between a
+/// word and something else, the word is taken. `None` on an empty line.
+fn word_bounds(line: &str, col: usize) -> Option<(usize, usize)> {
+    let kind = |c: char| {
+        if c.is_alphanumeric() || c == '_' {
+            2
+        } else if c.is_whitespace() {
+            0
+        } else {
+            1
+        }
+    };
+    let after = line.get(col..)?.chars().next();
+    let before = line[..col].chars().next_back();
+    let picked = match (before.map(kind), after.map(kind)) {
+        (Some(b), Some(a)) => a.max(b),
+        (b, a) => a.or(b)?,
+    };
+    let from = line[..col]
+        .char_indices()
+        .rev()
+        .take_while(|&(_, c)| kind(c) == picked)
+        .last()
+        .map_or(col, |(i, _)| i);
+    let to = col
+        + line[col..]
+            .find(|c| kind(c) != picked)
+            .unwrap_or(line.len() - col);
+    Some((from, to))
+}
+
+#[cfg(test)]
+mod picked_selection_tests {
+    use super::*;
+
+    #[test]
+    fn a_double_or_triple_click_makes_a_selection_with_two_ends() {
+        for (line, col, action, expected, range) in [
+            (0, 1, Action::SelectWord, "hello", ((0, 0), (0, 5))),
+            // At the start and at the end of the word.
+            (0, 6, Action::SelectWord, "world", ((0, 6), (0, 11))),
+            (0, 5, Action::SelectWord, "hello", ((0, 0), (0, 5))),
+            (0, 11, Action::SelectWord, "world", ((0, 6), (0, 11))),
+            (1, 2, Action::SelectWord, "un", ((1, 0), (1, 2))),
+            (1, 7, Action::SelectWord, "été", ((1, 4), (1, 9))),
+            (1, 2, Action::SelectLine, "un  été", ((1, 0), (1, 9))),
+        ] {
+            let mut content = Content::with_text("hello world\nun  été\n");
+            content.select_bytes(line, col, 0);
+            content.perform(action);
+            assert_eq!(content.selection().as_deref(), Some(expected));
+            assert_eq!(content.selection_range(), Some(range), "{expected}");
+            assert_eq!(content.cursor_position(), range.1);
+        }
+    }
+
+    #[test]
+    fn an_empty_line_picked_has_nothing_selected() {
+        let mut content = Content::with_text("a\n\nb\n");
+        content.select_bytes(1, 0, 0);
+        content.perform(Action::SelectLine);
+        assert_eq!(content.selection_range(), None);
+        assert_eq!(content.cursor_position(), (1, 0));
     }
 }
