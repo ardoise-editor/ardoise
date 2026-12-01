@@ -218,6 +218,10 @@ pub enum ActiveOverlay {
     FindInFiles,
     /// A name asked for a file or folder of a project.
     ProjectName(project_ops::NameDialog),
+    /// What was dropped from outside, and the folder it would be copied to.
+    ConfirmDrop(Vec<PathBuf>, PathBuf),
+    /// The trash refused this file or folder: why.
+    ConfirmPermanentDelete(PathBuf, String),
     /// A folder to delete for good, everything in it.
     ConfirmFolderDelete(PathBuf),
     /// A file or folder dragged onto a folder, to move there.
@@ -484,6 +488,16 @@ pub enum Message {
     TreePress(PathBuf),
     TreeHover(PathBuf),
     TreeRelease,
+    /// A press outside the tree: its keys are no longer wanted.
+    TreeBlur,
+    WindowOpened(iced::window::Id),
+    /// The window's `wl_display` (0 elsewhere): files are listened for there.
+    WaylandDisplay(usize),
+    /// Files dragged over the window, under Wayland.
+    FilesDrag(crate::native_files::Drag),
+    /// Where the list of projects is, if it shows, for files dragged there.
+    DragBounds(Option<iced::Rectangle>),
+    FilesDroppedAt(Vec<PathBuf>, iced::Point, Option<iced::Rectangle>),
     /// Moves a file or folder into a folder (after the question).
     MoveEntry(PathBuf, PathBuf),
     /// The tree was scrolled: how far, and how high it is.
@@ -503,6 +517,7 @@ pub enum Message {
     /// A new file in a project, from the File menu.
     NewInProject,
     NewInProjectPicked(PathBuf),
+    NewInProjectOfKind(&'static str),
     RenameProjectEntry(PathBuf),
     ProjectNameChanged(String),
     ProjectNameSubmit,
@@ -510,8 +525,34 @@ pub enum Message {
     DeleteFolder(PathBuf),
     FolderDeleted(Result<PathBuf, String>),
     /// Puts a path on the clipboard.
-    /// The submenu of the ways to copy the path of a file or a folder.
-    CopySubmenu(Option<PathBuf>),
+    /// The submenu open in the menu of a file or folder.
+    ContextSub(Option<(crate::menus::SubMenu, PathBuf)>),
+    /// What Git said of the page of a path, for the submenu that shows it.
+    RepositoryPage(
+        PathBuf,
+        crate::menus::SubMenu,
+        Option<(&'static str, String)>,
+    ),
+    FileCut(PathBuf),
+    FileCopy(PathBuf),
+    /// Paste into this folder: the clipboard is read, then what it holds.
+    FilePaste(PathBuf),
+    FilePasteText(PathBuf, Option<String>),
+    FilesPasted(Result<(), String>),
+    TreeShortcut(&'static str),
+    DroppedFromOutside(PathBuf),
+    DropConfirmed,
+    DismissNotice,
+    /// The trash refused this: why. Deleting for good is asked.
+    TrashFailed(PathBuf, String),
+    DeleteForGood(PathBuf),
+    /// Typed in a field that only shows: nothing changes.
+    ReadOnlyTyped,
+    /// A click on a folder of the tree: a second one in a row opens it.
+    TreeFolderClicked(PathBuf),
+    NewProjectFile(PathBuf, &'static str),
+    OpenWithSystem(PathBuf),
+    OpenWeb(String),
     CopyChosen(String),
     /// What Git ignores is left out of the trees (or shown again).
     ToggleHideIgnored,
@@ -736,6 +777,8 @@ pub enum Message {
     ShortcutChecked(Box<Message>, bool),
     /// The user confirmed closing a tab that has unsaved changes.
     ConfirmDiscard(PathBuf),
+    /// Alt was pressed and released alone.
+    AltTapped,
     /// The user chose to overwrite a file that changed on disk.
     ConfirmOverwrite,
     // Updater
@@ -759,6 +802,13 @@ pub enum Message {
     /// An in-document anchor link (`#slug`) was clicked in the Markdown
     /// preview.
     MarkdownLinkClicked(String),
+    /// A picture of the preview was read (or could not be): the document
+    /// it is of, and its address there.
+    PreviewPicture(
+        Option<PathBuf>,
+        String,
+        Option<crate::preview::images::Picture>,
+    ),
     /// Resolves the position of the heading `MarkdownLinkClicked` targeted.
     PreviewScrollTo(Option<f32>),
 }
@@ -866,9 +916,25 @@ pub struct ArdoiseApp {
     /// The groups of tabs that are folded.
     folded_tabs: BTreeSet<Option<PathBuf>>,
     open_menu: Option<TopMenu>,
+    /// The rows the keyboard is on, in the open menu and in its submenu.
+    /// The pictures of the Markdown preview, of which document, and the
+    /// revision of the preview they were last looked for.
+    pictures: std::sync::Arc<crate::preview::images::Pictures>,
+    pictures_of: Option<PathBuf>,
+    pictures_rev: u64,
+    menu_pick: Option<usize>,
+    menu_sub_pick: Option<usize>,
     /// The submenu showing beside the open menu (the recent files, a line…).
     open_submenu: Option<crate::menus::SubMenu>,
-    copy_menu: Option<std::sync::Arc<copy_path::CopyMenu>>,
+    context_menu_sub: Option<std::sync::Arc<context_menus::OpenSub>>,
+    /// What was cut in the tree: pasted, it moves.
+    file_cut: Option<PathBuf>,
+    /// Where the list of projects is, while files are dragged over it.
+    drag_bounds: Option<iced::Rectangle>,
+    /// The language servers whose offer was closed.
+    dismissed_offers: HashSet<&'static str>,
+    /// The folder of the tree clicked last, and when.
+    folder_click: Option<(PathBuf, std::time::Instant)>,
     /// What the macOS menu bar was last built from.
     #[cfg(all(target_os = "macos", not(test)))]
     native_menu_state: String,
@@ -1069,9 +1135,11 @@ pub enum LargeMove {
 
 fn megabytes(bytes: u64) -> String {
     if bytes >= 1024 * 1024 * 1024 {
-        format!("{:.2} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+        let n = crate::i18n::decimal(bytes as f64 / (1024.0 * 1024.0 * 1024.0), 2);
+        t!("status.size_gb", n = n).to_string()
     } else {
-        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+        let n = crate::i18n::decimal(bytes as f64 / (1024.0 * 1024.0), 1);
+        t!("status.size_mb", n = n).to_string()
     }
 }
 /// The same limit for pasted text.
@@ -1170,8 +1238,17 @@ impl ArdoiseApp {
             history_diff: Default::default(),
             folded_tabs: BTreeSet::new(),
             open_menu: None,
+            menu_pick: None,
+            menu_sub_pick: None,
+            pictures: Default::default(),
+            pictures_of: None,
+            pictures_rev: 0,
             open_submenu: None,
-            copy_menu: None,
+            context_menu_sub: None,
+            file_cut: None,
+            drag_bounds: None,
+            dismissed_offers: HashSet::new(),
+            folder_click: None,
             #[cfg(all(target_os = "macos", not(test)))]
             native_menu_state: String::new(),
             menu_bounds: HashMap::new(),
@@ -1337,6 +1414,15 @@ impl ArdoiseApp {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let had_preferences = self.show_preferences;
         let mut task = self.update_message(message);
+        // The Git plugin may have come or gone.
+        self.projects
+            .set_hide_ignored(self.config.projects_hide_ignored && self.git_installed());
+        task = Task::batch([task, self.load_pictures()]);
+        // What changed here is read again in the background; asked for while
+        // a reading goes on, it is done when that one is over.
+        if self.projects.is_stale() {
+            task = Task::batch([task, self.reload_projects()]);
+        }
         // However they were opened, the Preferences (and their search) show
         // what depends on the servers installed.
         if self.show_preferences && !had_preferences {
@@ -1389,7 +1475,8 @@ impl ArdoiseApp {
                     | Message::ToggleMenu(_)
                     | Message::HoverMenu(_)
                     | Message::SetSubmenu(_)
-                    | Message::CopySubmenu(_)
+                    | Message::ContextSub(_)
+                    | Message::RepositoryPage(..)
                     | Message::SessionWritten(_)
                     | Message::PreviewTick
                     | Message::WindowResized(..)
@@ -1478,36 +1565,7 @@ impl ArdoiseApp {
                 return Some(Message::EscapePressed);
             }
 
-            let key_str = match key.as_ref() {
-                Key::Character(c) => c.to_lowercase(),
-                Key::Named(Named::Enter) => "Return".to_string(),
-                Key::Named(Named::Tab) => "Tab".to_string(),
-                Key::Named(Named::ArrowUp) => "ArrowUp".to_string(),
-                Key::Named(Named::ArrowDown) => "ArrowDown".to_string(),
-                Key::Named(Named::ArrowLeft) => "ArrowLeft".to_string(),
-                Key::Named(Named::ArrowRight) => "ArrowRight".to_string(),
-                Key::Named(Named::Home) => "Home".to_string(),
-                Key::Named(Named::End) => "End".to_string(),
-                Key::Named(Named::PageUp) => "PageUp".to_string(),
-                Key::Named(Named::PageDown) => "PageDown".to_string(),
-                Key::Named(Named::Delete) => "Delete".to_string(),
-                Key::Named(Named::Insert) => "Insert".to_string(),
-                Key::Named(Named::Backspace) => "Backspace".to_string(),
-                Key::Named(Named::Space) => "Space".to_string(),
-                Key::Named(Named::F1) => "F1".to_string(),
-                Key::Named(Named::F2) => "F2".to_string(),
-                Key::Named(Named::F3) => "F3".to_string(),
-                Key::Named(Named::F4) => "F4".to_string(),
-                Key::Named(Named::F5) => "F5".to_string(),
-                Key::Named(Named::F6) => "F6".to_string(),
-                Key::Named(Named::F7) => "F7".to_string(),
-                Key::Named(Named::F8) => "F8".to_string(),
-                Key::Named(Named::F9) => "F9".to_string(),
-                Key::Named(Named::F10) => "F10".to_string(),
-                Key::Named(Named::F11) => "F11".to_string(),
-                Key::Named(Named::F12) => "F12".to_string(),
-                _ => return None,
-            };
+            let key_str = key_name(&key)?;
             // Plain typing in a widget is none of the app's business (and
             // would wake it up on every keystroke); modified keys and keys a
             // widget left alone are.
@@ -1567,8 +1625,14 @@ impl ArdoiseApp {
         let autosave =
             iced::time::every(std::time::Duration::from_secs(1)).map(|_| Message::AutoSave);
 
+        // A tap of Alt opens the menu bar.
+        let alt_tap = iced::event::listen_with(|event, _status, _window| {
+            menu_keys::alt_tapped(&event).then_some(Message::AltTapped)
+        });
+
         let mut subscriptions = vec![
             keys,
+            alt_tap,
             double_shift,
             modifiers,
             autosave,
@@ -1588,6 +1652,30 @@ impl ArdoiseApp {
                     }
                     _ => None,
                 }
+            }));
+        }
+        // With a menu open, the keys the editor takes for itself too (the
+        // others come by `keys`).
+        if self.open_menu.is_some() {
+            subscriptions.push(iced::event::listen_with(|event, status, _window| {
+                use iced::keyboard::Event;
+                let iced::Event::Keyboard(Event::KeyPressed { key, modifiers, .. }) = event else {
+                    return None;
+                };
+                let key = key_name(&key)?;
+                if status == iced::event::Status::Ignored
+                    || modifiers.command()
+                    || modifiers.alt()
+                    || key == "Return"
+                {
+                    return None;
+                }
+                Some(Message::KeyPressed {
+                    key,
+                    ctrl: false,
+                    shift: modifiers.shift(),
+                    alt: false,
+                })
             }));
         }
         if self.ipc_listening {
@@ -1618,6 +1706,37 @@ impl ArdoiseApp {
                     _ => None,
                 },
             ));
+        }
+        subscriptions.push(iced::event::listen_with(
+            |event, _status, _window| match event {
+                iced::Event::Window(iced::window::Event::FileDropped(path)) => {
+                    Some(Message::DroppedFromOutside(path))
+                }
+                _ => None,
+            },
+        ));
+        subscriptions.push(iced::window::open_events().map(Message::WindowOpened));
+        subscriptions
+            .push(iced::Subscription::run(crate::native_files::drags).map(Message::FilesDrag));
+        // Cut, copy and paste in the tree, only when no field took the key.
+        if self.tree_takes_clipboard() {
+            subscriptions.push(iced::event::listen_with(|event, status, _window| {
+                use iced::keyboard::{Event, Key};
+                let iced::Event::Keyboard(Event::KeyPressed { key, modifiers, .. }) = event else {
+                    return None;
+                };
+                if status != iced::event::Status::Ignored || !modifiers.command() || modifiers.alt()
+                {
+                    return None;
+                }
+                let Key::Character(c) = key.as_ref() else {
+                    return None;
+                };
+                ["c", "x", "v"]
+                    .into_iter()
+                    .find(|k| c.eq_ignore_ascii_case(k))
+                    .map(Message::TreeShortcut)
+            }));
         }
         if self.tree_drag.is_some() {
             subscriptions.push(iced::event::listen_with(
@@ -1710,11 +1829,19 @@ impl ArdoiseApp {
         let editor_with_context = self.editor_pane(preview_kind, view_mode, dark);
         let editor_with_context = self.with_split(editor_with_context, dark);
 
-        // The search card floats over the top-right corner of the editor.
-        let body: Element<'_, Message> = if self.show_search && !self.no_tab() {
+        // The search card, and the one to go to a line, float over the
+        // top-right corner of the editor.
+        let going = self.overlay == ActiveOverlay::GotoLine;
+        let body: Element<'_, Message> = if (going || self.show_search) && !self.no_tab() {
             crate::floating::top_right(
                 editor_with_context,
-                self.search.view(dark),
+                if going {
+                    self.goto_line_card(dark)
+                } else {
+                    container(self.search.view(dark))
+                        .id(crate::search::search_layer())
+                        .into()
+                },
                 12.0,
                 // Clear of the minimap.
                 16.0 + if self.config.show_minimap && view_mode != ViewMode::Preview {
@@ -1727,6 +1854,16 @@ impl ArdoiseApp {
             editor_with_context
         };
 
+        let plugin_sidebar = self.plugin_sidebar(dark);
+        let list_shown = self.show_sidebar
+            && (self.panels.files || self.panels.projects || plugin_sidebar.is_some());
+        let right_shown = self.plugins.right.is_some();
+        let fitted = fitted_widths(
+            self.config.window_width,
+            list_shown.then_some(self.sidebar_width),
+            right_shown.then_some(self.right_width),
+        );
+        let (list_width, right_width) = fitted;
         let (line, byte_col) = self.editor.content.cursor_position();
         // Columns count characters, not the bytes the editor indexes by.
         let cursor = (
@@ -1739,10 +1876,25 @@ impl ArdoiseApp {
         let selection_info = self.selection_info.clone();
         let status_bar = crate::editor::statusbar::view(crate::editor::statusbar::Info {
             has_tab: !self.no_tab(),
-            status: &self.status_message,
-            is_error: self.status_is_error,
-            offer: self.status_offer(),
+            // An error stands in the banner under the tabs.
+            status: if self.status_is_error {
+                ""
+            } else {
+                &self.status_message
+            },
             dark,
+            width: self.config.window_width
+                - SIDEBAR_LEFT
+                - if list_shown {
+                    fitted.0 + SIDEBAR_GRIP + 1.0
+                } else {
+                    0.0
+                }
+                - if right_shown {
+                    fitted.1 + SIDEBAR_GRIP + 1.0
+                } else {
+                    0.0
+                },
             cursor,
             line_ending: if self.format.mixed {
                 t!("status.mixed_endings").to_string()
@@ -1837,6 +1989,9 @@ impl ArdoiseApp {
                 .style(se_theme::accent_banner(dark)),
             );
         }
+        if let Some(notice) = self.notice_bar(dark) {
+            panel = panel.push(notice);
+        }
         panel = panel.push(body);
         if let Some(errors) = error_panel {
             panel = panel.push(errors);
@@ -1862,10 +2017,7 @@ impl ArdoiseApp {
         // and the editor is the handle that resizes the list.
         let mut main_row = row![].height(Length::Fill);
         main_row = main_row.push(self.activity_bar(dark)).push(vrule(dark));
-        let plugin_sidebar = self.plugin_sidebar(dark);
-        if self.show_sidebar
-            && (self.panels.files || self.panels.projects || plugin_sidebar.is_some())
-        {
+        if list_shown {
             let panel: Element<Message> = if let Some(panel) = plugin_sidebar {
                 panel
             } else {
@@ -1879,12 +2031,14 @@ impl ArdoiseApp {
                     &self.file_marks,
                     self.panels,
                     self.tree_view,
-                    self.sidebar_width,
+                    list_width,
                     self.plugin_menus(),
-                    self.copy_menu.clone(),
+                    self.context_menu_sub.clone(),
+                    !self.closed_tabs.is_empty(),
+                    self.git_installed(),
                 )
             };
-            main_row = main_row.push(container(panel).width(Length::Fixed(self.sidebar_width)));
+            main_row = main_row.push(container(panel).width(Length::Fixed(list_width)));
             // The edge between the list and the editor (a strip of the list
             // and the hairline): drag it to resize.
             main_row = main_row.push(
@@ -1900,8 +2054,11 @@ impl ArdoiseApp {
                 .interaction(iced::mouse::Interaction::ResizingHorizontally),
             );
         }
-        main_row = main_row.push(editor_panel);
-        if let Some(panel) = self.plugin_right(dark) {
+        main_row = main_row.push(crate::pointer_area::tells_presses(
+            editor_panel,
+            Message::TreeBlur,
+        ));
+        if let Some(panel) = self.plugin_right(dark, right_width) {
             // Its left edge is the handle that resizes it.
             main_row = main_row.push(
                 iced::widget::mouse_area(
@@ -1945,26 +2102,11 @@ impl ArdoiseApp {
             self.open_menu
                 .and_then(|m| self.menu_bounds.get(&m).copied()),
         ) {
-            let has_fmt = self
-                .editor
-                .language
-                .as_deref()
-                .map(crate::formatter::can_format)
-                .unwrap_or(false);
-            let lang_override_enabled = self.language_picker_enabled();
             let dropdown = crate::menu_bar::dropdown_view(
                 menu,
-                &crate::menus::MenuState {
-                    config: &self.config,
-                    has_formatter: has_fmt,
-                    lang_picker_enabled: lang_override_enabled,
-                    bookmarks: self.bookmark_state(),
-                    tools: self.plugins.tools(),
-                    split: self.split.is_some(),
-                    panels: self.menu_panels(),
-                    editor: self.menu_editor(),
-                },
+                &self.menu_state(),
                 self.open_submenu,
+                (self.menu_pick, self.menu_sub_pick),
             );
             // Under the dropdown and below the menu bar (its titles stay
             // clickable), anywhere else closes the menu.
@@ -2128,7 +2270,8 @@ impl ArdoiseApp {
 
         // Modal overlays: popins, whose controls have rounded corners.
         se_theme::in_popin(|| match &self.overlay {
-            ActiveOverlay::None => with_prefs,
+            // The card to go to a line is over the editor, not a popin.
+            ActiveOverlay::None | ActiveOverlay::GotoLine => with_prefs,
             ActiveOverlay::Everywhere => {
                 let card = self.view_everywhere(dark);
                 crate::floating::modal(
@@ -2173,7 +2316,6 @@ impl ArdoiseApp {
                         t!("changelog.whats_new", version = env!("CARGO_PKG_VERSION")).to_string(),
                         Some(previous.as_str()),
                     ),
-                    ActiveOverlay::GotoLine => self.view_goto_line_overlay(dark),
                     ActiveOverlay::LanguagePicker => self.view_language_picker_overlay(dark),
                     ActiveOverlay::TextOptions(which) => self.view_text_options(dark, *which),
                     ActiveOverlay::Rename(name) => self.view_rename(dark, name),
@@ -2242,6 +2384,22 @@ impl ArdoiseApp {
                         Confirm::Delete,
                     ),
                     ActiveOverlay::ProjectName(dialog) => self.view_name_overlay(dark, dialog),
+                    ActiveOverlay::ConfirmPermanentDelete(path, why) => confirm_delete_card(
+                        dark,
+                        t!("trash.failed_title").to_string(),
+                        permanent_delete_message(path, why),
+                        t!("trash.delete_for_good").to_string(),
+                        Message::DeleteForGood(path.clone()),
+                    ),
+                    ActiveOverlay::ConfirmDrop(paths, folder) => confirm_card_kind(
+                        dark,
+                        t!("files.drop_title").to_string(),
+                        drop_message(paths, folder),
+                        None,
+                        t!("files.drop_copy").to_string(),
+                        Message::DropConfirmed,
+                        Confirm::Primary,
+                    ),
                     ActiveOverlay::ConfirmMove(source, dir) => confirm_card_kind(
                         dark,
                         t!("projects.move_title").to_string(),
@@ -2339,6 +2497,10 @@ impl Message {
             | Message::FindDue(_)
             | Message::TreeScrolled(..)
             | Message::TreeHover(_)
+            | Message::TreeBlur
+            | Message::WaylandDisplay(_)
+            | Message::WindowOpened(_)
+            | Message::DragBounds(_)
             | Message::EverywhereFiles(..)
             | Message::Results(results::ResultsMsg::Rerun_(..))
             | Message::Results(results::ResultsMsg::Exported(_))
@@ -2390,8 +2552,79 @@ impl Message {
     }
 }
 
+/// Where a link of a Markdown document leads, other than in itself.
+#[derive(Debug, PartialEq, Eq)]
+enum LinkTo {
+    Web(String),
+    File(PathBuf),
+}
+
+/// `None` for what is not followed: a scheme that would run a program or
+/// reach what the web does not (`file:`, `javascript:`…).
+fn markdown_link(href: &str, folder: Option<&Path>) -> Option<LinkTo> {
+    let lower = href.to_ascii_lowercase();
+    if ["https://", "http://", "mailto:"]
+        .iter()
+        .any(|s| lower.starts_with(s))
+    {
+        return Some(LinkTo::Web(href.to_string()));
+    }
+    crate::preview::images::local_path(href, folder).map(LinkTo::File)
+}
+
+/// A key as the shortcuts name it; `None` for those they never use.
+fn key_name(key: &iced::keyboard::Key) -> Option<String> {
+    use iced::keyboard::{key::Named, Key};
+    Some(match key.as_ref() {
+        Key::Character(c) => c.to_lowercase(),
+        Key::Named(Named::Enter) => "Return".to_string(),
+        Key::Named(Named::Tab) => "Tab".to_string(),
+        Key::Named(Named::ArrowUp) => "ArrowUp".to_string(),
+        Key::Named(Named::ArrowDown) => "ArrowDown".to_string(),
+        Key::Named(Named::ArrowLeft) => "ArrowLeft".to_string(),
+        Key::Named(Named::ArrowRight) => "ArrowRight".to_string(),
+        Key::Named(Named::Home) => "Home".to_string(),
+        Key::Named(Named::End) => "End".to_string(),
+        Key::Named(Named::PageUp) => "PageUp".to_string(),
+        Key::Named(Named::PageDown) => "PageDown".to_string(),
+        Key::Named(Named::Delete) => "Delete".to_string(),
+        Key::Named(Named::Insert) => "Insert".to_string(),
+        Key::Named(Named::Backspace) => "Backspace".to_string(),
+        Key::Named(Named::Space) => "Space".to_string(),
+        Key::Named(Named::F1) => "F1".to_string(),
+        Key::Named(Named::F2) => "F2".to_string(),
+        Key::Named(Named::F3) => "F3".to_string(),
+        Key::Named(Named::F4) => "F4".to_string(),
+        Key::Named(Named::F5) => "F5".to_string(),
+        Key::Named(Named::F6) => "F6".to_string(),
+        Key::Named(Named::F7) => "F7".to_string(),
+        Key::Named(Named::F8) => "F8".to_string(),
+        Key::Named(Named::F9) => "F9".to_string(),
+        Key::Named(Named::F10) => "F10".to_string(),
+        Key::Named(Named::F11) => "F11".to_string(),
+        Key::Named(Named::F12) => "F12".to_string(),
+        _ => return None,
+    })
+}
+
 impl ArdoiseApp {
     fn handle(&mut self, message: Message) -> Task<Message> {
+        // An open menu has the keyboard.
+        if self.open_menu.is_some() {
+            match &message {
+                Message::KeyPressed { key, .. } => {
+                    let key = key.clone();
+                    return self.menu_key(&key);
+                }
+                // The editor under it keeps its focus, not what is typed.
+                Message::EditorAction(_) => return Task::none(),
+                Message::EscapePressed if self.open_submenu.take().is_some() => {
+                    self.menu_sub_pick = None;
+                    return Task::none();
+                }
+                _ => {}
+            }
+        }
         // Passive/background messages must not close an open dropdown: X11
         // fires a spurious ModifiersChanged right after the very click that
         // opens the menu, AutoSave ticks every 5s regardless of the UI, and
@@ -2402,6 +2635,7 @@ impl ArdoiseApp {
                 Message::ToggleMenu(_)
                     | Message::HoverMenu(_)
                     | Message::SetSubmenu(_)
+                    | Message::AltTapped
                     | Message::MenuBounds(..)
                     | Message::ModifiersChanged { .. }
                     | Message::AutoSave
@@ -2423,6 +2657,12 @@ impl ArdoiseApp {
 
         match message {
             Message::EditorAction(action) => {
+                // A click in the text leaves the card to go to a line.
+                if self.overlay == ActiveOverlay::GotoLine
+                    && matches!(action, text_editor::Action::Click(_))
+                {
+                    self.overlay = ActiveOverlay::None;
+                }
                 // The editor has the keyboard again.
                 self.plugins.grid_focus = None;
                 self.plugins.panel_focus = None;
@@ -2480,7 +2720,10 @@ impl ArdoiseApp {
                 ));
                 Task::none()
             }
+            Message::AltTapped => self.toggle_menu_bar(),
             Message::SetSubmenu(open) => {
+                self.menu_pick = None;
+                self.menu_sub_pick = None;
                 self.open_submenu = open;
                 Task::none()
             }
@@ -2490,6 +2733,8 @@ impl ArdoiseApp {
                 Task::none()
             }
             Message::ToggleMenu(menu) => {
+                self.menu_pick = None;
+                self.menu_sub_pick = None;
                 self.open_menu = if self.open_menu == Some(menu) {
                     None
                 } else {
@@ -2499,6 +2744,8 @@ impl ArdoiseApp {
             }
             Message::HoverMenu(menu) => {
                 if self.open_menu.is_some() && self.open_menu != Some(menu) {
+                    self.menu_pick = None;
+                    self.menu_sub_pick = None;
                     self.open_menu = Some(menu);
                     self.query_menu_bounds()
                 } else {
@@ -2605,7 +2852,7 @@ impl ArdoiseApp {
                     return self.handle(Message::FormatFile);
                 }
                 self.fix_before_save();
-                self.trim_before_save();
+                self.trim_before_save(self.current_file.clone().as_deref());
                 if let Some(path) = self.current_file.clone() {
                     if self.changed_on_disk(&path) {
                         self.overlay = ActiveOverlay::ConfirmOverwrite(path);
@@ -2615,10 +2862,10 @@ impl ArdoiseApp {
                 let content = crate::editor::buffer_text(&self.editor.content);
                 let origin = self.current_file.clone();
                 match origin.clone() {
-                    Some(path) if !is_untitled(&path) => save_command(
-                        origin,
-                        save_file(path, content, self.save_format(self.format)),
-                    ),
+                    Some(path) if !is_untitled(&path) => {
+                        let format = self.save_format(&path, self.format);
+                        save_command(origin, save_file(path, content, format))
+                    }
                     Some(_) => self.start_save_as(origin),
                     None => Task::none(),
                 }
@@ -2657,6 +2904,18 @@ impl ArdoiseApp {
                         );
                         return Task::none();
                     }
+                    // A file that was nowhere yet takes the line endings
+                    // and the encoding asked for where it goes.
+                    if origin.as_deref().is_some_and(is_untitled) {
+                        if origin == self.current_file {
+                            self.format = new_file_format(&path, self.format);
+                            self.trim_before_save(Some(&path));
+                        } else if let Some(entry) =
+                            origin.as_ref().and_then(|o| self.file_cache.get_mut(o))
+                        {
+                            entry.format = new_file_format(&path, entry.format);
+                        }
+                    }
                     // Whatever the tab holds now is what gets written.
                     let content = if origin == self.current_file {
                         crate::editor::buffer_text(&self.editor.content)
@@ -2683,7 +2942,8 @@ impl ArdoiseApp {
                             .map(|c| c.format)
                             .unwrap_or_default()
                     };
-                    save_command(origin, save_file(path, content, self.save_format(format)))
+                    let format = self.save_format(&path, format);
+                    save_command(origin, save_file(path, content, format))
                 }
                 Err(e) if e == CANCELLED => Task::none(),
                 Err(e) => {
@@ -2724,7 +2984,7 @@ impl ArdoiseApp {
                                 || self.sidebar.files().contains(o)
                                 || self.sidebar.files().contains(&path)
                         });
-                        if still_open && !self.is_scratch(&path) {
+                        if still_open {
                             self.sidebar.add_file(path.clone());
                         }
                         let saved_fp = fingerprint(&saved);
@@ -2739,6 +2999,12 @@ impl ArdoiseApp {
                             self.disk_stamp = stamp;
                             self.external_warned = false;
                             self.current_file = Some(path.clone());
+                            if let Some(chosen) =
+                                origin.as_ref().and_then(|o| self.indents.remove(o))
+                            {
+                                self.indents.insert(path.clone(), chosen);
+                            }
+                            self.settle_indent(&path);
                         } else if let Some(entry) = self.file_cache.get_mut(&path) {
                             entry.dirty = entry.text().is_some_and(|t| t != saved);
                             entry.saved_fp = Some(saved_fp);
@@ -2772,8 +3038,6 @@ impl ArdoiseApp {
                 self.close_many(paths)
             }
             Message::CloseFile => match self.current_file.clone() {
-                // Scratch files stay until they are deleted.
-                Some(path) if self.is_scratch(&path) => Task::none(),
                 Some(path) => self.request_close(path),
                 None => Task::none(),
             },
@@ -2925,11 +3189,10 @@ impl ArdoiseApp {
             Message::ScratchDelete(path) => {
                 self.overlay = ActiveOverlay::None;
                 let command = self.close_path(path.clone());
+                self.closed_tabs.retain(|p| *p != path);
                 self.bookmarks.clear(&path);
-                if let Err(e) = crate::fsutil::trash_or_remove(&path) {
-                    if e.kind() != std::io::ErrorKind::NotFound {
-                        self.scratch.error = Some(e.to_string());
-                    }
+                if let Err(e) = crate::fsutil::move_to_trash(&path) {
+                    self.overlay = ActiveOverlay::ConfirmPermanentDelete(path, e.to_string());
                 }
                 self.scratch.refresh();
                 command
@@ -2960,6 +3223,9 @@ impl ArdoiseApp {
                 self.close_path(path)
             }
             Message::ToggleSearch => {
+                if self.no_tab() && !self.show_search {
+                    return Task::none();
+                }
                 self.show_search = !self.show_search;
                 if self.show_search {
                     // Ready to type, as the card opens.
@@ -3061,6 +3327,11 @@ impl ArdoiseApp {
                 project_ops::NameFor::File(dir)
             }),
             Message::NewInProject => self.ask_new_in_project(),
+            Message::NewInProjectOfKind(extension) => {
+                let task = self.ask_new_in_project();
+                self.name_takes_extension(extension);
+                task
+            }
             Message::NewInProjectPicked(root) => self.new_file_project_picked(root),
             Message::RenameProjectEntry(path) => self.ask_name(project_ops::NameFor::Rename(path)),
             Message::ProjectNameChanged(text) => {
@@ -3074,15 +3345,81 @@ impl ArdoiseApp {
             }
             Message::DeleteFolder(dir) => self.delete_folder(dir),
             Message::FolderDeleted(result) => self.folder_deleted(result),
-            Message::CopySubmenu(path) => {
-                self.copy_submenu(path);
+            Message::RepositoryPage(owner, id, page) => {
+                self.repository_page_found(owner, id, page);
+                Task::none()
+            }
+            Message::ContextSub(open) => self.context_sub(open),
+            Message::FileCut(path) => self.take_file(path, true),
+            Message::FileCopy(path) => self.take_file(path, false),
+            // A file manager's list of files first (Wayland), else the text.
+            Message::FilePaste(folder) => Task::perform(crate::native_files::read(), |list| list)
+                .then(move |list| {
+                    let folder = folder.clone();
+                    match list {
+                        Some(list) => Task::done(Message::FilePasteText(folder, Some(list))),
+                        None => iced::clipboard::read()
+                            .map(move |text| Message::FilePasteText(folder.clone(), text)),
+                    }
+                }),
+            Message::FilePasteText(folder, text) => self.paste_files(folder, text),
+            Message::FilesPasted(result) => {
+                self.files_pasted(result);
+                Task::none()
+            }
+            Message::TreeShortcut(key) => self.tree_shortcut(key),
+            Message::DroppedFromOutside(path) => self.dropped_from_outside(path),
+            Message::TrashFailed(path, why) => {
+                self.overlay = ActiveOverlay::ConfirmPermanentDelete(path, why);
+                Task::none()
+            }
+            Message::DeleteForGood(path) => {
+                // Only what the question was about.
+                if !matches!(&self.overlay, ActiveOverlay::ConfirmPermanentDelete(asked, _) if *asked == path)
+                {
+                    return Task::none();
+                }
+                self.overlay = ActiveOverlay::None;
+                let folder = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir());
+                let result = crate::fsutil::remove_for_good(&path)
+                    .map_err(|e| format!("{}: {e}", path.display()));
+                self.scratch.refresh();
+                if folder {
+                    self.folder_deleted(result.map(|()| path))
+                } else {
+                    self.handle(Message::FileDeleted(result))
+                }
+            }
+            Message::DismissNotice => {
+                self.dismiss_notice();
+                Task::none()
+            }
+            Message::ReadOnlyTyped => Task::none(),
+            Message::DropConfirmed => {
+                match std::mem::replace(&mut self.overlay, ActiveOverlay::None) {
+                    ActiveOverlay::ConfirmDrop(paths, folder) => self.copy_into(folder, paths),
+                    other => {
+                        self.overlay = other;
+                        Task::none()
+                    }
+                }
+            }
+            Message::TreeFolderClicked(dir) => {
+                self.tree_folder_clicked(dir);
+                Task::none()
+            }
+            Message::NewProjectFile(folder, extension) => self.ask_file_of_kind(folder, extension),
+            Message::OpenWithSystem(path) => {
+                plugins::open_url(&path.to_string_lossy());
+                Task::none()
+            }
+            Message::OpenWeb(url) => {
+                plugins::open_url(&url);
                 Task::none()
             }
             Message::CopyChosen(value) => self.copy_choice(value),
             Message::ToggleHideIgnored => {
-                let hide = !self.projects.hide_ignored;
-                self.projects.set_hide_ignored(hide);
-                self.config.projects_hide_ignored = hide;
+                self.config.projects_hide_ignored = !self.config.projects_hide_ignored;
                 self.config_dirty = true;
                 Task::none()
             }
@@ -3090,6 +3427,23 @@ impl ArdoiseApp {
                 self.tree_focus = true;
                 self.projects.selected = Some(path.clone());
                 self.tree_drag = Some((path, false));
+                Task::none()
+            }
+            Message::WindowOpened(id) => {
+                iced::window::run(id, crate::native_files::display_of).map(Message::WaylandDisplay)
+            }
+            Message::WaylandDisplay(display) => {
+                crate::native_files::start(display);
+                Task::none()
+            }
+            Message::FilesDrag(drag) => self.files_dragged(drag),
+            Message::DragBounds(bounds) => {
+                self.drag_bounds = bounds;
+                Task::none()
+            }
+            Message::FilesDroppedAt(paths, at, bounds) => self.files_dropped_at(paths, at, bounds),
+            Message::TreeBlur => {
+                self.tree_focus = false;
                 Task::none()
             }
             Message::TreeHover(over) => {
@@ -3209,7 +3563,7 @@ impl ArdoiseApp {
                 )
             }
             Message::RefreshProjects => {
-                self.projects.refresh(true);
+                self.projects.invalidate();
                 Task::none()
             }
             Message::OpenLintSettings => {
@@ -3486,12 +3840,8 @@ impl ArdoiseApp {
             Message::OpenOutline => self.open_outline(),
             Message::OutlineLoaded(path, result) => self.outline_loaded(path, result),
             Message::RenameSymbol => {
-                if self
-                    .editor
-                    .language
-                    .as_deref()
-                    .is_none_or(|e| crate::lsp::server_of(e).is_none())
-                {
+                let language = self.editor.language.clone();
+                if !language.is_some_and(|e| self.server_installed(&e)) {
                     self.set_status(t!("rename.no_server"), true);
                     return Task::none();
                 }
@@ -3549,7 +3899,7 @@ impl ArdoiseApp {
                 };
                 if self.lint.hover.is_some()
                     || self.large_view().is_some()
-                    || crate::lsp::server_of(&ext).is_none()
+                    || !self.server_installed(&ext)
                 {
                     return Task::none();
                 }
@@ -4004,10 +4354,14 @@ impl ArdoiseApp {
                 self.bookmarks.clear(&path);
                 self.plugins_before_delete(&path, &chosen);
                 let close = self.close_path(path.clone());
-                let delete = Task::perform(delete_file(path), Message::FileDeleted);
+                let delete = Task::perform(delete_file(path.clone()), move |result| match result {
+                    Ok(()) => Message::FileDeleted(Ok(())),
+                    Err(why) => Message::TrashFailed(path.clone(), why),
+                });
                 Task::batch([close, delete])
             }
             Message::FileDeleted(result) => {
+                self.scratch.refresh();
                 match result {
                     Ok(()) => self.set_status(t!("status.file_deleted"), false),
                     Err(e) => self.set_status(format!("{}: {e}", t!("status.error")), true),
@@ -4539,6 +4893,10 @@ impl ArdoiseApp {
                 Task::none()
             }
             Message::OpenGotoLine => {
+                // Its card stands over the text: without one it can't show.
+                if self.no_tab() || self.show_preferences {
+                    return Task::none();
+                }
                 self.goto_line_input = String::new();
                 self.overlay = ActiveOverlay::GotoLine;
                 iced::widget::operation::focus(goto_line_id())
@@ -4771,6 +5129,10 @@ impl ArdoiseApp {
                     }
                     return Task::none();
                 }
+                // In a window over the editor, Tab goes from field to field.
+                if key == "Tab" && !ctrl && !alt && self.a_window_has_the_fields() {
+                    return menu_keys::focus_within(crate::floating::modal_layer(), shift);
+                }
                 // The small lists (language, encoding, tasks, spelling…): the
                 // arrows go through them and Enter takes the row.
                 let choices = self.overlay_choices();
@@ -4850,6 +5212,12 @@ impl ArdoiseApp {
                 // The Results panel, clicked last: its keys.
                 if let Some(task) = self.results_key(&key, ctrl, shift, alt) {
                     return task;
+                }
+                // The tree, clicked last: Delete and F2 are about the line picked.
+                if !ctrl && !alt && !shift && self.tree_takes_clipboard() {
+                    if let Some(task) = self.tree_key(&key) {
+                        return task;
+                    }
                 }
                 // The tree, clicked last: the arrows move in it, Enter opens.
                 if self.tree_focus && !ctrl && !alt && self.show_sidebar && self.panels.projects {
@@ -4997,6 +5365,7 @@ impl ArdoiseApp {
                         "0" => self.handle(Message::Zoom(0)),
                         _ => Task::none(),
                     },
+                    None if key == "F10" && !ctrl && !alt && !shift => self.toggle_menu_bar(),
                     None => Task::none(),
                 }
             }
@@ -5134,7 +5503,7 @@ impl ArdoiseApp {
                 else {
                     return Task::none();
                 };
-                if is_untitled(&path) || crate::lsp::server_of(&ext).is_none() {
+                if is_untitled(&path) || !self.server_installed(&ext) {
                     self.set_status(t!("outline.no_server"), true);
                     return Task::none();
                 }
@@ -5172,6 +5541,7 @@ impl ArdoiseApp {
             }
             Message::ServerInstalled(binary, result) => {
                 self.servers.installing.remove(binary);
+                self.completion.installed.clear();
                 match result {
                     Ok(()) => {
                         self.servers.ready.insert(binary);
@@ -5189,6 +5559,8 @@ impl ArdoiseApp {
                 Task::none()
             }
             Message::ServersChecked((ready, removable, languages)) => {
+                // One may have come or gone outside of the app too.
+                self.completion.installed.clear();
                 self.servers.languages = languages;
                 self.servers.ready = ready;
                 self.servers.removable = removable;
@@ -5204,6 +5576,7 @@ impl ArdoiseApp {
             }
             Message::ServerUninstalled(binary, result) => {
                 self.servers.removing.remove(binary);
+                self.completion.installed.clear();
                 match result {
                     Ok(()) => {
                         self.servers.ready.remove(binary);
@@ -5326,7 +5699,16 @@ impl ArdoiseApp {
             }
             Message::ShortcutChecked(inner, focused) => {
                 if focused {
-                    Task::none()
+                    // Tab goes between the fields of the search card.
+                    match *inner {
+                        Message::InsertTab => {
+                            menu_keys::focus_within(crate::search::search_layer(), false)
+                        }
+                        Message::DedentLine => {
+                            menu_keys::focus_within(crate::search::search_layer(), true)
+                        }
+                        _ => Task::none(),
+                    }
                 } else {
                     self.handle(*inner)
                 }
@@ -5492,8 +5874,12 @@ impl ArdoiseApp {
                 self.mod_shift = shift;
                 Task::none()
             }
-            Message::MarkdownLinkClicked(href) => {
-                crate::preview::markdown::find_offset_command(&href).map(Message::PreviewScrollTo)
+            Message::MarkdownLinkClicked(href) => self.follow_markdown_link(&href),
+            Message::PreviewPicture(document, address, picture) => {
+                if document == self.pictures_of {
+                    self.picture_read(address, picture);
+                }
+                Task::none()
             }
             Message::PreviewScrollTo(Some(y)) => iced::widget::operation::scroll_to(
                 crate::preview::markdown::scrollable_id(),
@@ -5505,6 +5891,113 @@ impl ArdoiseApp {
                 },
             ),
             Message::PreviewScrollTo(None) => Task::none(),
+        }
+    }
+
+    /// Follows a link of the preview: a heading of the document, a page on
+    /// the web, or a file, which opens here.
+    fn follow_markdown_link(&mut self, href: &str) -> Task<Message> {
+        if href.starts_with('#') {
+            return crate::preview::markdown::find_offset_command(href)
+                .map(Message::PreviewScrollTo);
+        }
+        match markdown_link(href, self.document_folder().as_deref()) {
+            Some(LinkTo::Web(url)) => {
+                plugins::open_url(&url);
+                Task::none()
+            }
+            Some(LinkTo::File(path)) if path.is_file() => self.activate(file_io::absolute(path)),
+            Some(LinkTo::File(path)) => {
+                let name = path.display().to_string();
+                self.set_status(format!("{}: {name}", t!("status.err_not_found")), true);
+                Task::none()
+            }
+            None => Task::none(),
+        }
+    }
+
+    /// The folder the relative addresses of the document start from.
+    fn document_folder(&self) -> Option<PathBuf> {
+        self.current_file
+            .as_ref()
+            .filter(|p| !is_untitled(p) && !is_virtual(p))
+            .and_then(|p| p.parent())
+            .map(Path::to_path_buf)
+    }
+
+    /// Starts reading the pictures the preview shows and has not asked for.
+    fn load_pictures(&mut self) -> Task<Message> {
+        if self.pictures_rev == self.preview_rev {
+            return Task::none();
+        }
+        self.pictures_rev = self.preview_rev;
+        let PreviewDoc::Markdown(blocks) = &self.preview else {
+            return Task::none();
+        };
+        if self.view_mode == ViewMode::Raw {
+            return Task::none();
+        }
+        if self.pictures_of != self.current_file {
+            self.pictures_of = self.current_file.clone();
+            self.pictures = Default::default();
+        }
+        let folder = self.document_folder();
+        let wanted: Vec<(String, crate::preview::images::Source)> =
+            crate::preview::markdown::picture_addresses(blocks)
+                .into_iter()
+                .filter(|address| !self.pictures.contains_key(address))
+                .filter_map(|address| {
+                    let source = crate::preview::images::source(&address, folder.as_deref())?;
+                    Some((address, source))
+                })
+                .collect();
+        let mut tasks: Vec<Task<Message>> = Vec::new();
+        for (address, source) in wanted {
+            std::sync::Arc::make_mut(&mut self.pictures).insert(address.clone(), None);
+            // The tests have no runtime to run a task: it is done on the spot.
+            if cfg!(test) {
+                let picture = tokio::runtime::Builder::new_current_thread()
+                    .build()
+                    .ok()
+                    .and_then(|rt| rt.block_on(crate::preview::images::load(source)));
+                self.picture_read(address, picture);
+                continue;
+            }
+            let document = self.pictures_of.clone();
+            tasks.push(Task::perform(
+                crate::preview::images::load(source),
+                move |picture| Message::PreviewPicture(document.clone(), address.clone(), picture),
+            ));
+        }
+        Task::batch(tasks)
+    }
+
+    fn picture_read(&mut self, address: String, picture: Option<crate::preview::images::Picture>) {
+        if picture.is_some() {
+            std::sync::Arc::make_mut(&mut self.pictures).insert(address, picture);
+            // The document is drawn again with it (and nothing is asked for).
+            self.preview_rev += 1;
+            self.pictures_rev = self.preview_rev;
+        }
+    }
+
+    /// What the menus depend on.
+    fn menu_state(&self) -> crate::menus::MenuState<'_> {
+        let has_formatter = self
+            .editor
+            .language
+            .as_deref()
+            .map(crate::formatter::can_format)
+            .unwrap_or(false);
+        crate::menus::MenuState {
+            config: &self.config,
+            has_formatter,
+            lang_picker_enabled: self.language_picker_enabled(),
+            bookmarks: self.bookmark_state(),
+            tools: self.plugins.tools(),
+            split: self.split.is_some(),
+            panels: self.menu_panels(),
+            editor: self.menu_editor(),
         }
     }
 
@@ -5565,7 +6058,8 @@ impl ArdoiseApp {
             return;
         };
         self.server_offer = crate::lsp_install::offer_for(&extension.to_lowercase())
-            .filter(|info| !self.servers.installing.contains(info.binary));
+            .filter(|info| !self.servers.installing.contains(info.binary))
+            .filter(|info| !self.dismissed_offers.contains(info.binary));
     }
 
     /// Whether a panel or dialog owns the keyboard, or there is nothing to
@@ -5607,7 +6101,31 @@ impl ArdoiseApp {
         self.current_file
             .as_ref()
             .and_then(|p| self.indents.get(p).copied())
-            .unwrap_or((self.config.use_spaces, self.config.tab_width))
+            .unwrap_or_else(|| {
+                // A recipe of a Makefile starts with a tab, or it is not one.
+                let tabs = self.editor.language.as_deref() == Some("make");
+                (self.config.use_spaces && !tabs, self.config.tab_width)
+            })
+    }
+
+    /// Notes how a file shown for the first time is indented: what its
+    /// `.editorconfig` says, else what its lines show.
+    fn settle_indent(&mut self, path: &Path) {
+        if is_untitled(path) || is_virtual(path) || self.indents.contains_key(path) {
+            return;
+        }
+        let make = self.editor.language.as_deref() == Some("make");
+        let detected = (self.config.detect_indent && !make)
+            .then(|| {
+                let text = crate::editor::buffer_text(&self.editor.content);
+                text_ops::detect_indent(&text, self.config.tab_width)
+            })
+            .flatten();
+        let base = detected.unwrap_or((self.config.use_spaces && !make, self.config.tab_width));
+        let said = crate::editorconfig::for_path(path).indent(base);
+        if let Some(found) = said.or(detected) {
+            self.indents.insert(path.to_path_buf(), found);
+        }
     }
 
     /// One level of indentation, per the tab settings.
@@ -6005,6 +6523,7 @@ impl ArdoiseApp {
             can_complete: self.config.completion_enabled
                 && (self.plugins.editor_focus.is_some() || has_text),
             can_hint: self.config.completion_enabled && has_text && self.has_language_server(),
+            has_server: has_text && self.has_language_server(),
         }
     }
 
@@ -6091,7 +6610,7 @@ impl ArdoiseApp {
         else {
             return Task::none();
         };
-        if is_untitled(&path) || crate::lsp::server_of(&language).is_none() {
+        if is_untitled(&path) || !self.server_installed(&language) {
             self.set_status(t!("outline.no_server"), true);
             return Task::none();
         }
@@ -6658,6 +7177,8 @@ impl ArdoiseApp {
 
     /// Closes a tab, asking first if that would discard unsaved changes.
     fn request_close(&mut self, path: PathBuf) -> Task<Message> {
+        // A scratch file is saved by itself: closing its tab asks nothing.
+        self.flush_scratch();
         if self.is_path_dirty(&path) {
             self.overlay = ActiveOverlay::ConfirmClose(path);
             Task::none()
@@ -6856,11 +7377,13 @@ impl ArdoiseApp {
     /// the last edit (never over a file that changed under us).
     /// Writes the tabs that hold their text aside and have unsaved changes
     /// (a file changed on the disk meanwhile is left alone).
-    /// How a file is written: as it is stored, with the final line break the
-    /// settings ask for.
-    fn save_format(&self, format: TextFormat) -> TextFormat {
+    /// How a file is written: as it is stored, with the final line break its
+    /// `.editorconfig`, else the settings, ask for.
+    fn save_format(&self, path: &Path, format: TextFormat) -> TextFormat {
+        let asked = crate::editorconfig::for_path(path).final_newline;
         TextFormat {
-            final_newline: format.final_newline || self.config.final_newline_on_save,
+            final_newline: asked
+                .unwrap_or(format.final_newline || self.config.final_newline_on_save),
             ..format
         }
     }
@@ -6868,8 +7391,9 @@ impl ArdoiseApp {
     /// Takes the blanks at the end of the lines off before a save, when the
     /// settings ask for it (not at an automatic save: the space just typed
     /// would vanish under the cursor).
-    fn trim_before_save(&mut self) {
-        if !self.config.trim_trailing_whitespace {
+    fn trim_before_save(&mut self, path: Option<&Path>) {
+        let asked = path.and_then(|p| crate::editorconfig::for_path(p).trim_trailing_whitespace);
+        if !asked.unwrap_or(self.config.trim_trailing_whitespace) {
             return;
         }
         let old = crate::editor::buffer_text(&self.editor.content);
@@ -6890,9 +7414,10 @@ impl ArdoiseApp {
                 && DiskStamp::of(path) == entry.stamp
             {
                 if let Some(content) = entry.text() {
+                    let format = self.save_format(path, entry.format);
                     tasks.push(save_command(
                         Some(path.clone()),
-                        save_file(path.clone(), content, self.save_format(entry.format)),
+                        save_file(path.clone(), content, format),
                     ));
                 }
             }
@@ -6915,9 +7440,10 @@ impl ArdoiseApp {
         {
             if self.is_dirty && !self.external_warned && !self.changed_on_disk(&path) {
                 let content = crate::editor::buffer_text(&self.editor.content);
+                let format = self.save_format(&path, self.format);
                 tasks.push(save_command(
                     Some(path.clone()),
-                    save_file(path, content, self.save_format(self.format)),
+                    save_file(path, content, format),
                 ));
             }
         }
@@ -7176,6 +7702,7 @@ impl ArdoiseApp {
     /// Closes every tab but `keep` (none: all of them), asking once first if
     /// some of them hold unsaved changes.
     fn request_close_many(&mut self, keep: Option<PathBuf>) -> Task<Message> {
+        self.flush_scratch();
         let targets: Vec<PathBuf> = self
             .sidebar
             .files()
@@ -7351,10 +7878,8 @@ impl ArdoiseApp {
         }
         let content = crate::editor::buffer_text(&self.editor.content);
         self.autosaving = 1;
-        save_command(
-            Some(path.clone()),
-            save_file(path, content, self.save_format(self.format)),
-        )
+        let format = self.save_format(&path, self.format);
+        save_command(Some(path.clone()), save_file(path, content, format))
     }
 
     /// Writes the scratch file in front if it was typed in: they are saved by
@@ -7423,6 +7948,13 @@ impl ArdoiseApp {
             .cloned()
             .collect();
         let mut tasks: Vec<Task<Message>> = open.into_iter().map(|p| self.close_path(p)).collect();
+        let moved: Vec<PathBuf> = self
+            .closed_tabs
+            .iter()
+            .filter(|p| self.is_scratch(p))
+            .cloned()
+            .collect();
+        self.closed_tabs.retain(|p| !moved.contains(p));
         match crate::scratch::relocate(&old, &new) {
             Ok(_) => {
                 self.config.scratch_dir = setting;
@@ -7684,9 +8216,7 @@ impl ArdoiseApp {
             .restore_language(buffer.language, &path, &first_line);
         self.reset_view_mode();
         self.view_mode = buffer.view_mode;
-        if !self.is_scratch(&path) {
-            self.sidebar.add_file(path.clone());
-        }
+        self.sidebar.add_file(path.clone());
         let (undo, redo) = self.undo_cache.remove(&path).unwrap_or_default();
         self.undo_stack = undo;
         self.redo_stack = redo;
@@ -7699,9 +8229,10 @@ impl ArdoiseApp {
         self.disk_stamp = buffer.stamp;
         self.saved_fp = buffer.saved_fp;
         self.external_warned = false;
-        self.current_file = Some(path);
+        self.current_file = Some(path.clone());
         self.is_dirty = buffer.dirty;
         self.text_rev += 1;
+        self.settle_indent(&path);
     }
 
     /// Makes a file just read the active tab.
@@ -7786,16 +8317,6 @@ impl ArdoiseApp {
                         size: meta.len(),
                     },
                 );
-            }
-        }
-        if self.config.detect_indent && !self.indents.contains_key(&path) {
-            let text = buffer
-                .content
-                .as_ref()
-                .map(crate::editor::buffer_text)
-                .unwrap_or_default();
-            if let Some(found) = text_ops::detect_indent(&text, self.config.tab_width) {
-                self.indents.insert(path.clone(), found);
             }
         }
         self.load_buffer(path.clone(), buffer);
@@ -8513,23 +9034,39 @@ impl ArdoiseApp {
             None => Space::new().into(),
         };
 
-        row![
-            text(name)
-                .size(13)
-                .font(se_theme::UI_SEMIBOLD)
-                .shaping(iced::widget::text::Shaping::Advanced),
-            text(dir)
-                .size(12)
-                .color(se_theme::muted_text(dark))
-                .shaping(iced::widget::text::Shaping::Advanced),
-            Space::new().width(Length::Fill),
-            right,
-        ]
-        .spacing(10)
-        .padding([0, 14])
-        .height(40)
-        .align_y(Alignment::Center)
-        .into()
+        let p = se_theme::palette(dark);
+        let name = notices::selectable(name, 13.0, se_theme::UI_SEMIBOLD, p.text, p.search_match);
+        let dir = notices::selectable(
+            dir,
+            12.0,
+            iced::Font::DEFAULT,
+            se_theme::muted_text(dark),
+            p.search_match,
+        );
+        let names: Element<'_, Message> = row![name, dir]
+            .spacing(10)
+            .align_y(Alignment::Center)
+            .into();
+        let names = match self.current_file.clone().filter(|p| !is_untitled(p)) {
+            Some(path) => {
+                let owner = path.clone();
+                context_menus::on_right_click(
+                    names,
+                    owner,
+                    self.context_menu_sub.clone(),
+                    dark,
+                    context_menus::path_entries,
+                )
+            }
+            None => names,
+        };
+
+        row![names, Space::new().width(Length::Fill), right,]
+            .spacing(10)
+            .padding([0, 14])
+            .height(40)
+            .align_y(Alignment::Center)
+            .into()
     }
 
     /// Wraps the editor with the right-click menu.
@@ -8538,46 +9075,24 @@ impl ArdoiseApp {
         editor_widget: Element<'a, Message>,
         dark: bool,
     ) -> Element<'a, Message> {
-        let lbl_select_all = t!("ctx.select_all").to_string();
-        let lbl_cut = t!("ctx.cut").to_string();
-        let lbl_copy = t!("ctx.copy").to_string();
-        let lbl_paste = t!("ctx.paste").to_string();
-        let lbl_delete = t!("ctx.delete").to_string();
-        let lbl_rename = t!("ctx.rename").to_string();
-        let sh_rename = self.config.shortcuts.rename_symbol.display();
-        let lbl_split_right = t!("menu.view_split_right").to_string();
-        let lbl_split_down = t!("menu.view_split_down").to_string();
-        let lbl_split_close = t!("menu.view_split_close").to_string();
-        let is_split = self.split.is_some();
-        let lbl_lint_fix = t!("menu.lint_fix").to_string();
-        let lbl_lint_now = t!("menu.lint_check").to_string();
-        let has_problems = !self.lint.diagnostics.is_empty();
-        let lbl_format_sel = t!("ctx.format_selection").to_string();
-        let lbl_format_all = t!("ctx.format_all").to_string();
-        let has_fmt_ctx = self
+        // What can act now: an entry that cannot is off.
+        let ed = self.menu_editor();
+        let can_rename = ed.can_edit && self.has_language_server();
+        let can_format = self
             .editor
             .language
             .as_deref()
             .map(crate::formatter::can_format)
             .unwrap_or(false);
-        let has_sel_ctx = self.selection_info.is_some();
-        // What can act now: an entry that cannot is off.
-        let ed = self.menu_editor();
-        let can_rename = ed.can_edit && self.has_language_server();
-        let sh_select_all = self.config.shortcuts.select_all.display();
-        let sh_format_all = self.config.shortcuts.format_code.display();
-        // Cut/Copy/Paste are the platform's own keys, not configurable.
-        let clip = |letter: &str| {
-            if cfg!(target_os = "macos") {
-                format!("⌘{letter}")
-            } else {
-                format!("Ctrl+{letter}")
-            }
-        };
-        let (sh_cut, sh_copy, sh_paste) = (clip("X"), clip("C"), clip("V"));
-        let bookmark_state = self.bookmark_state();
-        let sh_bookmark = self.config.shortcuts.toggle_bookmark.display();
-
+        let has_selected = self.selection_info.is_some();
+        let has_problems = !self.lint.diagnostics.is_empty();
+        let is_split = self.split.is_some();
+        let bookmarks = self.bookmark_state();
+        let shortcuts = &self.config.shortcuts;
+        let sh_rename = shortcuts.rename_symbol.display();
+        let sh_select_all = shortcuts.select_all.display();
+        let sh_format_all = shortcuts.format_code.display();
+        let sh_bookmark = shortcuts.toggle_bookmark.display();
         let minimap_width = if self.config.show_minimap {
             crate::code_editor::MINIMAP_WIDTH
         } else {
@@ -8585,183 +9100,164 @@ impl ArdoiseApp {
         };
         let gutter_menu = self.gutter_click;
         let blame_on = self.blame_shown();
-        // The options of the blame are the Git plugin's (it knows how they
-        // are set): each one switches.
-        let lbl_previous = t!("git.blame_previous").to_string();
-        let blame_items = [
-            (t!("git.blame_blanks").to_string(), BlameOption::Blanks),
-            (t!("git.blame_moves").to_string(), BlameOption::MovesInFile),
-            (t!("git.blame_across").to_string(), BlameOption::MovesAcross),
-            (t!("git.blame_hide").to_string(), BlameOption::HideLine),
-            (
-                t!("git.blame_show_hidden").to_string(),
-                BlameOption::ShowHidden,
-            ),
-        ];
-        let lbl_blame = t!("git.blame").to_string();
-        let lbl_blame_close = t!("git.blame_close").to_string();
+        let owner = self.current_file.clone().unwrap_or_default();
+        let on_disk = self
+            .current_file
+            .as_deref()
+            .is_some_and(|p| !is_untitled(p));
+        let open = self.context_menu_sub.clone();
         let plugin_menus = self.plugin_menus();
-        let menu = crate::pointer_area::context_menu(editor_widget, move || {
-            use crate::menu_bar::{disabled_item, item, separator};
+        let entries = move || {
+            use crate::menus::SubMenu;
+            use context_menus::{grouped, item, item_if, keyed, platform_key, submenu_of};
+            // The options of the blame are the Git plugin's (it knows how
+            // they are set): each one switches.
             if gutter_menu {
-                let entry = if blame_on {
-                    item(lbl_blame_close.clone(), None, dark, Message::CloseBlame)
-                } else {
-                    item(lbl_blame.clone(), None, dark, Message::BlameFile)
-                };
-                let mut entries = column![entry]
-                    .spacing(1)
-                    .padding(6)
-                    .width(Length::Fixed(264.0));
-                if blame_on {
-                    entries = entries.push(item(
-                        lbl_previous.clone(),
-                        None,
-                        dark,
-                        Message::BlamePrevious,
-                    ));
-                    for (label, option) in &blame_items {
-                        entries = entries.push(item(
-                            label.clone(),
-                            None,
-                            dark,
-                            Message::BlameOption(*option),
-                        ));
-                    }
+                if !blame_on {
+                    return vec![item(t!("git.blame"), Message::BlameFile)];
                 }
-                return container(entries).style(crate::theme::card(dark)).into();
+                let option = |label, what| item(label, Message::BlameOption(what));
+                return grouped(vec![
+                    vec![
+                        item(t!("git.blame_close"), Message::CloseBlame),
+                        item(t!("git.blame_previous"), Message::BlamePrevious),
+                    ],
+                    vec![
+                        option(t!("git.blame_blanks"), BlameOption::Blanks),
+                        option(t!("git.blame_moves"), BlameOption::MovesInFile),
+                        option(t!("git.blame_across"), BlameOption::MovesAcross),
+                    ],
+                    vec![
+                        option(t!("git.blame_hide"), BlameOption::HideLine),
+                        option(t!("git.blame_show_hidden"), BlameOption::ShowHidden),
+                    ],
+                ]);
             }
-            let fmt_sel_el: Element<'static, Message> = if has_fmt_ctx && has_sel_ctx {
-                item(lbl_format_sel.clone(), None, dark, Message::FormatSelection)
-            } else {
-                disabled_item(lbl_format_sel.clone(), dark)
-            };
-            let fmt_all_el: Element<'static, Message> = if has_fmt_ctx {
-                item(
-                    lbl_format_all.clone(),
-                    Some(sh_format_all.clone()),
-                    dark,
-                    Message::FormatFile,
-                )
-            } else {
-                disabled_item(lbl_format_all.clone(), dark)
-            };
-            // An entry that cannot act now is shown off (and does nothing).
-            let entry = |on: bool,
-                         label: &String,
-                         shortcut: Option<String>,
-                         message: Message|
-             -> Element<'static, Message> {
-                if on {
-                    item(label.clone(), shortcut, dark, message)
-                } else {
-                    disabled_item(label.clone(), dark)
-                }
-            };
-            let ctx_items: Vec<Element<'static, Message>> = vec![
-                entry(
-                    ed.can_edit && ed.has_selection,
-                    &lbl_cut,
-                    Some(sh_cut.clone()),
-                    Message::ContextCut,
-                ),
-                entry(
-                    ed.has_selection,
-                    &lbl_copy,
-                    Some(sh_copy.clone()),
-                    Message::ContextCopy,
-                ),
-                entry(
-                    ed.can_edit,
-                    &lbl_paste,
-                    Some(sh_paste.clone()),
-                    Message::ContextPaste,
-                ),
-                entry(
-                    ed.can_edit && ed.has_selection,
-                    &lbl_delete,
-                    None,
-                    Message::ContextDelete,
-                ),
-                entry(
-                    can_rename,
-                    &lbl_rename,
-                    Some(sh_rename.clone()),
-                    Message::RenameSymbol,
-                ),
-                entry(
-                    ed.has_file,
-                    &lbl_select_all,
-                    Some(sh_select_all.clone()),
-                    Message::SelectAll,
-                ),
-                separator(dark),
-                fmt_sel_el,
-                fmt_all_el,
-                separator(dark),
+            let mut split = vec![
+                item(t!("menu.view_split_right"), Message::Split(true)),
+                item(t!("menu.view_split_down"), Message::Split(false)),
             ];
-            let mut ctx_items = ctx_items;
-            ctx_items.extend(crate::menu_bar::bookmark_items(
-                bookmark_state,
-                dark,
-                Some(sh_bookmark.clone()),
-            ));
-            let ours: Vec<_> = plugin_menus
+            if is_split {
+                split.push(item(t!("menu.view_split_close"), Message::CloseSplit));
+            }
+            let plugins = plugin_menus
                 .iter()
                 .filter(|m| m.menu == ardoise_plugin::manifest::Menu::Editor)
-                .collect();
-            if !ours.is_empty() {
-                ctx_items.push(separator(dark));
-                for m in ours {
-                    ctx_items.push(item(
+                .map(|m| {
+                    item(
                         m.label.clone(),
-                        None,
-                        dark,
                         Message::Plugin(crate::plugins::PluginMsg::Run(
                             m.plugin.clone(),
                             m.command.clone(),
                         )),
-                    ));
-                }
-            }
-            ctx_items.push(separator(dark));
-            ctx_items.push(entry(ed.can_check, &lbl_lint_now, None, Message::LintNow));
-            ctx_items.push(if has_problems {
-                item(lbl_lint_fix.clone(), None, dark, Message::LintFixAll)
-            } else {
-                disabled_item(lbl_lint_fix.clone(), dark)
-            });
-            ctx_items.push(separator(dark));
-            ctx_items.push(item(
-                lbl_split_right.clone(),
-                None,
-                dark,
-                Message::Split(true),
-            ));
-            ctx_items.push(item(
-                lbl_split_down.clone(),
-                None,
-                dark,
-                Message::Split(false),
-            ));
-            if is_split {
-                ctx_items.push(item(
-                    lbl_split_close.clone(),
-                    None,
-                    dark,
-                    Message::CloseSplit,
-                ));
-            }
-            container(
-                column(ctx_items)
-                    .spacing(1)
-                    .padding(6)
-                    .width(Length::Fixed(264.0)),
-            )
-            .style(crate::theme::card(dark))
-            .into()
-        });
+                    )
+                })
+                .collect();
+            grouped(vec![
+                vec![
+                    keyed(
+                        ed.can_edit && ed.has_selection,
+                        t!("ctx.cut"),
+                        platform_key("X"),
+                        Message::ContextCut,
+                    ),
+                    keyed(
+                        ed.has_selection,
+                        t!("ctx.copy"),
+                        platform_key("C"),
+                        Message::ContextCopy,
+                    ),
+                    keyed(
+                        ed.can_edit,
+                        t!("ctx.paste"),
+                        platform_key("V"),
+                        Message::ContextPaste,
+                    ),
+                    item_if(
+                        ed.can_edit && ed.has_selection,
+                        t!("ctx.delete"),
+                        Message::ContextDelete,
+                    ),
+                    keyed(
+                        ed.has_file,
+                        t!("ctx.select_all"),
+                        sh_select_all.clone(),
+                        Message::SelectAll,
+                    ),
+                ],
+                vec![keyed(
+                    can_rename,
+                    t!("ctx.rename"),
+                    sh_rename.clone(),
+                    Message::RenameSymbol,
+                )],
+                vec![
+                    item_if(
+                        can_format && has_selected,
+                        t!("ctx.format_selection"),
+                        Message::FormatSelection,
+                    ),
+                    keyed(
+                        can_format,
+                        t!("ctx.format_all"),
+                        sh_format_all.clone(),
+                        Message::FormatFile,
+                    ),
+                ],
+                vec![
+                    keyed(
+                        true,
+                        if bookmarks.on_line {
+                            t!("menu.bookmark_remove")
+                        } else {
+                            t!("menu.bookmark_add")
+                        },
+                        sh_bookmark.clone(),
+                        Message::ToggleBookmark,
+                    ),
+                    item_if(
+                        bookmarks.any,
+                        t!("menu.bookmark_clear"),
+                        Message::ClearBookmarks,
+                    ),
+                ],
+                plugins,
+                vec![
+                    item_if(ed.can_check, t!("menu.lint_check"), Message::LintNow),
+                    item_if(has_problems, t!("menu.lint_fix"), Message::LintFixAll),
+                ],
+                split,
+                vec![
+                    submenu_of(on_disk, SubMenu::CopyPath, t!("sidebar.copy_path")),
+                    submenu_of(on_disk, SubMenu::OpenIn, t!("sidebar.open_in")),
+                ],
+            ])
+        };
+        let menu = context_menus::on_right_click(editor_widget, owner, open, dark, entries);
         crate::floating::RightClick::new(menu, minimap_width, Message::EditorRightClick).into()
+    }
+
+    /// What Git ignores can only be hidden with the Git plugin.
+    fn git_installed(&self) -> bool {
+        self.plugins.get(crate::plugins::migrate::GIT).is_some()
+    }
+
+    /// A folder of the tree is picked by a click, and opened or closed by
+    /// two in a row.
+    fn tree_folder_clicked(&mut self, dir: PathBuf) {
+        const DOUBLE: std::time::Duration = std::time::Duration::from_millis(500);
+        self.tree_focus = true;
+        self.projects.selected = Some(dir.clone());
+        let again = self
+            .folder_click
+            .take()
+            .is_some_and(|(last, at)| last == dir && at.elapsed() < DOUBLE);
+        if again {
+            self.projects.toggle(&dir);
+            self.save_projects();
+        } else {
+            self.folder_click = Some((dir, std::time::Instant::now()));
+        }
     }
 
     /// Open files with unsaved changes (the dot in the sidebar).
@@ -8785,11 +9281,12 @@ impl ArdoiseApp {
             // rebuilding up to 20 000 JSON rows on every frame is wasteful.
             PreviewDoc::Markdown(blocks) => {
                 let blocks = blocks.clone();
+                let pictures = self.pictures.clone();
                 // The wrapper gives `lazy` (which reports a shrink size) the
                 // full pane.
                 container(iced::widget::lazy(
                     (self.preview_rev, dark, self.config.high_contrast),
-                    move |_| crate::preview::markdown::view(&blocks, dark),
+                    move |_| crate::preview::markdown::view(&blocks, dark, &pictures),
                 ))
                 .width(Length::Fill)
                 .height(Length::Fill)
@@ -8829,11 +9326,22 @@ impl ArdoiseApp {
     }
 }
 
+#[path = "app/context_menus.rs"]
+pub mod context_menus;
 #[path = "app/copy_path.rs"]
-pub mod copy_path;
+mod copy_path;
+#[path = "app/file_clipboard.rs"]
+mod file_clipboard;
 #[path = "app/file_io.rs"]
 mod file_io;
+#[path = "app/menu_keys.rs"]
+mod menu_keys;
+#[path = "app/notices.rs"]
+pub mod notices;
 use file_io::*;
+#[cfg(test)]
+#[path = "app/base_app_tests.rs"]
+mod base_app_tests;
 #[path = "app/bookmark_panel.rs"]
 mod bookmark_panel;
 mod compare;
@@ -9150,6 +9658,17 @@ fn move_message(source: &Path, dir: &Path) -> String {
     t!("projects.move_message", name = n.as_str(), dir = d.as_str()).to_string()
 }
 
+fn permanent_delete_message(path: &Path, why: &str) -> String {
+    let name = file_label(path);
+    t!("trash.failed_message", name = name.as_str(), error = why).to_string()
+}
+
+fn drop_message(paths: &[PathBuf], folder: &Path) -> String {
+    let names: Vec<String> = paths.iter().map(|p| file_label(p)).collect();
+    let (n, d) = (names.join(", "), file_label(folder));
+    t!("files.drop_message", names = n.as_str(), dir = d.as_str()).to_string()
+}
+
 /// Whether `source` may be moved into the folder `dir`: not into itself,
 /// what is inside it, or the folder it already is in.
 fn movable(source: &Path, dir: &Path) -> bool {
@@ -9201,6 +9720,29 @@ const SIDEBAR_MIN: f32 = 160.0;
 const SIDEBAR_MAX: f32 = 700.0;
 pub(crate) const RIGHT_MIN: f32 = 280.0;
 pub(crate) const RIGHT_MAX: f32 = 900.0;
+/// What the side panels leave to the editor in a small window.
+const EDITOR_MIN: f32 = 380.0;
+/// How narrow a side panel gets to leave it that room.
+const SIDEBAR_SQUEEZED: f32 = 140.0;
+const RIGHT_SQUEEZED: f32 = 200.0;
+
+/// The widths the side panels show at in a window of this width, from the
+/// ones chosen (`None` for a closed one): the list gives way first, then the
+/// panel at the right.
+fn fitted_widths(window: f32, list: Option<f32>, right: Option<f32>) -> (f32, f32) {
+    let edges = (list.is_some() as u8 + right.is_some() as u8) as f32 * (SIDEBAR_GRIP + 1.0);
+    let (mut list_w, mut right_w) = (list.unwrap_or(0.0), right.unwrap_or(0.0));
+    let mut over = list_w + right_w + SIDEBAR_LEFT + edges + EDITOR_MIN - window;
+    for (width, least) in [
+        (&mut list_w, SIDEBAR_SQUEEZED),
+        (&mut right_w, RIGHT_SQUEEZED),
+    ] {
+        let given = over.min(*width - least).max(0.0);
+        *width -= given;
+        over -= given;
+    }
+    (list_w, right_w)
+}
 
 /// A path for a person: the home folder written `~`.
 pub fn display_path(path: &Path) -> String {
@@ -9214,7 +9756,7 @@ pub fn display_path(path: &Path) -> String {
 /// Deletes a file from the disk (to the trash when there is one).
 async fn delete_file(path: PathBuf) -> Result<(), String> {
     let target = path.clone();
-    tokio::task::spawn_blocking(move || crate::fsutil::trash_or_remove(&target))
+    tokio::task::spawn_blocking(move || crate::fsutil::move_to_trash(&target))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("{}: {e}", path.display()))
@@ -9286,4 +9828,191 @@ fn changelog_list<'a>(dark: bool, entries: &[crate::changelog::Entry]) -> Elemen
         }
     }
     list.into()
+}
+
+#[cfg(test)]
+mod small_window_tests {
+    use super::*;
+
+    #[test]
+    fn the_side_panels_leave_room_to_the_editor() {
+        // A large window shows the widths chosen.
+        assert_eq!(fitted_widths(1280.0, Some(360.0), None), (360.0, 0.0));
+        // A small one narrows the list, and keeps the editor usable.
+        let (list, _) = fitted_widths(600.0, Some(360.0), None);
+        assert_eq!(600.0 - SIDEBAR_LEFT - 5.0 - list, EDITOR_MIN);
+        // With both sides, each down to its least.
+        assert_eq!(
+            fitted_widths(600.0, Some(360.0), Some(440.0)),
+            (SIDEBAR_SQUEEZED, RIGHT_SQUEEZED)
+        );
+        // The list gives way first.
+        let (list, right) = fitted_widths(1100.0, Some(360.0), Some(440.0));
+        assert!(list < 360.0 && right == 440.0, "{list} {right}");
+        // Closed panels take nothing.
+        assert_eq!(fitted_widths(600.0, None, None), (0.0, 0.0));
+    }
+}
+
+#[cfg(test)]
+mod indent_tests {
+    use super::*;
+
+    fn open(app: &mut ArdoiseApp, path: &Path, text: &str) {
+        let _ = app.update(Message::TabRead(Ok(Loaded {
+            path: path.to_path_buf(),
+            text: text.into(),
+            format: TextFormat::default(),
+            stamp: None,
+        })));
+    }
+
+    #[test]
+    fn a_makefile_is_indented_with_tabs() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = ArdoiseApp::blank(Config::default());
+        // New and empty, and with lines that were typed with spaces.
+        for (name, text) in [("Makefile", ""), ("rules.mk", "a:\n    b\n    c\n    d\n")] {
+            open(&mut app, &dir.path().join(name), text);
+            assert_eq!(app.editor.language.as_deref(), Some("make"), "{name}");
+            assert_eq!(app.tab_text(), "\t", "{name}");
+        }
+        open(&mut app, &dir.path().join("a.txt"), "");
+        assert_eq!(app.tab_text(), "    ");
+    }
+
+    #[test]
+    fn the_editorconfig_of_a_project_rules_the_indentation_and_the_save() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(".editorconfig"),
+            "root = true\n[*.py]\nindent_style = space\nindent_size = 2\n\
+             trim_trailing_whitespace = true\ninsert_final_newline = false\n",
+        )
+        .unwrap();
+        let file = dir.path().join("a.py");
+        std::fs::write(&file, "if x:\n        a\n        b\n        c\n").unwrap();
+        let mut app = ArdoiseApp::blank(Config::default());
+        open(&mut app, &file, "x = 1   \n");
+        assert_eq!(app.indent(), (true, 2));
+        app.trim_before_save(Some(&file));
+        assert_eq!(crate::editor::buffer_text(&app.editor.content), "x = 1\n");
+        let format = app.save_format(&file, app.format);
+        assert!(!format.final_newline);
+        // Without a word of it, the settings decide.
+        let other = dir.path().join("a.txt");
+        assert!(app.save_format(&other, TextFormat::default()).final_newline);
+    }
+}
+
+#[cfg(test)]
+mod preview_link_tests {
+    use super::*;
+
+    #[test]
+    fn a_link_leads_to_the_web_or_to_a_file_and_nothing_else() {
+        let folder = Some(Path::new("/docs"));
+        for web in ["https://a.org/x#y", "HTTP://a.org", "mailto:a@b.org"] {
+            assert_eq!(markdown_link(web, folder), Some(LinkTo::Web(web.into())));
+        }
+        assert_eq!(
+            markdown_link("../guide%20a.md#top", folder),
+            Some(LinkTo::File("/docs/../guide a.md".into()))
+        );
+        for refused in ["file:///etc/passwd", "javascript:x()", "vscode://x", ""] {
+            assert_eq!(markdown_link(refused, folder), None, "{refused}");
+        }
+    }
+
+    #[test]
+    fn the_preview_reads_its_pictures_and_a_file_link_opens_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        image::RgbaImage::new(4, 4)
+            .save(dir.path().join("a.png"))
+            .unwrap();
+        std::fs::write(dir.path().join("other.md"), "# Other\n").unwrap();
+        let source = "![a](a.png) ![gone](no.png)\n\n[other](other.md)\n";
+        let file = dir.path().join("a.md");
+        std::fs::write(&file, source).unwrap();
+        let mut app = ArdoiseApp::blank(Config::default());
+        // The file the link names is in a tab already: reading one is a task,
+        // which the tests don't run.
+        let other = std::fs::canonicalize(dir.path().join("other.md")).unwrap();
+        let _ = app.update(Message::TabRead(Ok(Loaded {
+            path: other.clone(),
+            text: "# Other\n".into(),
+            format: TextFormat::default(),
+            stamp: None,
+        })));
+        let _ = app.update(Message::TabRead(Ok(Loaded {
+            path: file,
+            text: source.into(),
+            format: TextFormat::default(),
+            stamp: None,
+        })));
+        let _ = app.update(Message::SetViewMode(ViewMode::Preview));
+        assert!(app.pictures["a.png"].is_some(), "{:?}", app.pictures);
+        assert!(app.pictures["no.png"].is_none());
+        let _ = app.view();
+        let _ = app.update(Message::MarkdownLinkClicked("missing.md".into()));
+        assert!(app.status_is_error);
+        let _ = app.update(Message::MarkdownLinkClicked("other.md".into()));
+        assert_eq!(app.current_file, Some(other));
+    }
+}
+
+#[cfg(test)]
+mod large_file_tests {
+    use super::*;
+
+    /// The real window, drawn, over a large file whose lines are laid out as
+    /// they show: far jumps, a selection of everything, folds, wrapping and
+    /// another font size.
+    #[test]
+    fn a_large_file_is_drawn_after_far_jumps_folds_and_a_change_of_font() {
+        let text: String = (0..20_000)
+            .map(|i| format!("fn f{i}() {{\n    let value = {i};\n}}\n"))
+            .collect();
+        let mut app = ArdoiseApp::blank(Config::default());
+        let started = std::time::Instant::now();
+        let _ = app.update(Message::TabRead(Ok(Loaded {
+            path: PathBuf::from("/tmp/large-file-tests/a.rs"),
+            text,
+            format: TextFormat::default(),
+            stamp: None,
+        })));
+        let draw = |app: &ArdoiseApp| {
+            let mut ui = iced_test::Simulator::with_size(
+                iced::Settings::default(),
+                (1000.0, 700.0),
+                app.view(),
+            );
+            ui.snapshot(&se_theme::ink_dark()).expect("drawn");
+        };
+        draw(&app);
+        eprintln!("60 000 lines opened and drawn in {:?}", started.elapsed());
+        let to = |app: &mut ArdoiseApp, motion| {
+            let _ = app.update(Message::EditorAction(text_editor::Action::Move(motion)));
+        };
+        to(&mut app, text_editor::Motion::DocumentEnd);
+        draw(&app);
+        let _ = app.update(Message::SelectAll);
+        draw(&app);
+        to(&mut app, text_editor::Motion::DocumentStart);
+        draw(&app);
+        let _ = app.update(Message::EditorAction(text_editor::Action::Scroll {
+            lines: 40_000,
+        }));
+        draw(&app);
+        let _ = app.update(Message::FoldAll);
+        draw(&app);
+        app.config.font_size = 22.0;
+        draw(&app);
+        app.config.word_wrap = !app.config.word_wrap;
+        draw(&app);
+        let _ = app.update(Message::UnfoldAll);
+        app.editor.content.select_bytes(30_000, 0, 5);
+        draw(&app);
+        assert_eq!(app.editor.content.cursor_position().0, 30_000);
+    }
 }

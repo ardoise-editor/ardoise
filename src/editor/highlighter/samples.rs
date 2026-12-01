@@ -563,6 +563,16 @@ export function List<T>({ items }: Props<T>) {
 const done = 1;
 "####;
 
+const DOCKERFILE: &str = r####"# syntax=docker/dockerfile:1
+FROM rust:1.90 AS build
+ARG NAME="it's \"quoted\""
+RUN set -e; echo "# not a comment" \
+    && echo 'done'
+COPY --from=build /app /app
+CMD ["/app"]
+EXPOSE 80
+"####;
+
 const SAMPLES: &[(&str, &str)] = &[
     ("go", GO),
     ("java", JAVA),
@@ -581,6 +591,7 @@ const SAMPLES: &[(&str, &str)] = &[
     ("sql", SQL),
     ("sh", SH),
     ("make", MAKE),
+    ("dockerfile", DOCKERFILE),
     ("tex", TEX),
     ("toml", TOML),
     ("yaml", YAML),

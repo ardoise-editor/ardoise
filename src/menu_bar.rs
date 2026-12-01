@@ -106,53 +106,31 @@ pub struct BookmarkState {
     pub any: bool,
 }
 
-/// The bookmark entries shared by the Edit menu and the context menu: add or
-/// remove the cursor line's bookmark, and remove them all.
-pub fn bookmark_items(
-    state: BookmarkState,
-    dark: bool,
-    toggle_hint: Option<String>,
-) -> Vec<Element<'static, Message>> {
-    let toggle_label = if state.on_line {
-        t!("menu.bookmark_remove")
-    } else {
-        t!("menu.bookmark_add")
-    };
-    let clear: Element<'static, Message> = if state.any {
-        item(
-            t!("menu.bookmark_clear").to_string(),
-            None,
-            dark,
-            Message::ClearBookmarks,
-        )
-    } else {
-        disabled_item(t!("menu.bookmark_clear").to_string(), dark)
-    };
-    vec![
-        item(
-            toggle_label.to_string(),
-            toggle_hint,
-            dark,
-            Message::ToggleBookmark,
-        ),
-        clear,
-    ]
-}
-
 /// The height of a menu item and of a separator in a card, to put a submenu
 /// level with the entry that opens it.
 const ITEM_HEIGHT: f32 = 31.9;
 const SEPARATOR_HEIGHT: f32 = 8.0;
 
 /// An entry of a menu, drawn.
-fn drawn(entry: &Entry, dark: bool) -> Element<'static, Message> {
+pub(crate) fn drawn(entry: &Entry, dark: bool) -> Element<'static, Message> {
+    drawn_marked(entry, dark, false)
+}
+
+/// The same, `marked` when the keyboard is on it.
+fn drawn_marked(entry: &Entry, dark: bool, marked: bool) -> Element<'static, Message> {
     match entry {
         Entry::Item {
             label,
             shortcut,
             enabled: true,
             message,
-        } => item(label.clone(), shortcut.clone(), dark, message.clone()),
+        } => item_marked(
+            label.clone(),
+            shortcut.clone(),
+            dark,
+            message.clone(),
+            marked,
+        ),
         Entry::Item { label, .. } => disabled_item(label.clone(), dark),
         Entry::Separator => separator(dark),
         Entry::Sub {
@@ -160,11 +138,12 @@ fn drawn(entry: &Entry, dark: bool) -> Element<'static, Message> {
             label,
             enabled: true,
             ..
-        } => mouse_area(item(
+        } => mouse_area(item_marked(
             label.clone(),
             Some("›".to_string()),
             dark,
             Message::SetSubmenu(Some(*id)),
+            marked,
         ))
         .on_enter(Message::SetSubmenu(Some(*id)))
         .into(),
@@ -178,6 +157,7 @@ pub fn dropdown_view(
     menu: TopMenu,
     state: &MenuState,
     open: Option<SubMenu>,
+    (pick, sub_pick): (Option<usize>, Option<usize>),
 ) -> Element<'static, Message> {
     let dark = state.config.dark_mode;
     let entries = menus::entries(menu, state, false);
@@ -185,7 +165,7 @@ pub fn dropdown_view(
     let mut at = 0.0;
     let mut flyout: Option<(f32, SubMenu, &Vec<Entry>)> = None;
     let mut rows: Vec<Element<'static, Message>> = Vec::new();
-    for entry in &entries {
+    for (index, entry) in entries.iter().enumerate() {
         if let Entry::Sub {
             id,
             enabled: true,
@@ -201,7 +181,7 @@ pub fn dropdown_view(
             Entry::Separator => SEPARATOR_HEIGHT,
             _ => ITEM_HEIGHT,
         };
-        let drawn = drawn(entry, dark);
+        let drawn = drawn_marked(entry, dark, pick == Some(index));
         rows.push(match entry {
             // Pointing at any other entry folds the submenu away.
             Entry::Sub { enabled: true, .. } => drawn,
@@ -214,10 +194,15 @@ pub fn dropdown_view(
     };
     let width = if id == SubMenu::Recents { 300 } else { 260 };
     let beside = container(
-        column(inside.iter().map(|entry| drawn(entry, dark)))
-            .spacing(1)
-            .padding(6)
-            .width(width),
+        column(
+            inside
+                .iter()
+                .enumerate()
+                .map(|(i, entry)| drawn_marked(entry, dark, sub_pick == Some(i))),
+        )
+        .spacing(1)
+        .padding(6)
+        .width(width),
     )
     .style(theme::card(dark));
     row![card, column![Space::new().height(top), beside]]
@@ -244,6 +229,16 @@ pub fn item(
     dark: bool,
     message: Message,
 ) -> Element<'static, Message> {
+    item_marked(label, shortcut, dark, message, false)
+}
+
+fn item_marked(
+    label: String,
+    shortcut: Option<String>,
+    dark: bool,
+    message: Message,
+    highlighted: bool,
+) -> Element<'static, Message> {
     let content: Element<'static, Message> = if let Some(sc) = shortcut {
         row![
             text(label)
@@ -269,7 +264,7 @@ pub fn item(
             (theme::MenuItem {
                 dark,
                 radius: theme::R_SM,
-                highlighted: false,
+                highlighted,
             })
             .style(),
         )
@@ -287,7 +282,7 @@ pub fn separator(dark: bool) -> Element<'static, Message> {
     container(
         container(Space::new().height(1))
             .width(Length::Fill)
-            .style(theme::rule(dark)),
+            .style(theme::menu_rule(dark)),
     )
     .padding([3, 4])
     .width(Length::Fill)

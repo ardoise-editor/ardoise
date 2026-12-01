@@ -339,6 +339,8 @@ pub struct Projects {
     /// What Git said of a folder, for the names it had and the ignore files
     /// it was said under: not asked again while none of that changed.
     ignored_cache: HashMap<PathBuf, IgnoredAnswer>,
+    /// Every open folder is to be read again (after a change made here).
+    stale: bool,
 }
 
 impl Projects {
@@ -356,6 +358,7 @@ impl Projects {
             expanded: expanded.into_iter().collect(),
             children: HashMap::new(),
             ignored_cache: HashMap::new(),
+            stale: false,
             selected: None,
             drop_target: None,
         };
@@ -389,13 +392,24 @@ impl Projects {
             .insert(loaded.dir, (loaded.modified, loaded.list));
     }
 
+    /// Asks for every open folder to be read again, by the next
+    /// `reload_job`: reading them all takes too long for the interface.
+    pub fn invalidate(&mut self) {
+        self.stale = true;
+    }
+
+    pub fn is_stale(&self) -> bool {
+        self.stale
+    }
+
     /// What it takes to read, off the interface thread, the open folders that
-    /// changed on the disk (`None`: none did).
-    pub fn reload_job(&self) -> Option<ReloadJob> {
+    /// changed on the disk, or all of them when asked (`None`: nothing to).
+    pub fn reload_job(&mut self) -> Option<ReloadJob> {
+        let all = std::mem::take(&mut self.stale);
         let dirs: Vec<(PathBuf, Option<IgnoredAnswer>)> = self
             .expanded
             .iter()
-            .filter(|dir| self.children.get(*dir).map(|(at, _)| *at) != Some(modified(dir)))
+            .filter(|dir| all || self.children.get(*dir).map(|(at, _)| *at) != Some(modified(dir)))
             .map(|dir| (dir.clone(), self.ignored_cache.get(dir).cloned()))
             .collect();
         (!dirs.is_empty()).then(|| ReloadJob {
@@ -431,7 +445,7 @@ impl Projects {
     pub fn set_hide_ignored(&mut self, hide: bool) {
         if self.hide_ignored != hide {
             self.hide_ignored = hide;
-            self.refresh(true);
+            self.invalidate();
         }
     }
 
@@ -439,7 +453,7 @@ impl Projects {
     pub fn set_exclude(&mut self, exclude: Vec<String>) {
         if self.exclude != exclude {
             self.exclude = exclude;
-            self.refresh(true);
+            self.invalidate();
         }
     }
 
@@ -459,7 +473,7 @@ impl Projects {
         self.roots = self.roots.iter().map(moved).collect();
         self.expanded = self.expanded.iter().map(moved).collect();
         self.children.retain(|d, _| !d.starts_with(old));
-        self.refresh(true);
+        self.invalidate();
         // The folder it is in has a new content.
         if let Some(parent) = new.parent() {
             if self.expanded.contains(parent) {
@@ -532,7 +546,9 @@ impl Projects {
 
     /// Reads the open folders again if they changed on the disk. True if
     /// anything did.
+    #[cfg(test)]
     pub fn refresh(&mut self, force: bool) -> bool {
+        let force = std::mem::take(&mut self.stale) || force;
         let mut changed = false;
         for dir in self.expanded.clone() {
             let now = modified(&dir);
@@ -921,6 +937,7 @@ mod tests {
             all.iter().any(|n| n.contains("b.txt")) && all.iter().any(|n| n.contains("Assets"))
         );
         projects.set_hide_ignored(true);
+        projects.refresh(false);
         let shown = names(&projects.rows());
         assert!(
             !shown
@@ -931,12 +948,14 @@ mod tests {
         assert!(shown.iter().any(|n| n.contains("A.md")));
         // Back as they were.
         projects.set_hide_ignored(false);
+        projects.refresh(false);
         assert!(names(&projects.rows()).iter().any(|n| n.contains("b.txt")));
         // Outside a repository, nothing is left out.
         let plain = tree();
         let mut projects = Projects::new(vec![plain.path().to_path_buf()], vec![], true, vec![]);
         assert!(names(&projects.rows()).iter().any(|n| n.contains("b.txt")));
         projects.set_hide_ignored(false);
+        projects.refresh(false);
     }
 
     #[test]
@@ -968,6 +987,7 @@ mod tests {
         projects.toggle(&dir.path().join("src/deep"));
         std::fs::rename(dir.path().join("src"), dir.path().join("lib")).unwrap();
         projects.renamed(&dir.path().join("src"), &dir.path().join("lib"));
+        projects.refresh(false);
         assert!(projects.expanded.contains(&dir.path().join("lib/deep")));
         assert!(!projects.expanded.contains(&dir.path().join("src")));
         let shown = names(&projects.rows());
@@ -978,6 +998,7 @@ mod tests {
         let moved = dir.path().join("moved");
         std::fs::rename(dir.path().join("lib"), &moved).unwrap();
         projects.renamed(&dir.path().join("lib"), &moved);
+        projects.refresh(false);
         assert_eq!(projects.roots, vec![dir.path().to_path_buf()]);
     }
 
@@ -1037,6 +1058,7 @@ mod tests {
         projects.add(dir.path().to_path_buf());
         projects.toggle(&dir.path().join("src"));
         projects.set_exclude(vec!["*.txt".into(), "Assets/".into()]);
+        projects.refresh(false);
         let shown = names(&projects.rows());
         assert!(
             !shown
@@ -1094,5 +1116,21 @@ mod tests {
         assert!(names(&projects.rows())
             .iter()
             .any(|n| n.contains("main.rs")));
+    }
+
+    #[test]
+    fn a_change_made_here_has_every_open_folder_read_again_by_a_job() {
+        let dir = tree();
+        let mut projects = Projects::default();
+        projects.add(dir.path().to_path_buf());
+        assert!(projects.reload_job().is_none(), "nothing changed");
+        std::fs::write(dir.path().join("new.txt"), "").unwrap();
+        projects.invalidate();
+        let before = names(&projects.rows());
+        assert!(!before.contains(&"new.txt".to_string()), "not read yet");
+        let job = projects.reload_job().expect("a job");
+        assert!(!projects.is_stale());
+        assert!(projects.reloaded(job.run()));
+        assert!(names(&projects.rows()).contains(&"  new.txt".to_string()));
     }
 }

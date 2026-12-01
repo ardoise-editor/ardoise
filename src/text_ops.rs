@@ -10,7 +10,9 @@ pub fn comment_style(language: Option<&str>) -> Option<(&'static str, &'static s
         "json" | "diff" => None,
         "html" | "xml" | "md" => Some(("<!-- ", " -->")),
         "css" => Some(("/* ", " */")),
-        "py" | "rb" | "sh" | "r" | "toml" | "yaml" | "make" | "pl" => Some(("# ", "")),
+        "py" | "rb" | "sh" | "r" | "toml" | "yaml" | "make" | "pl" | "dockerfile" => {
+            Some(("# ", ""))
+        }
         "sql" | "lua" | "hs" => Some(("-- ", "")),
         "tex" => Some(("% ", "")),
         _ => Some(("// ", "")),
@@ -359,6 +361,7 @@ mod tests {
         assert_eq!(comment_style(Some("rs")), Some(("// ", "")));
         assert_eq!(comment_style(Some("py")), Some(("# ", "")));
         assert_eq!(comment_style(Some("make")), Some(("# ", "")));
+        assert_eq!(comment_style(Some("dockerfile")), Some(("# ", "")));
         assert_eq!(comment_style(Some("sql")), Some(("-- ", "")));
         assert_eq!(comment_style(Some("css")), Some(("/* ", " */")));
         assert_eq!(comment_style(Some("html")), Some(("<!-- ", " -->")));

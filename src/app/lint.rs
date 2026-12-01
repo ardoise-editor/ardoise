@@ -68,7 +68,10 @@ impl ArdoiseApp {
     /// The text the problems are about: a real file, as it is now.
     /// A file kept on disk is in front: it can be checked.
     pub(super) fn lint_can_check(&self) -> bool {
-        self.lint_key().is_some()
+        // Something has to look at it: a linter, or its language server.
+        self.lint_key().is_some_and(|(path, ..)| {
+            !self.linters_for(&path).is_empty() || self.has_language_server()
+        })
     }
 
     fn lint_key(&self) -> Option<Key> {

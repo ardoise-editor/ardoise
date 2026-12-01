@@ -20,3 +20,8 @@ the macOS quit protection and break the build of code folding.
 
 - `src/text/editor.rs` (~l. 27-60, 697-770): `Editor::set_hidden_lines`, the
   API used by `src/code_editor.rs` to hide folded lines.
+- `src/text/editor.rs` (markers `Ardoise patch`): a text is laid out as it
+  comes into view, not as a whole. `with_text` gives the buffer a height of
+  zero before filling it; a cursor or a scroll that goes far brings the view
+  there without laying out the lines in between (`shape`, `jump_scroll`), and
+  the cursor's position copes with a line that has no layout.

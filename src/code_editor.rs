@@ -260,10 +260,18 @@ const GUTTER_GAP: f32 = 6.0;
 /// Width of the strip, at the right edge of the gutter, holding the chevrons.
 const CHEVRON_WIDTH: f32 = 22.0;
 
+/// Where the ribbon of a bookmark stands from the left of the gutter, and its
+/// width.
+const BOOKMARK_LEFT: f32 = 4.0;
+const BOOKMARK_WIDTH: f32 = 8.0;
+/// What the gutter has besides the digits: the ribbon and room after it, then
+/// the chevrons.
+const GUTTER_SIDES: f32 = BOOKMARK_LEFT + BOOKMARK_WIDTH + 4.0 + CHEVRON_WIDTH;
+
 /// Width of the gutter for a buffer of `lines` lines at text size `size`.
 fn gutter_width(size: f32, lines: usize) -> f32 {
     let digits = lines.max(1).to_string().len().max(2);
-    (digits as f32 * size * 0.6 + 34.0).max(54.0)
+    (digits as f32 * size * 0.6 + GUTTER_SIDES).max(54.0)
 }
 
 /// Where the text starts, from the widget's top-left corner: past the
@@ -1531,6 +1539,45 @@ impl Internal {
     /// A move or a selection by word that stops at the parts of the words.
     /// `false` when it is the library's to do: another action, the end of a
     /// line, or a line where there are no parts to stop at.
+    /// Home, as in the IDEs: to the first character of the line that is not
+    /// a blank, and from there to its start. On the other rows of a wrapped
+    /// line it goes to the start of the row.
+    fn smart_home(&mut self, action: Action) {
+        let from = self.editor.cursor().position;
+        self.editor.perform(action);
+        let after = self.editor.cursor();
+        if after.position.column != 0 {
+            return;
+        }
+        let line = after.position.line;
+        let indent = self.editor.line(line).map_or(0, |l| {
+            let blanks = l.text.len() - l.text.trim_start().len();
+            // A line of blanks only has no such character.
+            if blanks == l.text.len() {
+                0
+            } else {
+                blanks
+            }
+        });
+        if indent == 0 || (from.line == line && from.column == indent) {
+            return;
+        }
+        let position = Position {
+            line,
+            column: indent,
+        };
+        let selection = after.selection.filter(|anchor| *anchor != position);
+        // `move_to` only ever sets a selection: one that comes back to its
+        // start is dropped first.
+        if selection.is_none() && after.selection.is_some() {
+            self.editor.perform(Action::Move(Motion::Left));
+        }
+        self.editor.move_to(Cursor {
+            position,
+            selection,
+        });
+    }
+
     fn step_by_part(&mut self, action: &Action) -> bool {
         let (motion, selects) = match action {
             Action::Move(motion) => (*motion, false),
@@ -2304,6 +2351,9 @@ impl Content {
                 internal.editor.perform(action);
                 internal.spell_out_selection();
             }
+            Action::Move(Motion::Home) | Action::Select(Motion::Home) => {
+                internal.smart_home(action)
+            }
             action => {
                 if !(internal.humps.keyboard && internal.step_by_part(&action)) {
                     internal.editor.perform(action);
@@ -2611,6 +2661,14 @@ pub fn smart_enter(
     let last = before.trim_end().chars().next_back();
     let deeper = matches!(last, Some('{' | '(' | '[')) || (colon && last == Some(':'));
     if !deeper {
+        // In Python, nothing of the block comes after `return` and its like:
+        // the next line is one level back.
+        if colon && after.trim().is_empty() && leaves_block(before) {
+            let back = indent
+                .strip_suffix(unit)
+                .unwrap_or_else(|| &indent[..indent.len().saturating_sub(unit.len())]);
+            return (back.to_string(), None);
+        }
         return (indent.to_string(), None);
     }
     let inner = format!("{indent}{unit}");
@@ -2619,6 +2677,40 @@ pub fn smart_enter(
         (Some('{'), Some('}')) | (Some('('), Some(')')) | (Some('['), Some(']'))
     );
     (inner, splits.then(|| indent.to_string()))
+}
+
+/// Whether a line of Python is a whole statement that leaves its block:
+/// `return x`, `raise …`, `pass`, `break`, `continue`.
+fn leaves_block(line: &str) -> bool {
+    let line = line.trim();
+    let word = line
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .next()
+        .unwrap_or_default();
+    if !matches!(word, "return" | "raise" | "pass" | "break" | "continue") {
+        return false;
+    }
+    // It goes on over the next line: an open bracket, or a `\`. The brackets
+    // in strings and comments don't count.
+    let (mut open, mut quote, mut escaped) = (0i32, None, false);
+    for c in line.chars() {
+        match quote {
+            Some(q) => {
+                if c == q && !escaped {
+                    quote = None;
+                }
+                escaped = c == '\\' && !escaped;
+            }
+            None => match c {
+                '"' | '\'' => quote = Some(c),
+                '#' => break,
+                '(' | '[' | '{' => open += 1,
+                ')' | ']' | '}' => open -= 1,
+                _ => {}
+            },
+        }
+    }
+    open <= 0 && !line.ends_with('\\')
 }
 
 /// A pasted text as the buffer wants it: only `\n` between lines.
@@ -3221,6 +3313,14 @@ where
                     }
                 }
             }
+            Update::DeleteWord(edit, motion) => {
+                // A selection is what goes; else the word is selected first,
+                // by the same steps as a selection by word.
+                if self.content.selection_all().is_none() {
+                    shell.publish(on_edit(Action::Select(motion)));
+                }
+                shell.publish(on_edit(Action::Edit(edit)));
+            }
             Update::Paste => {
                 if let Some(contents) = clipboard.read(clipboard::Kind::Standard) {
                     shell.publish(on_edit(Action::Edit(Edit::Paste(Arc::new(contents)))));
@@ -3606,7 +3706,11 @@ where
             }
         }
 
-        renderer.fill_editor(&internal.editor, origin, style.text_color, *viewport);
+        // The lines at the edges stick out of the editor by a part of
+        // theirs: cut at its own bounds, not at the window's.
+        if let Some(clip) = bounds.intersection(viewport) {
+            renderer.fill_editor(&internal.editor, origin, style.text_color, clip);
+        }
 
         let translation = Vector::new(bounds.x + padding.left, bounds.y + padding.top);
         let caret_height = (size * 1.3).min(row_height);
@@ -3972,7 +4076,7 @@ where
             // without line numbers), on the first row of each marked line.
             let x = bounds.x
                 + self.padding.left
-                + 6.0
+                + BOOKMARK_LEFT
                 + if self.annotations.is_some() {
                     ANNOTATION_WIDTH
                 } else {
@@ -3996,7 +4100,7 @@ where
                 // in its foot, in 2 px steps.
                 let height = 12.0_f32.min(row_height);
                 let top = bounds.y + padding.top + run.line_top + (row_height - height) / 2.0;
-                let width = 8.0;
+                let width = BOOKMARK_WIDTH;
                 let body = height - 6.0;
                 let mut pieces = vec![(0.0, 0.0, width, body)];
                 for (step, gap) in [2.0_f32, 4.0, 6.0].into_iter().enumerate() {
@@ -4322,6 +4426,9 @@ enum Update {
     Copy,
     Cut,
     Paste,
+    /// Ctrl (Option on macOS) with Backspace or Delete: the word before or
+    /// after the cursor goes.
+    DeleteWord(Edit, Motion),
 }
 
 /// The bracket at the cursor (or just before it) and the one it closes or
@@ -4451,9 +4558,15 @@ impl Update {
                             return edit(Edit::Enter);
                         }
                         keyboard::Key::Named(key::Named::Backspace) => {
+                            if is_jump_modifier_pressed(*modifiers) {
+                                return Some(Self::DeleteWord(Edit::Backspace, Motion::WordLeft));
+                            }
                             return edit(Edit::Backspace);
                         }
                         keyboard::Key::Named(key::Named::Delete) => {
+                            if is_jump_modifier_pressed(*modifiers) {
+                                return Some(Self::DeleteWord(Edit::Delete, Motion::WordRight));
+                            }
                             return edit(Edit::Delete);
                         }
                         // Escape belongs to the app (back to one cursor,
@@ -4606,6 +4719,155 @@ fn is_jump_modifier_pressed(modifiers: keyboard::Modifiers) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_large_text_is_not_laid_out_as_a_whole() {
+        use iced::advanced::text::Editor as _;
+        let text = "let value = some_call(first, second); // a comment\n".repeat(100_000);
+        let started = std::time::Instant::now();
+        let mut content = Content::with_text(&text);
+        let lay_out = |content: &mut Content| {
+            content.0.get_mut().editor.update(
+                Size::new(800.0, 600.0),
+                Font::MONOSPACE,
+                Pixels(14.0),
+                LineHeight::default(),
+                text::Wrapping::Word,
+                &mut highlighter::PlainText,
+            );
+        };
+        let laid_out = |content: &Content| {
+            let internal = content.0.borrow();
+            let lines = &internal.editor.buffer().lines;
+            lines.iter().filter(|l| l.layout_opt().is_some()).count()
+        };
+        lay_out(&mut content);
+        eprintln!(
+            "opened in {:?}, {} lines laid out",
+            started.elapsed(),
+            laid_out(&content)
+        );
+        assert!(laid_out(&content) < 200);
+
+        // The end of the file, a jump to a line, and back: only what shows.
+        content.perform(Action::Move(Motion::DocumentEnd));
+        lay_out(&mut content);
+        assert!(content.line_at_y(1.0).unwrap() > 99_900);
+        content.select_bytes(50_000, 0, 0);
+        lay_out(&mut content);
+        assert!((49_900..=50_000).contains(&content.line_at_y(1.0).unwrap()));
+        content.perform(Action::Scroll { lines: 30_000 });
+        lay_out(&mut content);
+        assert!(content.line_at_y(1.0).unwrap() > 79_000);
+        content.perform(Action::Scroll { lines: -70_000 });
+        lay_out(&mut content);
+        assert!(content.line_at_y(1.0).unwrap() < 11_000);
+        assert!(laid_out(&content) < 1_000, "{}", laid_out(&content));
+
+        // The cursor, far from what shows, after every line lost its layout
+        // (a change of font): asking where it is must not fail.
+        content.0.get_mut().editor.update(
+            Size::new(800.0, 600.0),
+            Font::DEFAULT,
+            Pixels(14.0),
+            LineHeight::default(),
+            text::Wrapping::Word,
+            &mut highlighter::PlainText,
+        );
+        let _ = content.0.borrow().editor.selection();
+    }
+
+    #[test]
+    fn home_goes_to_the_text_of_the_line_then_to_its_start() {
+        let mut content = Content::with_text("fn a() {\n    let x = 1;\n    \n}\n");
+        let press = |content: &mut Content, action| {
+            content.perform(action);
+            (content.cursor_position(), content.selection())
+        };
+        content.select_bytes(1, 9, 0);
+        let home = || Action::Move(Motion::Home);
+        assert_eq!(press(&mut content, home()).0, (1, 4));
+        assert_eq!(press(&mut content, home()).0, (1, 0));
+        assert_eq!(press(&mut content, home()).0, (1, 4));
+        // With Shift, the selection follows, and goes when it comes back.
+        content.select_bytes(1, 9, 0);
+        let select = || Action::Select(Motion::Home);
+        assert_eq!(
+            press(&mut content, select()),
+            ((1, 4), Some("let x".to_string()))
+        );
+        assert_eq!(
+            press(&mut content, select()),
+            ((1, 0), Some("    let x".to_string()))
+        );
+        content.select_bytes(1, 4, 0);
+        press(&mut content, Action::Select(Motion::Right));
+        assert_eq!(press(&mut content, select()), ((1, 4), None));
+        // Without indentation, and on a line of blanks: the start.
+        content.select_bytes(0, 5, 0);
+        assert_eq!(press(&mut content, home()).0, (0, 0));
+        content.select_bytes(2, 4, 0);
+        assert_eq!(press(&mut content, home()).0, (2, 0));
+    }
+
+    #[test]
+    fn python_goes_back_a_level_after_what_leaves_the_block() {
+        let enter = |before: &str, after: &str, python| {
+            smart_enter(before, after, "        ", "    ", python)
+                .0
+                .len()
+        };
+        for line in [
+            "        return",
+            "        return a + b",
+            "        return \"(\"  # done",
+            "        raise ValueError('x')",
+            "        pass",
+            "        break",
+            "        continue",
+        ] {
+            assert_eq!(enter(line, "", true), 4, "{line}");
+        }
+        // Not over several lines, nor in the middle of one, nor a name that
+        // starts the same, nor in another language.
+        assert_eq!(enter("        return (", "", true), 12);
+        assert_eq!(enter("        return [a,", "", true), 8);
+        assert_eq!(enter("        return a \\", "", true), 8);
+        assert_eq!(enter("        return ", "value", true), 8);
+        assert_eq!(enter("        returned = 1", "", true), 8);
+        assert_eq!(enter("        return", "", false), 8);
+        assert_eq!(smart_enter("pass", "", "", "    ", true).0, "");
+    }
+
+    #[test]
+    fn a_selection_from_far_above_the_view_is_drawn_where_the_lines_are() {
+        use iced::advanced::text::editor::{Editor as _, Selection};
+        let mut content = Content::with_text(&"abc\n".repeat(5_000));
+        let lay_out = |content: &mut Content| {
+            content.0.get_mut().editor.update(
+                Size::new(800.0, 600.0),
+                Font::MONOSPACE,
+                Pixels(10.0),
+                LineHeight::Absolute(Pixels(20.0)),
+                text::Wrapping::Word,
+                &mut highlighter::PlainText,
+            );
+        };
+        lay_out(&mut content);
+        content.perform(Action::SelectAll);
+        lay_out(&mut content);
+        let Selection::Range(regions) = content.0.borrow().editor.selection() else {
+            panic!("a selection");
+        };
+        // The rows that show are highlighted where they are.
+        let shown: Vec<f32> = regions
+            .iter()
+            .map(|r| r.y)
+            .filter(|y| (0.0..580.0).contains(y))
+            .collect();
+        assert!(shown.len() >= 28, "{shown:?}");
+        assert!(shown.windows(2).all(|w| (w[1] - w[0] - 20.0).abs() < 0.1));
+    }
+
     fn key_event(key: key::Named, modifiers: keyboard::Modifiers) -> Event {
         Event::Keyboard(keyboard::Event::KeyPressed {
             key: keyboard::Key::Named(key),
@@ -4703,6 +4965,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn ctrl_backspace_and_ctrl_delete_ask_for_a_word() {
+        let jump = if cfg!(target_os = "macos") {
+            keyboard::Modifiers::ALT
+        } else {
+            keyboard::Modifiers::CTRL
+        };
+        for (key, motion) in [
+            (key::Named::Backspace, Motion::WordLeft),
+            (key::Named::Delete, Motion::WordRight),
+        ] {
+            assert!(matches!(
+                from_key(key, jump),
+                Some(Update::DeleteWord(_, m)) if m == motion
+            ));
+            assert!(matches!(
+                from_key(key, keyboard::Modifiers::default()),
+                Some(Update::Action(Action::Edit(_)))
+            ));
+        }
+    }
+
     fn from_key(key: key::Named, modifiers: keyboard::Modifiers) -> Option<Update> {
         Update::from_event(
             &key_event(key, modifiers),
@@ -4794,7 +5078,8 @@ mod tests {
     #[test]
     fn gutter_has_a_minimum_width_and_grows_with_the_line_count() {
         assert_eq!(gutter_width(16.0, 5), gutter_width(16.0, 99));
-        assert_eq!(gutter_width(16.0, 5), 54.0);
+        // Two digits of a small text fit in the least width.
+        assert_eq!(gutter_width(12.0, 5), 54.0);
         assert!(gutter_width(16.0, 999) > gutter_width(16.0, 99));
         assert!(gutter_width(16.0, 9999) > gutter_width(16.0, 999));
         assert!(gutter_width(30.0, 999) > gutter_width(12.0, 999));
@@ -5046,6 +5331,42 @@ mod multi_cursor_regressions {
 
     fn type_char(content: &mut Content, c: char) {
         content.perform(Action::Edit(Edit::Insert(c)));
+    }
+
+    #[test]
+    fn a_word_goes_with_its_selection_and_by_parts_with_camel_humps() {
+        let delete = |humps: bool, column: usize, motion, edit| {
+            let mut content = Content::with_text("let monNom = 1;");
+            content.set_humps(Humps {
+                double_click: false,
+                keyboard: humps,
+            });
+            content.select_bytes(0, column, 0);
+            content.perform(Action::Select(motion));
+            content.perform(Action::Edit(edit));
+            content.text().trim_end().to_string()
+        };
+        let back = |humps| delete(humps, 10, Motion::WordLeft, Edit::Backspace);
+        assert_eq!(back(false), "let  = 1;");
+        assert_eq!(back(true), "let mon = 1;");
+        let forward = delete(false, 4, Motion::WordRight, Edit::Delete);
+        assert_eq!(forward, "let  = 1;");
+    }
+
+    #[test]
+    fn the_ribbon_of_a_bookmark_never_touches_a_line_number() {
+        for size in [8.0_f32, 12.5, 14.0, 32.0] {
+            for lines in [1_usize, 99, 118, 999, 1_000, 25_000, 1_000_000] {
+                // Numbers end where the chevrons start, in a font whose
+                // digits are 0.6 of its size wide.
+                let digits = lines.to_string().len() as f32;
+                let number_left = gutter_width(size, lines) - CHEVRON_WIDTH - digits * size * 0.6;
+                assert!(
+                    number_left >= BOOKMARK_LEFT + BOOKMARK_WIDTH + 3.9,
+                    "{lines} lines at {size}: {number_left}"
+                );
+            }
+        }
     }
 
     #[test]

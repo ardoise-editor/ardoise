@@ -1,5 +1,55 @@
 # Journal des modifications
 
+## [2.15.0] - 2026-12-01
+
+### Ajouté
+- Couper, copier et coller des fichiers et des dossiers dans l’arborescence (menu, ou Ctrl+X, Ctrl+C et Ctrl+V après un clic dans l’arborescence) ; les fichiers copiés dans un gestionnaire de fichiers peuvent aussi être collés.
+- Les fichiers et dossiers peuvent être glissés du gestionnaire de fichiers sur la fenêtre. Sous Wayland, déposés sur l’arborescence ils sont copiés dans le dossier sous la souris après confirmation, ailleurs ils sont ouverts ; sur macOS et X11 ils vont dans le dossier sélectionné de l’arborescence.
+- Sous Wayland, les fichiers copiés ou coupés dans l’arborescence peuvent être collés dans le gestionnaire de fichiers.
+- Ctrl+Retour arrière et Ctrl+Suppr (Option sur macOS) effacent un mot.
+- Dans l’arborescence, Suppr supprime la ligne sélectionnée, après confirmation, et F2 la renomme.
+- Sans fichier ouvert, « Ajouter un fichier » propose les mêmes types que Fichier › Nouveau.
+- Dans les menus des dossiers, Nouveau est un sous-menu : un fichier, un dossier, ou un fichier d’un type.
+- « Ouvrir dans » : le gestionnaire de fichiers, l’application par défaut, et le terminal, GitHub ou GitLab quand leur plugin est installé.
+- Un onglet fermé peut être rouvert depuis le menu des onglets.
+- Les fichiers `.editorconfig` d’un projet sont suivis : indentation, espaces en fin de ligne, saut de ligne final et, pour les nouveaux fichiers, fins de ligne et encodage.
+- La barre de menus s’ouvre au clavier (Alt seul, ou F10) et s’utilise avec les flèches, Entrée et Échap ; Tab passe d’un champ à l’autre dans les fenêtres au-dessus de l’éditeur et dans la carte de recherche (sur macOS, les menus restent dans la barre du système).
+- Dans l’aperçu Markdown, les liens web s’ouvrent dans le navigateur, les liens vers des fichiers les ouvrent, et les images s’affichent (fichiers, et adresses `https`, alors téléchargées).
+- Les Dockerfile sont reconnus : coloration et mise en commentaire.
+
+### Modifié
+- Fichier › Nouveau dans le projet est un sous-menu avec les mêmes choix que Nouveau : un fichier sans extension, ou d’un type.
+- « Masquer ce que Git ignore » n’existe qu’avec le plugin Git (dans les menus et les préférences), et rien n’est masqué sans lui.
+- Le menu de la zone vide sous les fichiers ouverts a le même sous-menu Nouveau que le menu Fichier.
+- Les menus contextuels sont groupés, et les lignes entre les groupes sont désormais visibles, dans la barre de menus aussi.
+- Dans l’arborescence, un double clic ouvre ou ferme un dossier (un clic simple sur sa flèche le fait toujours).
+- Les erreurs, et la proposition d’installer un serveur de langage, s’affichent dans un bandeau en haut de l’éditeur, avec une croix pour le fermer.
+- Aller à la ligne est une petite carte comme celle de la recherche.
+- Le nom et le dossier affichés au-dessus de l’éditeur peuvent être sélectionnés et copiés.
+- La touche Début va au premier caractère de la ligne qui n’est pas un blanc, puis au début de la ligne.
+- En Python, la ligne qui suit `return`, `raise`, `pass`, `break` ou `continue` revient d’un niveau.
+- Le texte secondaire et les numéros de ligne sont plus contrastés.
+- Toutes les bibliothèques sont à jour ; compiler depuis les sources demande désormais Rust 1.92.
+
+### Corrigé
+- La carte de recherche a une croix pour la fermer.
+- Le ruban d’un marque-page ne chevauche plus le numéro de ligne.
+- Un fichier scratch s’ouvre dans son propre onglet, au lieu de s’afficher à la place du fichier ouvert ; fermer l’onglet conserve le fichier.
+- Un serveur de langage non installé n’est plus considéré comme présent : renommer, aller à un type ou à une implémentation, organiser les imports, lister les noms d’un fichier et vérifier le code sont désactivés tant qu’il manque ; un serveur qui vient d’être installé compte aussitôt.
+- Les erreurs des serveurs de langage sont traduites.
+- Sans fichier ouvert, la recherche et Aller à la ligne ne s’ouvrent plus de façon invisible.
+- Quand la corbeille ne peut pas prendre un fichier ou un dossier, la suppression définitive est redemandée au lieu d’être faite.
+- Chercher partout ne liste les actions d’un plugin (exécuter du SQL, ouvrir un dossier distant, lancer une tâche, orthographe) qu’une fois celui-ci installé.
+- Chercher dans les fichiers : le code de l’aperçu ne déborde plus sur la liste des résultats, et les lignes entre les parties se voient.
+- Un gros fichier s’ouvre sans figer la fenêtre : seules les lignes visibles sont mises en forme.
+- Dans une petite fenêtre, les panneaux latéraux rétrécissent pour laisser de la place à l’éditeur, la barre d’état tient sur une ligne et les libellés des préférences restent visibles.
+- Les dossiers de l’arborescence sont relus en arrière-plan après un changement, et « Copier le chemin » et « Ouvrir dans » n’attendent plus Git.
+- Dans un nouveau Makefile, Tab écrit une tabulation.
+- Les tailles s’écrivent avec une virgule en français, un message resté en anglais est traduit et les textes français n’utilisent plus qu’une apostrophe.
+
+### Sécurité
+- La bibliothèque qui vérifie les signatures des mises à jour et des plugins n’a plus la faille RUSTSEC-2026-0620.
+
 ## [2.14.0] - 2026-11-30
 
 ### Ajouté

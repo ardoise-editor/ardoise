@@ -255,6 +255,23 @@ pub fn has_host_settings(id: &str) -> bool {
 pub struct Tools {
     pub git: bool,
     pub terminal: bool,
+    pub database: bool,
+    pub remote: bool,
+    pub tasks: bool,
+    /// A plugin that checks the spelling, whichever it is.
+    pub spelling: bool,
+}
+
+impl Tools {
+    /// Every one of them: to name an action whether its plugin is there or not.
+    pub const ALL: Tools = Tools {
+        git: true,
+        terminal: true,
+        database: true,
+        remote: true,
+        tasks: true,
+        spelling: true,
+    };
 }
 
 #[derive(Default)]
@@ -564,6 +581,13 @@ impl Plugins {
         Tools {
             git: self.get(migrate::GIT).is_some(),
             terminal: self.get(migrate::TERMINAL).is_some(),
+            database: self.get(migrate::DATABASE).is_some(),
+            remote: self.get(migrate::REMOTE).is_some(),
+            tasks: self.get(migrate::TASKS).is_some(),
+            spelling: self
+                .installed
+                .iter()
+                .any(|p| p.manifest.contributes.speller.is_some()),
         }
     }
 

@@ -104,7 +104,11 @@ pub struct Highlighter {
 fn syntax_for(token: &str) -> &'static parsing::SyntaxReference {
     // The Babel grammar loses itself in JSX (a `/` of a closing tag read as
     // the start of a regular expression); TSX reads the same files soundly.
-    let token = if token == "jsx" { "tsx" } else { token };
+    let token = match token {
+        "jsx" => "tsx",
+        "dockerfile" => "Dockerfile",
+        token => token,
+    };
     SYNTAXES
         .find_syntax_by_token(token)
         .unwrap_or_else(|| SYNTAXES.find_syntax_plain_text())
@@ -259,6 +263,7 @@ fn refines(extension: &str) -> bool {
             | "scss"
             | "less"
             | "make"
+            | "dockerfile"
             | "diff"
             | "tex"
             | "sql"

@@ -89,9 +89,9 @@ fn events() -> impl Stream<Item = Message> {
 fn channel() -> &'static Mutex<Option<mpsc::UnboundedReceiver<MenuId>>> {
     EVENTS.get_or_init(|| {
         let (tx, rx) = mpsc::unbounded_channel();
-        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+        MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
             let _ = tx.send(event.id);
-        }));
+        })));
         Mutex::new(Some(rx))
     })
 }

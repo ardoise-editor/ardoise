@@ -552,9 +552,16 @@ impl PreferencesState {
             .padding([7, 10])
             .size(13)
             .style(theme::Field::new(dark).style());
+        // In a small window the list of pages and the margins give their
+        // room to the settings, whose labels would otherwise have none.
+        let (nav_width, side) = if config.window_width < NARROW_WINDOW {
+            (176.0, 16.0)
+        } else {
+            (210.0, 40.0)
+        };
         let nav = container(column![search, column(nav_items).spacing(2)].spacing(14))
             .padding([16, 10])
-            .width(210)
+            .width(nav_width)
             .height(Length::Fill)
             .style(move |_: &iced::Theme| container::Style {
                 text_color: Some(p.text),
@@ -658,9 +665,9 @@ impl PreferencesState {
                 .spacing(18)
                 .padding(Padding {
                     top: 26.0,
-                    right: 40.0,
+                    right: side,
                     bottom: 26.0,
-                    left: 40.0,
+                    left: side,
                 })
                 .width(Length::Fill),
         )
@@ -821,6 +828,9 @@ pub(crate) fn basics<'a>(config: &Config, dark: bool) -> Element<'a, Message> {
         ],
     )
 }
+
+/// Under this width of the window, the preferences are laid out tighter.
+const NARROW_WINDOW: f32 = 760.0;
 
 /// A label on the left, its control on the right.
 fn setting_row<'a>(label: String, control: Element<'a, Message>) -> Element<'a, Message> {
@@ -1633,7 +1643,7 @@ mod tests {
     }
 
     #[test]
-    fn what_git_ignores_is_hidden_from_the_page_of_git_when_it_is_installed() {
+    fn what_git_ignores_is_a_setting_of_the_page_of_git_only() {
         let config = Config::default();
         let state = PreferencesState::from_config(&config);
         let mut plugins = crate::plugins::Plugins::default();
@@ -1643,7 +1653,8 @@ mod tests {
                 .iter()
                 .any(|s| s.group == group && s.label == label)
         };
-        assert!(has(Group::Projects, &plugins) && !has(Group::Git, &plugins));
+        // Without the plugin, there is no such setting.
+        assert!(!has(Group::Projects, &plugins) && !has(Group::Git, &plugins));
         install(&mut plugins, crate::plugins::migrate::GIT);
         assert!(has(Group::Git, &plugins) && !has(Group::Projects, &plugins));
         // The tab of Git in Search everywhere is on its page too, spelling
@@ -1956,16 +1967,12 @@ mod tests {
 
     #[test]
     fn update_locale_persists_to_config() {
-        let mut config = Config::default();
+        // The tests share the language: it is only ever set to theirs.
+        let mut config = Config {
+            locale: "fr".to_string(),
+            ..Config::default()
+        };
         let mut prefs = PreferencesState::from_config(&config);
-        prefs.update(
-            PreferencesMessage::LocaleChanged("fr".to_string()),
-            &mut config,
-        );
-        assert_eq!(config.locale, "fr");
-        assert_eq!(config.locale, "fr");
-        assert_eq!(rust_i18n::locale().to_string(), "fr");
-
         prefs.update(
             PreferencesMessage::LocaleChanged("en".to_string()),
             &mut config,

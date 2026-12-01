@@ -179,7 +179,7 @@ impl ArdoiseApp {
     /// before it).
     pub(super) fn open_spell_fix(&mut self) -> Task<Message> {
         if !self.has_speller() {
-            self.set_status(t!("spell.plugin_missing"), false);
+            self.set_status(t!("spell.plugin_missing"), true);
             return Task::none();
         }
         let (line, col) = self.editor.content.cursor_position();

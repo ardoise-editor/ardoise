@@ -74,7 +74,7 @@ $ sudo mv ardoise /usr/local/bin/""")}
 </div>
 
 <div class="tabpanel" id="src" role="tabpanel" hidden>
- <p class="lead" style="font-size:17px">{L("Il faut Rust 1.90 ou plus récent. Sous Ubuntu / Debian, installez d'abord les bibliothèques GTK 3 et libxkbcommon.", "You need Rust 1.90 or newer. On Ubuntu / Debian, install the GTK 3 and libxkbcommon development packages first.")}</p>
+ <p class="lead" style="font-size:17px">{L("Il faut Rust 1.92 ou plus récent. Sous Ubuntu / Debian, installez d'abord les bibliothèques GTK 3 et libxkbcommon.", "You need Rust 1.92 or newer. On Ubuntu / Debian, install the GTK 3 and libxkbcommon development packages first.")}</p>
  {code("""# Prérequis (Ubuntu / Debian)
 $ sudo apt-get install libgtk-3-dev libxkbcommon-dev
 

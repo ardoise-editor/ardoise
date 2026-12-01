@@ -1,5 +1,55 @@
 # Changelog
 
+## [2.15.0] - 2026-12-01
+
+### Added
+- Cut, copy and paste files and folders in the file tree (menu, or Ctrl+X, Ctrl+C and Ctrl+V after a click in the tree); files copied in a file manager can be pasted too.
+- Files and folders can be dragged from the file manager onto the window. Under Wayland, dropped on the tree they are copied into the folder under the pointer after a question, elsewhere they are opened; on macOS and X11 they go to the folder picked in the tree.
+- Under Wayland, files copied or cut in the tree can be pasted in the file manager.
+- Ctrl+Backspace and Ctrl+Delete (Option on macOS) delete a word.
+- In the file tree, Delete removes the line picked, after a question, and F2 renames it.
+- With no file open, “Add a file” offers the same kinds as File › New.
+- In the menus of folders, New is a submenu: a file, a folder, or a file of a kind.
+- “Open in”: the file manager, the default application, and the terminal, GitHub or GitLab when their plugin is installed.
+- A closed tab can be reopened from the menu of the tabs.
+- The `.editorconfig` files of a project are followed: indentation, trailing blanks, final line break, and, for new files, line endings and encoding.
+- The menu bar opens at the keyboard (Alt alone, or F10) and is used with the arrows, Enter and Escape; Tab goes from field to field in the windows over the editor and in the search card (not on macOS for the menus, which are in the system bar).
+- In the Markdown preview, links to the web open in the browser, links to files open them, and pictures are shown (files, and `https` addresses, which are then downloaded).
+- Dockerfiles are recognized: colors, and commenting lines.
+
+### Changed
+- File › New in the project is a submenu with the same choices as New: a file without an extension, or of a kind.
+- “Hide what Git ignores” is only there with the Git plugin (in the menus and the preferences), and nothing is hidden without it.
+- The menu of the empty room under the open files has the same New submenu as the File menu.
+- Right-click menus are grouped, and the lines between groups can now be seen, in the menu bar too.
+- In the file tree, a double click opens or closes a folder (a single click on its arrow still does).
+- Errors, and the offer to install a language server, show in a banner at the top of the editor, with a cross to close it.
+- Go to line is a small card like the search one.
+- The name and folder shown over the editor can be selected and copied.
+- Home goes to the first character of the line that is not a blank, then to the start of the line.
+- In Python, the line after `return`, `raise`, `pass`, `break` or `continue` goes back one level.
+- The secondary text and the line numbers have more contrast.
+- All the libraries are up to date; building from source now needs Rust 1.92.
+
+### Fixed
+- The search card has a cross to close it.
+- The ribbon of a bookmark no longer runs over the line number.
+- A scratch file opens in a tab of its own, instead of showing in the place of the file in front; closing the tab keeps the file.
+- A language server that is not installed is no longer taken as there: renaming, going to a type or an implementation, organizing imports, listing the names of a file and checking the code are off until it is; one just installed counts at once.
+- The errors of the language servers are translated.
+- Without a file open, the search and Go to line no longer open out of sight.
+- When the trash can’t take a file or a folder, deleting it for good is asked again instead of done.
+- Search everywhere lists the actions of a plugin (running SQL, opening a remote folder, running a task, spelling) only once it is installed.
+- Find in files: the code of the preview no longer runs over the list of results, and the lines between the parts can be seen.
+- A large file opens without freezing the window: only the lines that show are laid out.
+- In a small window, the side panels narrow to leave room to the editor, the status bar stays on one line, and the labels of the Preferences stay visible.
+- The folders of the tree are read again in the background after a change, and “Copy the path” and “Open in” no longer wait for Git.
+- In a new Makefile, Tab writes a tab.
+- Sizes are written with a comma in French, a message left in English is translated, and the French texts use one apostrophe.
+
+### Security
+- The library that verifies the signatures of updates and plugins no longer has the flaw RUSTSEC-2026-0620.
+
 ## [2.14.0] - 2026-11-30
 
 ### Added

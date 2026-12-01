@@ -18,6 +18,11 @@ pub fn replace_field_id() -> iced::widget::Id {
     iced::widget::Id::new("search-replace")
 }
 
+/// What names the search card, for Tab to stay in its fields.
+pub fn search_layer() -> WidgetId {
+    WidgetId::new("search-layer")
+}
+
 /// Resolves to whether one of the search bar's text fields has keyboard
 /// focus, so editor shortcuts (Ctrl+Z, Ctrl+A, Tab…) can leave it alone.
 pub fn search_field_focused() -> impl Operation<bool> {
@@ -442,6 +447,11 @@ impl SearchState {
                 case_sensitive_label,
                 self.case_sensitive,
                 Message::Search(SearchMessage::ToggleCaseSensitive),
+            ),
+            crate::app::notices::close_button(
+                dark,
+                t!("notice.close").to_string(),
+                Message::ToggleSearch,
             ),
         ]
         .spacing(6)

@@ -2332,7 +2332,7 @@ impl ArdoiseApp {
     }
 
     /// The panel of a plugin at the right of the editor, if one is open.
-    pub(super) fn plugin_right(&self, dark: bool) -> Option<Element<'_, Message>> {
+    pub(super) fn plugin_right(&self, dark: bool, width: f32) -> Option<Element<'_, Message>> {
         let key = self.plugins.right.as_ref()?;
         Some(
             container(
@@ -2343,7 +2343,7 @@ impl ArdoiseApp {
                 .spacing(8),
             )
             .padding([8, 12])
-            .width(Length::Fixed(self.right_width))
+            .width(Length::Fixed(width))
             .height(Length::Fill)
             .style(se_theme::panel(dark))
             .into(),
@@ -3153,7 +3153,7 @@ mod tab_tests {
         assert_eq!(app.plugins.right.as_ref(), Some(&chat));
         assert_eq!(app.plugins.bottom.as_ref(), Some(&out), "both stay");
         assert!(app.plugins.has_open_panel("test.chat"));
-        assert!(app.plugin_right(true).is_some());
+        assert!(app.plugin_right(true, 440.0).is_some());
         assert_eq!(app.plugin_tools(Location::Right).len(), 1);
         assert!(app.plugin_tools(Location::Right)[0].1, "its button is lit");
         // Dragged by its left edge, within limits, and remembered.

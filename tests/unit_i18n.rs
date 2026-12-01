@@ -190,3 +190,19 @@ fn every_placeholder_has_its_percent_sign() {
         }
     }
 }
+
+#[test]
+fn french_uses_one_apostrophe() {
+    // The typographic one: the straight one stays for what quotes code.
+    let letter = |c: Option<char>| c.is_some_and(char::is_alphabetic);
+    let mixed: Vec<_> = entries("fr.json")
+        .into_iter()
+        .filter(|(_, value)| {
+            value.match_indices('\'').any(|(at, _)| {
+                letter(value[..at].chars().next_back()) && letter(value[at + 1..].chars().next())
+            })
+        })
+        .map(|(key, _)| key)
+        .collect();
+    assert!(mixed.is_empty(), "straight apostrophes: {mixed:?}");
+}

@@ -502,10 +502,7 @@ pub fn all<'a>(state: &'a PreferencesState, ctx: &Context<'_>) -> Vec<Setting<'a
         config,
         true,
         true,
-        crate::plugins::Tools {
-            git: true,
-            terminal: true,
-        },
+        crate::plugins::Tools::ALL,
         &crate::menus::EditorState::default(),
     );
     let mut any = false;
@@ -591,11 +588,12 @@ pub fn all<'a>(state: &'a PreferencesState, ctx: &Context<'_>) -> Vec<Setting<'a
         label.clone(),
         setting_row(label, exclude.into()),
     );
-    // What Git ignores is hidden on the page of Git when it is installed;
-    // without it, here.
-    let hide = |dark: bool| {
+    // What Git ignores is hidden by a switch the Git plugin brings, on its
+    // page.
+    if ctx.plugins.get(crate::plugins::migrate::GIT).is_some() {
         let label = t!("sidebar.hide_ignored").to_string();
-        (
+        add(
+            Group::Git,
             label.clone(),
             setting_row(
                 label,
@@ -605,15 +603,7 @@ pub fn all<'a>(state: &'a PreferencesState, ctx: &Context<'_>) -> Vec<Setting<'a
                     Message::ToggleHideIgnored,
                 ),
             ),
-        )
-    };
-    let git_installed = ctx.plugins.get(crate::plugins::migrate::GIT).is_some();
-    if git_installed {
-        let (label, element) = hide(dark);
-        add(Group::Git, label, element);
-    } else {
-        let (label, element) = hide(dark);
-        add(Group::Projects, label, element);
+        );
     }
 
     // ── Scratch files ───────────────────────────────────────────────────

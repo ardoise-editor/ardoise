@@ -1380,32 +1380,19 @@ impl ArdoiseApp {
             )
             .style(crate::theme::editor_style(dark))
             .height(Length::Fill);
-        let labels = (
-            t!("ctx.cut").to_string(),
-            t!("ctx.copy").to_string(),
-            t!("ctx.paste").to_string(),
-            t!("ctx.delete").to_string(),
-            t!("ctx.select_all").to_string(),
-        );
         crate::pointer_area::context_menu(editor, move || {
-            use crate::menu_bar::item;
-            let entry = |label: &String, what| {
-                item(label.clone(), None, dark, Message::FindPreviewMenu(what))
-            };
-            container(
-                column![
-                    entry(&labels.0, PreviewMenu::Cut),
-                    entry(&labels.1, PreviewMenu::Copy),
-                    entry(&labels.2, PreviewMenu::Paste),
-                    entry(&labels.3, PreviewMenu::Delete),
-                    entry(&labels.4, PreviewMenu::SelectAll),
-                ]
-                .spacing(1)
-                .padding(6)
-                .width(Length::Fixed(200.0)),
-            )
-            .style(crate::theme::card(dark))
-            .into()
+            use context_menus::{grouped, item, plain};
+            let entry = |label, what| item(label, Message::FindPreviewMenu(what));
+            let entries = grouped(vec![
+                vec![
+                    entry(t!("ctx.cut"), PreviewMenu::Cut),
+                    entry(t!("ctx.copy"), PreviewMenu::Copy),
+                    entry(t!("ctx.paste"), PreviewMenu::Paste),
+                    entry(t!("ctx.delete"), PreviewMenu::Delete),
+                ],
+                vec![entry(t!("ctx.select_all"), PreviewMenu::SelectAll)],
+            ]);
+            plain(&entries, 200.0, dark)
         })
     }
 
@@ -1792,10 +1779,11 @@ impl ArdoiseApp {
         if !note.is_empty() {
             list = list.push(container(text(note).size(12.5).color(p.muted)).padding([9, 10]));
         }
+        // On the card of the popin, whose color the panels' hairline has.
         let rule = || {
             container(Space::new().height(1))
                 .width(Length::Fill)
-                .style(se_theme::rule(dark))
+                .style(se_theme::menu_rule(dark))
         };
         body = body
             .push(
