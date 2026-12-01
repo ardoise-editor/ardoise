@@ -15,6 +15,10 @@ the macOS quit protection and break the build of code folding.
   so winit's default macOS menu, whose Cmd+Q quits without saving the session,
   is not installed.
 - `src/conversion.rs` (~l. 145): activation token forwarded to the window.
+- `src/clipboard.rs` (marker `Ardoise patch`): `set_text_reader`. The data
+  device of `src/native_files/wayland.rs` is the one told of the clipboard
+  under GNOME, which tells only one device of a program: without this, no
+  text can be pasted.
 
 ## `iced_graphics`
 

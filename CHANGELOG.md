@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.15.1] - 2026-12-01
+
+### Fixed
+- Under Wayland, text can be pasted again: since 2.15.0, no text could be pasted into the editor with GNOME.
+- The `.deb` requires `ca-certificates`, which updates and plugin downloads need.
+
 ## [2.15.0] - 2026-12-01
 
 ### Added

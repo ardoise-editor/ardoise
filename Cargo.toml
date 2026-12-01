@@ -1,6 +1,6 @@
 [package]
 name = "ardoise"
-version = "2.15.0"
+version = "2.15.1"
 edition = "2021"
 rust-version = "1.92"
 description = "A fast, stable, cross-platform text editor"
@@ -53,6 +53,8 @@ muda = { version = "0.22", default-features = false }
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop"] }
 wayland-backend = { version = "0.3", default-features = false, features = ["client_system"] }
 raw-window-handle = "0.6"
+# To read the text of the window's clipboard (`set_text_reader`, patched).
+iced_winit = { version = "0.14", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 # A plugin dies with the editor (`PR_SET_PDEATHSIG`, Linux), and a stopped
@@ -85,7 +87,9 @@ maintainer = "sindus"
 copyright = "2024, sindus"
 license-file = ["LICENSE", "0"]
 extended-description = "A fast, stable, cross-platform text editor with syntax highlighting for 30+ languages."
-depends = "$auto"
+# Besides the libraries of the binary: the certificates of the system, which
+# the downloads (updates, plugins, pictures) are checked against.
+depends = "$auto, ca-certificates"
 recommends = "policykit-1 | pkexec"
 section = "editors"
 priority = "optional"

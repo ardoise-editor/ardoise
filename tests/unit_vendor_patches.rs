@@ -14,6 +14,10 @@ fn iced_winit_patch_is_applied() {
     let lib = read("vendor/iced_winit/src/lib.rs");
     assert!(lib.contains("Ardoise patch"));
     assert!(lib.contains("with_default_menu(false)"));
+    // The text of the clipboard read by the application (Wayland).
+    let clipboard = read("vendor/iced_winit/src/clipboard.rs");
+    assert!(clipboard.contains("pub fn set_text_reader"));
+    assert!(clipboard.contains(".and_then(|reader| reader())"));
 }
 
 #[test]

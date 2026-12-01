@@ -139,7 +139,7 @@ dependencies = [
 
 [[package]]
 name = "ardoise"
-version = "2.15.0"
+version = "2.15.1"
 dependencies = [
  "ardoise-plugin",
  "dirs",
@@ -149,6 +149,7 @@ dependencies = [
  "iced_aw",
  "iced_fonts",
  "iced_test",
+ "iced_winit",
  "image",
  "libc",
  "muda",
