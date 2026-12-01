@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.15.1] - 2026-12-01
+
+### Fixed
+- The `.deb` requires `ca-certificates`, which updates and plugin downloads need.
+
 ## [2.15.0] - 2026-12-01
 
 ### Added

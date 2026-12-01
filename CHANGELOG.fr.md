@@ -1,5 +1,10 @@
 # Journal des modifications
 
+## [2.15.1] - 2026-12-01
+
+### Corrigé
+- Le `.deb` demande `ca-certificates`, dont les mises à jour et les téléchargements de plugins ont besoin.
+
 ## [2.15.0] - 2026-12-01
 
 ### Ajouté

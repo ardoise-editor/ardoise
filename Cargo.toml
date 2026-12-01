@@ -1,6 +1,6 @@
 [package]
 name = "ardoise"
-version = "2.15.0"
+version = "2.15.1"
 edition = "2021"
 rust-version = "1.92"
 description = "A fast, stable, cross-platform text editor"
@@ -85,7 +85,9 @@ maintainer = "sindus"
 copyright = "2024, sindus"
 license-file = ["LICENSE", "0"]
 extended-description = "A fast, stable, cross-platform text editor with syntax highlighting for 30+ languages."
-depends = "$auto"
+# Besides the libraries of the binary: the certificates of the system, which
+# the downloads (updates, plugins, pictures) are checked against.
+depends = "$auto, ca-certificates"
 recommends = "policykit-1 | pkexec"
 section = "editors"
 priority = "optional"
