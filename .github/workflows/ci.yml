@@ -31,7 +31,9 @@ jobs:
     timeout-minutes: 20
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # macOS is left out while the repository variable SKIP_MACOS is "true"
+        # (its runners are often not there). Releases still build for macOS.
+        os: ${{ fromJSON(vars.SKIP_MACOS == 'true' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -60,7 +62,9 @@ jobs:
     timeout-minutes: 20
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # macOS is left out while the repository variable SKIP_MACOS is "true"
+        # (its runners are often not there). Releases still build for macOS.
+        os: ${{ fromJSON(vars.SKIP_MACOS == 'true' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable

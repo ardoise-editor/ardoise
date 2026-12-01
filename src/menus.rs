@@ -305,6 +305,25 @@ fn file(state: &MenuState, native: bool) -> Vec<Entry> {
 }
 
 fn edit(state: &MenuState) -> Vec<Entry> {
+    let mut entries = edit_entries(state);
+    if state.tools.terminal {
+        let paste = entries.iter().position(
+            |e| matches!(e, Entry::Item { message, .. } if matches!(message, Message::ContextPaste)),
+        );
+        if let Some(at) = paste {
+            let send = item_if(
+                state.editor.has_selection,
+                t!("ctx.send_to_terminal"),
+                None,
+                Message::SendToTerminal,
+            );
+            entries.insert(at + 1, send);
+        }
+    }
+    entries
+}
+
+fn edit_entries(state: &MenuState) -> Vec<Entry> {
     let sh = &state.config.shortcuts;
     let ed = state.editor;
     let marks = state.bookmarks;

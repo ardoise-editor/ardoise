@@ -86,6 +86,7 @@
   "prefs.language": "Interface language",
   "ctx.select_all": "Select all",
   "ctx.cut": "Cut",
+  "ctx.send_to_terminal": "Send to Terminal",
   "ctx.copy": "Copy",
   "ctx.paste": "Paste",
   "ctx.delete": "Delete",

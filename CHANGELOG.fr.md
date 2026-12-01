@@ -1,5 +1,15 @@
 # Journal des modifications
 
+## [2.16.0] - 2026-12-01
+
+### Ajouté
+- Pour le plugin Terminal (version 1.2.0) : un champ de recherche qui prend le clavier, avec Maj+Entrée et Échap ; double et triple clic ; un menu au clic droit et des raccourcis ; des sélections plus longues que l’écran ; des liens web et vers des fichiers au survol ; le clic molette sous Linux ; sa propre police, choisie dans une liste des polices à chasse fixe, et sa taille de texte.
+- « Envoyer au terminal » place le texte sélectionné dans l’éditeur sur la ligne de commande du terminal.
+
+### Corrigé
+- Un terminal ouvert ou choisi prend le clavier, et ce qu’on y tape n’arrive plus dans le fichier ; Échap, le double Maj et Alt restent pour lui.
+- Chaque terminal prend la taille du panneau, le pavé tactile le fait défiler, une sélection reste sur son texte et Ctrl+Retour arrière efface un mot.
+
 ## [2.15.1] - 2026-12-01
 
 ### Corrigé

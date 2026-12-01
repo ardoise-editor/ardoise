@@ -416,6 +416,8 @@ pub struct CodeEditor<'a, Highlighter, Message, Theme = iced::Theme>
 where
     Highlighter: text::Highlighter,
 {
+    /// Something else has the keyboard.
+    keys_taken: bool,
     content: &'a Content,
     font: Option<Font>,
     text_size: Option<Pixels>,
@@ -460,6 +462,7 @@ where
 impl<'a, Message, Theme> CodeEditor<'a, highlighter::PlainText, Message, Theme> {
     pub fn new(content: &'a Content) -> Self {
         Self {
+            keys_taken: KEYS_TAKEN.with(|k| k.get()),
             content,
             font: None,
             text_size: None,
@@ -659,6 +662,7 @@ where
         to_format: fn(&H::Highlight, &Theme) -> highlighter::Format<Font>,
     ) -> CodeEditor<'a, H, Message, Theme> {
         CodeEditor {
+            keys_taken: self.keys_taken,
             content: self.content,
             font: self.font,
             text_size: self.text_size,
@@ -1369,6 +1373,17 @@ where
             ..self.padding
         }
     }
+}
+
+thread_local! {
+    /// Set while the keys are a terminal's (see [`set_keys_taken`]).
+    static KEYS_TAKEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Says, before the editors of a window are made, that something else has
+/// the keyboard without having been clicked: they let it go.
+pub fn set_keys_taken(taken: bool) {
+    KEYS_TAKEN.with(|k| k.set(taken));
 }
 
 /// The content of a [`CodeEditor`].
@@ -2907,6 +2922,23 @@ where
         };
 
         let state = tree.state.downcast_mut::<State<Highlighter>>();
+        if self.keys_taken {
+            // No caret, and nothing of what is typed. A click gives the
+            // keyboard back (the app says so before the next event).
+            if matches!(
+                event,
+                Event::Keyboard(keyboard::Event::KeyPressed { .. }) | Event::InputMethod(_)
+            ) {
+                state.is_focused = false;
+                return;
+            }
+            if matches!(
+                event,
+                Event::Window(iced::window::Event::RedrawRequested(_))
+            ) {
+                state.is_focused = false;
+            }
+        }
         let padding = self.text_padding(renderer, self.content.line_count());
 
         if let Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) = event {
@@ -4866,6 +4898,63 @@ mod tests {
             .collect();
         assert!(shown.len() >= 28, "{shown:?}");
         assert!(shown.windows(2).all(|w| (w[1] - w[0] - 20.0).abs() < 0.1));
+    }
+
+    /// The real widget: clicked, it takes the keys; once something else
+    /// has the keyboard (a terminal that just opened), it takes none.
+    #[test]
+    fn an_editor_hears_nothing_while_the_keys_are_taken() {
+        use iced_test::core::renderer::Headless;
+        use iced_test::runtime::user_interface::{Cache, UserInterface};
+        let content = Content::with_text("abc");
+        let mut renderer = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(<iced::Renderer as Headless>::new(
+                Font::DEFAULT,
+                Pixels(14.0),
+                Some("tiny-skia"),
+            ))
+            .expect("a renderer without a screen");
+        let mut cache = Cache::default();
+        let mut run = |taken: bool, events: &[Event]| -> usize {
+            set_keys_taken(taken);
+            let editor: iced::Element<'_, Action> = CodeEditor::new(&content)
+                .height(Length::Fill)
+                .on_action(|action| action)
+                .into();
+            let mut ui = UserInterface::build(
+                editor,
+                Size::new(300.0, 100.0),
+                std::mem::take(&mut cache),
+                &mut renderer,
+            );
+            let mut actions = Vec::new();
+            let _ = ui.update(
+                events,
+                mouse::Cursor::Available(Point::new(20.0, 10.0)),
+                &mut renderer,
+                &mut iced::advanced::clipboard::Null,
+                &mut actions,
+            );
+            cache = ui.into_cache();
+            set_keys_taken(false);
+            actions
+                .iter()
+                .filter(|a| !matches!(a, Action::Click(_)))
+                .count()
+        };
+        let click = [Event::Mouse(mouse::Event::ButtonPressed(
+            mouse::Button::Left,
+        ))];
+        let enter = [key_event(key::Named::Enter, keyboard::Modifiers::empty())];
+        run(false, &click);
+        assert_eq!(run(false, &enter), 1, "clicked, it takes the keys");
+        assert_eq!(run(true, &enter), 0, "the keys are a terminal's");
+        // And it stays without them until clicked again.
+        assert_eq!(run(false, &enter), 0);
+        run(false, &click);
+        assert_eq!(run(false, &enter), 1);
     }
 
     fn key_event(key: key::Named, modifiers: keyboard::Modifiers) -> Event {

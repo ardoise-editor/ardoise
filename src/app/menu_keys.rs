@@ -83,7 +83,9 @@ impl ArdoiseApp {
             self.open_submenu = None;
             return Task::none();
         }
-        if self.overlay != ActiveOverlay::None
+        // With the keyboard in a terminal, Alt and F10 are its programs'.
+        if self.plugins.screen_focus.is_some()
+            || self.overlay != ActiveOverlay::None
             || self.show_preferences
             || self.capturing.is_some()
             || !self.plugins.dialogs.is_empty()
