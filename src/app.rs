@@ -4,6 +4,7 @@ use iced::{
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use crate::config::Dock;
 use crate::history::{History, Snapshot};
 use std::path::{Path, PathBuf};
 
@@ -583,7 +584,8 @@ pub enum Message {
     SidebarResizeStart,
     SidebarResize(f32),
     SidebarResizeEnd,
-    PanelResizeStart,
+    /// The edge of the strip over or under the editor is dragged.
+    PanelResizeStart(crate::config::Dock),
     PanelResize(f32),
     PanelResizeEnd,
     /// Delete a file for good: ask first, then do it.
@@ -660,7 +662,13 @@ pub enum Message {
     FormatSelection,
     FileFormatted(FormatJob, Result<String, String>),
     SelectionFormatted(FormatJob, Result<String, String>),
-    CloseErrorPanel,
+    /// The button of the errors panel.
+    ToggleErrors,
+    /// A panel's menu: moved to another place, shown or not.
+    PanelDock(docks::PanelId, crate::config::Dock),
+    PanelShown(docks::PanelId, bool),
+    /// The "−" of a panel.
+    PanelMinimize(docks::PanelId),
     Undo,
     Redo,
     AutoSave,
@@ -760,6 +768,12 @@ pub enum Message {
     UninstallServer(&'static str),
     ServerUninstalled(&'static str, Result<(), String>),
     ServerInstalled(&'static str, Result<(), String>),
+    /// Installs or removes a formatter, and the end of either.
+    InstallFormatter(&'static str),
+    UninstallFormatter(&'static str),
+    FormatterInstalled(&'static str, Result<(), String>),
+    /// The Formatting page, from the banner.
+    OpenFormatting,
     /// The language servers that can be run.
     ServersChecked(Servers),
     /// The name looked for, and where it is defined, if anywhere.
@@ -901,7 +915,9 @@ pub struct ArdoiseApp {
     /// The height of the bottom panels (Git, terminal, scratch files, bookmarks), and the drag that resizes it: where the
     /// pointer and the height were at its first move.
     panel_height: f32,
-    panel_resizing: bool,
+    top_height: f32,
+    /// The strip being resized.
+    panel_resizing: Option<crate::config::Dock>,
     panel_drag: Option<(f32, f32)>,
     show_preferences: bool,
     /// Where the Preferences window was put (its top left) and how big it was
@@ -991,6 +1007,8 @@ pub struct ArdoiseApp {
     revert: Option<(PathBuf, usize, (u64, u64))>,
     /// A language server to offer in the status bar, in place of the message.
     server_offer: Option<&'static crate::lsp_install::ServerInfo>,
+    /// What the banner offers after a formatting that could not be done.
+    format_offer: Option<formatting::FormatOffer>,
     status_is_error: bool,
     format_error: Option<String>,
     show_error_panel: bool,
@@ -1228,7 +1246,8 @@ impl ArdoiseApp {
             right_resizing: false,
             sidebar_resizing: false,
             panel_height: PANEL_HEIGHT,
-            panel_resizing: false,
+            top_height: PANEL_HEIGHT * 0.7,
+            panel_resizing: None,
             panel_drag: None,
             show_preferences: false,
             prefs_pos: None,
@@ -1284,6 +1303,7 @@ impl ArdoiseApp {
             gutter_line: None,
             revert: None,
             server_offer: None,
+            format_offer: None,
             status_is_error: false,
             format_error: None,
             show_error_panel: false,
@@ -1776,7 +1796,7 @@ impl ArdoiseApp {
                 },
             ));
         }
-        if self.panel_resizing {
+        if self.panel_resizing.is_some() {
             subscriptions.push(iced::event::listen_with(
                 |event, _status, _window| match event {
                     iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
@@ -1822,7 +1842,7 @@ impl ArdoiseApp {
         let dark = self.config.dark_mode;
         se_theme::set_high_contrast(self.config.high_contrast);
 
-        let title_bar = crate::menu_bar::view(&self.config, self.open_menu);
+        let title_bar = crate::menu_bar::view(&self.config, self.open_menu, self.top_buttons(dark));
 
         let preview_kind = self.preview_kind();
         let view_mode = if preview_kind.is_some() {
@@ -1858,16 +1878,35 @@ impl ArdoiseApp {
             editor_with_context
         };
 
-        let plugin_sidebar = self.plugin_sidebar(dark);
-        let list_shown = self.show_sidebar
-            && (self.panels.files || self.panels.projects || plugin_sidebar.is_some());
-        let right_shown = self.plugins.right.is_some();
+        let right_bar = self.right_bar(dark);
+        let rail = if right_bar.is_some() {
+            ACTIVITY_WIDTH + 1.0
+        } else {
+            0.0
+        };
+        let list_shown = self.show_sidebar && self.open_at(Dock::Left).is_some();
+        let right_shown = self.open_at(Dock::Right).is_some();
         let fitted = fitted_widths(
-            self.config.window_width,
+            self.config.window_width - rail,
             list_shown.then_some(self.sidebar_width),
             right_shown.then_some(self.right_width),
         );
         let (list_width, right_width) = fitted;
+        let (top_height, bottom_height) = self.strip_heights();
+        // How wide a strip is.
+        let strip_width = self.config.window_width
+            - SIDEBAR_LEFT
+            - rail
+            - if list_shown {
+                list_width + SIDEBAR_GRIP + 1.0
+            } else {
+                0.0
+            }
+            - if right_shown {
+                right_width + SIDEBAR_GRIP + 1.0
+            } else {
+                0.0
+            };
         let (line, byte_col) = self.editor.content.cursor_position();
         // Columns count characters, not the bytes the editor indexes by.
         let cursor = (
@@ -1887,18 +1926,7 @@ impl ArdoiseApp {
                 &self.status_message
             },
             dark,
-            width: self.config.window_width
-                - SIDEBAR_LEFT
-                - if list_shown {
-                    fitted.0 + SIDEBAR_GRIP + 1.0
-                } else {
-                    0.0
-                }
-                - if right_shown {
-                    fitted.1 + SIDEBAR_GRIP + 1.0
-                } else {
-                    0.0
-                },
+            width: strip_width,
             cursor,
             line_ending: if self.format.mixed {
                 t!("status.mixed_endings").to_string()
@@ -1920,61 +1948,18 @@ impl ArdoiseApp {
             plugin_items: self.plugin_status_items(),
         });
 
-        let error_panel: Option<Element<Message>> = if self.show_error_panel {
-            self.format_error.as_ref().map(|err| {
-                let header = row![
-                    text(t!("panel.errors").to_string())
-                        .size(10.5)
-                        .font(se_theme::UI_MEDIUM)
-                        .color(se_theme::muted_text(dark)),
-                    Space::new().width(Length::Fill),
-                    crate::theme::with_tip(
-                        dark,
-                        button(text("×").size(16).color(se_theme::muted_text(dark)))
-                            .padding([2, 6])
-                            .on_press(Message::CloseErrorPanel)
-                            .style(
-                                (se_theme::GhostButton {
-                                    dark,
-                                    active: false,
-                                })
-                                .style()
-                            ),
-                        t!("popin.close").to_string()
-                    ),
-                ]
-                .padding([4, 14])
-                .align_y(Alignment::Center);
-
-                let body = scrollable(
-                    container(
-                        text(err.clone())
-                            .size(12)
-                            .color(se_theme::error_color(dark))
-                            .font(se_theme::MONO),
-                    )
-                    .padding(iced::Padding {
-                        top: 4.0,
-                        right: 14.0,
-                        bottom: 8.0,
-                        left: 14.0,
-                    })
-                    .width(Length::Fill),
-                )
-                .style(se_theme::Scrollbar { dark }.style())
-                .height(Length::Fixed(100.0));
-
-                container(column![rule(dark), header, body])
-                    .width(Length::Fill)
-                    .style(se_theme::error_panel(dark))
-                    .into()
-            })
-        } else {
-            None
-        };
-
-        // The editor panel: toolbar, (formatting banner), body, (errors), status.
+        // The editor panel: (strip), toolbar, (formatting banner), body,
+        // (strip), status.
         let mut panel = column![];
+        if let Some(content) = self.dock_content(Dock::Top, top_height, dark) {
+            panel = panel.push(
+                column![
+                    container(content).height(Length::Fill),
+                    resize_edge(Dock::Top, dark),
+                ]
+                .height(Length::Fixed(top_height)),
+            );
+        }
         if !self.no_tab() {
             panel = panel
                 .push(self.tab_bar(dark))
@@ -1997,20 +1982,14 @@ impl ArdoiseApp {
             panel = panel.push(notice);
         }
         panel = panel.push(body);
-        if let Some(errors) = error_panel {
-            panel = panel.push(errors);
-        }
-        if self.scratch.open {
-            panel = panel.push(self.scratch_panel(dark));
-        }
-        if self.bookmark_panel.open {
-            panel = panel.push(self.bookmark_panel_view(dark));
-        }
-        if self.results.open && !self.results.tabs.is_empty() {
-            panel = panel.push(self.results_view(dark));
-        }
-        if let Some(bottom) = self.plugin_bottom(dark) {
-            panel = panel.push(bottom);
+        if let Some(content) = self.dock_content(Dock::Bottom, bottom_height, dark) {
+            panel = panel.push(
+                column![
+                    resize_edge(Dock::Bottom, dark),
+                    container(content).height(Length::Fill),
+                ]
+                .height(Length::Fixed(bottom_height)),
+            );
         }
         let editor_panel = container(panel.push(status_bar))
             .width(Length::Fill)
@@ -2021,27 +2000,8 @@ impl ArdoiseApp {
         // and the editor is the handle that resizes the list.
         let mut main_row = row![].height(Length::Fill);
         main_row = main_row.push(self.activity_bar(dark)).push(vrule(dark));
-        if list_shown {
-            let panel: Element<Message> = if let Some(panel) = plugin_sidebar {
-                panel
-            } else {
-                self.sidebar.view(
-                    dark,
-                    &self.current_file,
-                    &self.dirty_files(),
-                    &self.bookmarks.marked_paths(),
-                    &self.projects,
-                    &self.config.project_colors,
-                    &self.file_marks,
-                    self.panels,
-                    self.tree_view,
-                    list_width,
-                    self.plugin_menus(),
-                    self.context_menu_sub.clone(),
-                    !self.closed_tabs.is_empty(),
-                    self.git_installed(),
-                )
-            };
+        let left = self.dock_content(Dock::Left, list_width, dark);
+        if let Some(panel) = left {
             main_row = main_row.push(container(panel).width(Length::Fixed(list_width)));
             // The edge between the list and the editor (a strip of the list
             // and the hairline): drag it to resize.
@@ -2062,7 +2022,7 @@ impl ArdoiseApp {
             editor_panel,
             Message::TreeBlur,
         ));
-        if let Some(panel) = self.plugin_right(dark, right_width) {
+        if let Some(panel) = self.dock_content(Dock::Right, right_width, dark) {
             // Its left edge is the handle that resizes it.
             main_row = main_row.push(
                 iced::widget::mouse_area(
@@ -2076,11 +2036,16 @@ impl ArdoiseApp {
                 .on_press(Message::Plugin(crate::plugins::PluginMsg::RightResizeStart))
                 .interaction(iced::mouse::Interaction::ResizingHorizontally),
             );
-            main_row = main_row.push(panel);
+            main_row = main_row.push(container(panel).width(Length::Fixed(right_width)));
+        }
+        if let Some(bar) = right_bar {
+            main_row = main_row.push(vrule(dark)).push(bar);
         }
 
-        // On macOS the menus are in the system bar: no title bar here.
-        let content: Element<Message> = if cfg!(target_os = "macos") {
+        // On macOS the menus are in the system bar: no title bar here, but
+        // for the buttons of the panels over the editor.
+        let top_buttons = !self.tools_at(Dock::Top, dark).is_empty();
+        let content: Element<Message> = if cfg!(target_os = "macos") && !top_buttons {
             main_row.into()
         } else {
             column![title_bar, rule(dark), main_row].into()
@@ -3089,13 +3054,7 @@ impl ArdoiseApp {
                 if !self.plugins.tools().git && !self.plugins.git_group().is_empty() {
                     return self.update(Message::Plugin(crate::plugins::PluginMsg::ToggleGitGroup));
                 }
-                let open = self
-                    .plugins
-                    .bottom
-                    .as_ref()
-                    .is_some_and(|k| k.0 == crate::plugins::migrate::GIT);
-                if open {
-                    self.plugin_bottom_yield();
+                if self.close_plugin_panels_of(crate::plugins::migrate::GIT) {
                     return Task::none();
                 }
                 self.git_command("git.show")
@@ -3103,13 +3062,7 @@ impl ArdoiseApp {
             // The terminal is the Terminal plugin's: its panel opens or closes.
             Message::SendToTerminal => self.send_to_terminal(),
             Message::ToggleTerminal => {
-                let open = self
-                    .plugins
-                    .bottom
-                    .as_ref()
-                    .is_some_and(|k| k.0 == crate::plugins::migrate::TERMINAL);
-                if open {
-                    self.plugin_bottom_yield();
+                if self.close_plugin_panels_of(crate::plugins::migrate::TERMINAL) {
                     return Task::none();
                 }
                 self.run_official_command(
@@ -3118,25 +3071,8 @@ impl ArdoiseApp {
                     t!("terminal.plugin_missing").to_string(),
                 )
             }
-            Message::ToggleScratch => {
-                self.scratch.open = !self.scratch.open;
-                if self.scratch.open {
-                    self.plugin_bottom_yield();
-                    self.bookmark_panel.open = false;
-                    self.scratch.refresh();
-                    self.scratch.error = None;
-                }
-                Task::none()
-            }
-            Message::ToggleBookmarkPanel => {
-                self.bookmark_panel.open = !self.bookmark_panel.open;
-                if self.bookmark_panel.open {
-                    self.plugin_bottom_yield();
-                    self.scratch.open = false;
-                    return self.refresh_bookmark_texts(true);
-                }
-                Task::none()
-            }
+            Message::ToggleScratch => self.toggle_panel(&docks::PanelId::Scratch),
+            Message::ToggleBookmarkPanel => self.toggle_panel(&docks::PanelId::Bookmarks),
             Message::BookmarkClick(target) => self.bookmark_click(target),
             Message::BookmarkTexts(read) => {
                 self.bookmark_texts_read(read);
@@ -3542,16 +3478,8 @@ impl ArdoiseApp {
                     return Task::none();
                 }
                 self.save_projects();
-                // The tree is brought up: the sidebar, with the projects.
-                self.panels = crate::sidebar::Panels {
-                    files: false,
-                    projects: true,
-                };
-                self.show_sidebar = true;
-                self.config.show_sidebar = true;
-                self.config.show_files_panel = false;
-                self.config.show_projects_panel = true;
-                self.config_dirty = true;
+                // The tree is brought up, wherever it is.
+                let opened = self.open_panel(&docks::PanelId::Projects);
                 // And scrolled to the file.
                 let index = self
                     .projects
@@ -3559,13 +3487,14 @@ impl ArdoiseApp {
                     .iter()
                     .position(|r| r.entry.path == file)
                     .unwrap_or(0);
-                iced::widget::operation::scroll_to(
+                let scrolled = iced::widget::operation::scroll_to(
                     crate::sidebar::tree_id(),
                     iced::widget::scrollable::AbsoluteOffset {
                         x: 0.0,
                         y: crate::sidebar::tree_offset(index),
                     },
-                )
+                );
+                Task::batch([opened, scrolled])
             }
             Message::RefreshProjects => {
                 self.projects.invalidate();
@@ -3816,11 +3745,12 @@ impl ArdoiseApp {
                 }
                 self.config_dirty = true;
                 self.overlay = ActiveOverlay::None;
-                // The servers start again, now with their build scripts.
-                Task::batch([
-                    self.lint_now(),
-                    Task::future(crate::lsp::restart_servers()).discard(),
-                ])
+                // The servers start again, now with their build scripts; the
+                // check comes after, not to ask one that is being stopped.
+                let check = self.lint_now();
+                Task::future(crate::lsp::restart_servers())
+                    .discard()
+                    .chain(check)
             }
             Message::NewWindow => {
                 // The new window reads the settings from the disk.
@@ -4238,27 +4168,19 @@ impl ArdoiseApp {
                 self.activate(path)
             }
             Message::TogglePanel(panel) => {
-                // One panel at a time: the one asked for takes the place of
-                // the other, and asking for the one that is open closes it.
-                let was_open = match panel {
-                    crate::sidebar::Panel::Files => self.panels.files,
-                    crate::sidebar::Panel::Projects => self.panels.projects,
+                let id = match panel {
+                    crate::sidebar::Panel::Files => docks::PanelId::Files,
+                    crate::sidebar::Panel::Projects => docks::PanelId::Projects,
                 };
-                self.panels = crate::sidebar::Panels {
-                    files: panel == crate::sidebar::Panel::Files && !was_open,
-                    projects: panel == crate::sidebar::Panel::Projects && !was_open,
-                };
-                // A panel that is asked for shows the sidebar if it was hidden.
-                if !was_open {
-                    self.show_sidebar = true;
-                    self.config.show_sidebar = true;
-                    self.plugin_sidebar_yield();
-                }
-                self.config.show_files_panel = self.panels.files;
-                self.config.show_projects_panel = self.panels.projects;
-                self.config_dirty = true;
+                self.toggle_panel(&id)
+            }
+            Message::PanelDock(id, dock) => self.move_panel(&id, dock),
+            Message::PanelShown(id, shown) => self.set_panel_shown(&id, shown),
+            Message::PanelMinimize(id) => {
+                self.close_panel(&id);
                 Task::none()
             }
+            Message::ToggleErrors => self.toggle_panel(&docks::PanelId::Errors),
             Message::ToggleSidebar => {
                 self.show_sidebar = !self.show_sidebar;
                 self.config.show_sidebar = self.show_sidebar;
@@ -4316,21 +4238,34 @@ impl ArdoiseApp {
                 self.sidebar_width = (x - SIDEBAR_LEFT).clamp(SIDEBAR_MIN, most);
                 Task::none()
             }
-            Message::PanelResizeStart => {
-                self.panel_resizing = true;
+            Message::PanelResizeStart(dock) => {
+                self.panel_resizing = Some(dock);
                 self.panel_drag = None;
                 Task::none()
             }
             Message::PanelResize(y) => {
                 // Dragging up makes it taller: the height follows how far the
                 // pointer went from where it was at the first move.
-                let (y0, h0) = *self.panel_drag.get_or_insert((y, self.panel_height));
+                // (The strip over the editor grows the other way.)
+                let top = self.panel_resizing == Some(crate::config::Dock::Top);
+                let height = if top {
+                    self.top_height
+                } else {
+                    self.panel_height
+                };
+                let (y0, h0) = *self.panel_drag.get_or_insert((y, height));
                 let most = (self.config.window_height * 0.85).max(PANEL_MIN_HEIGHT);
-                self.panel_height = (h0 + y0 - y).clamp(PANEL_MIN_HEIGHT, most);
+                let grown = if top { y - y0 } else { y0 - y };
+                let height = (h0 + grown).clamp(PANEL_MIN_HEIGHT, most);
+                if top {
+                    self.top_height = height;
+                } else {
+                    self.panel_height = height;
+                }
                 Task::none()
             }
             Message::PanelResizeEnd => {
-                self.panel_resizing = false;
+                self.panel_resizing = None;
                 self.panel_drag = None;
                 Task::none()
             }
@@ -4518,6 +4453,9 @@ impl ArdoiseApp {
                 if self.preferences.update(msg, &mut self.config) {
                     self.config_dirty = true;
                 }
+                if self.preferences.page == crate::preferences::PrefsPage::Formatting {
+                    self.refresh_formatting();
+                }
                 if servers_page {
                     return check_servers();
                 }
@@ -4646,93 +4584,15 @@ impl ArdoiseApp {
                 self.set_status(t!("large.read_only"), true);
                 Task::none()
             }
-            Message::FormatFile => {
-                if self.is_formatting {
-                    return Task::none();
-                }
-                if let Some(ext) = self.editor.language.clone() {
-                    if !crate::formatter::can_format(&ext) {
-                        self.format_on_save_pending = false;
-                        self.set_status(t!("status.err_no_formatter"), true);
-                        return Task::none();
-                    }
-                    self.is_formatting = true;
-                    self.set_status(t!("status.formatting"), false);
-                    let content = crate::editor::buffer_text(&self.editor.content);
-                    let job = FormatJob {
-                        path: self.current_file.clone(),
-                        source: fingerprint(&content),
-                    };
-                    let target = self.format_target();
-                    let (spaces, width) = self.indent();
-                    Task::perform(
-                        async move {
-                            if crate::formatter::has_formatter(&ext) {
-                                crate::formatter::format(content, ext, target).await
-                            } else if let Some(path) = target {
-                                crate::lsp::format(&ext, &path, &content, spaces, width).await
-                            } else {
-                                Err(t!("status.err_no_formatter").to_string())
-                            }
-                        },
-                        move |result| Message::FileFormatted(job.clone(), result),
-                    )
-                } else {
-                    self.set_status(t!("status.no_language"), false);
-                    Task::none()
-                }
+            Message::FormatFile => self.format_file(),
+            Message::FormatSelection => self.format_selection(),
+            Message::InstallFormatter(tool) => self.install_formatter(tool),
+            Message::UninstallFormatter(tool) => self.uninstall_formatter(tool),
+            Message::FormatterInstalled(tool, result) => {
+                self.formatter_installed(tool, result);
+                Task::none()
             }
-            Message::FormatSelection => {
-                if self.is_formatting {
-                    return Task::none();
-                }
-                if let (Some(ext), Some(selected)) = (
-                    self.editor.language.clone(),
-                    self.editor.content.selection(),
-                ) {
-                    self.is_formatting = true;
-                    self.set_status(t!("status.formatting"), false);
-                    let job = FormatJob {
-                        path: self.current_file.clone(),
-                        source: fingerprint(&selected),
-                    };
-                    let target = self.format_target();
-                    // Formatters end their output with a newline; a fragment
-                    // that didn't end with one shouldn't gain one.
-                    let had_newline = selected.ends_with('\n');
-                    // A language with only a language server: it formats the
-                    // range, in the file.
-                    let by_server = if crate::formatter::has_formatter(&ext) {
-                        None
-                    } else {
-                        target.clone().zip(self.editor.content.selection_range())
-                    };
-                    let content = crate::editor::buffer_text(&self.editor.content);
-                    let (spaces, width) = self.indent();
-                    Task::perform(
-                        async move {
-                            if let Some((path, (start, end))) = by_server {
-                                return crate::lsp::format_range(
-                                    &ext, &path, &content, start, end, spaces, width,
-                                )
-                                .await;
-                            }
-                            crate::formatter::format(selected, ext, target)
-                                .await
-                                .map(|f| {
-                                    if had_newline {
-                                        f
-                                    } else {
-                                        f.trim_end_matches('\n').to_string()
-                                    }
-                                })
-                        },
-                        move |result| Message::SelectionFormatted(job.clone(), result),
-                    )
-                } else {
-                    Task::none()
-                }
-            }
+            Message::OpenFormatting => self.open_formatting(),
             Message::FileFormatted(job, result) => {
                 let save_after = std::mem::take(&mut self.format_on_save_pending);
                 let task = self.file_formatted(job, result);
@@ -4771,10 +4631,6 @@ impl ArdoiseApp {
                     }
                     Err(e) => self.show_format_error(e),
                 }
-                Task::none()
-            }
-            Message::CloseErrorPanel => {
-                self.show_error_panel = false;
                 Task::none()
             }
             Message::Undo if self.on_diff_tab() => self.undo_work(true),
@@ -5226,7 +5082,11 @@ impl ArdoiseApp {
                     }
                 }
                 // The tree, clicked last: the arrows move in it, Enter opens.
-                if self.tree_focus && !ctrl && !alt && self.show_sidebar && self.panels.projects {
+                if self.tree_focus
+                    && !ctrl
+                    && !alt
+                    && self.panel_in_sight(&docks::PanelId::Projects)
+                {
                     match key.as_str() {
                         "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" => {
                             self.projects.step(&key);
@@ -6060,6 +5920,7 @@ impl ArdoiseApp {
         self.status_message = message.to_string();
         self.status_is_error = is_error;
         self.server_offer = None;
+        self.format_offer = None;
     }
 
     /// After a file opens: offers to install the language server it could
@@ -8561,7 +8422,10 @@ impl ArdoiseApp {
     fn show_format_error(&mut self, error: String) {
         let short = crate::formatter::short_error(&error);
         self.format_error = Some(error);
-        self.show_error_panel = true;
+        // Not on its own when the panel is not to be shown: the banner says it.
+        if !self.panel_hidden(&docks::PanelId::Errors) {
+            let _ = self.open_panel(&docks::PanelId::Errors);
+        }
         self.set_status(format!("{}: {short}", t!("status.format_error")), true);
     }
 
@@ -8977,7 +8841,7 @@ impl ArdoiseApp {
         }
     }
 
-    /// The 40px bar above the editor: file name and folder on the left, the
+    /// The bar above the editor: the folder of the file on the left, the
     /// Raw/Preview/Split switch (Markdown, JSON) on the right.
     fn toolbar_view(
         &self,
@@ -8985,17 +8849,12 @@ impl ArdoiseApp {
         mode: ViewMode,
         dark: bool,
     ) -> Element<'_, Message> {
-        let name = self
-            .current_file
-            .as_deref()
-            .map(file_label)
-            .unwrap_or_else(|| t!("app.untitled").to_string());
         let dir = self
             .current_file
             .as_deref()
             .filter(|p| !is_untitled(p))
             .and_then(Path::parent)
-            .map(short_dir)
+            .map(full_dir)
             .unwrap_or_default();
         // A file a plugin brought (a copy of a remote one) says where it
         // comes from.
@@ -9046,18 +8905,13 @@ impl ArdoiseApp {
         };
 
         let p = se_theme::palette(dark);
-        let name = notices::selectable(name, 13.0, se_theme::UI_SEMIBOLD, p.text, p.search_match);
-        let dir = notices::selectable(
+        let names = notices::selectable(
             dir,
-            12.0,
-            iced::Font::DEFAULT,
+            PATH_SIZE,
+            se_theme::UI_ITALIC,
             se_theme::muted_text(dark),
             p.search_match,
         );
-        let names: Element<'_, Message> = row![name, dir]
-            .spacing(10)
-            .align_y(Alignment::Center)
-            .into();
         let names = match self.current_file.clone().filter(|p| !is_untitled(p)) {
             Some(path) => {
                 let owner = path.clone();
@@ -9072,10 +8926,17 @@ impl ArdoiseApp {
             None => names,
         };
 
-        row![names, Space::new().width(Length::Fill), right,]
+        // The path keeps its whole length: it is cut at the edge only when
+        // the window has no room for it. The switch needs a taller bar.
+        let height = if kind.is_some() || self.large_view().is_some() {
+            SWITCH_BAR
+        } else {
+            PATH_BAR
+        };
+        row![container(names).width(Length::Fill).clip(true), right,]
             .spacing(10)
             .padding([0, 14])
-            .height(40)
+            .height(height)
             .align_y(Alignment::Center)
             .into()
     }
@@ -9352,10 +9213,12 @@ impl ArdoiseApp {
 pub mod context_menus;
 #[path = "app/copy_path.rs"]
 mod copy_path;
+pub mod docks;
 #[path = "app/file_clipboard.rs"]
 mod file_clipboard;
 #[path = "app/file_io.rs"]
 mod file_io;
+pub(crate) mod formatting;
 #[path = "app/menu_keys.rs"]
 mod menu_keys;
 #[path = "app/notices.rs"]
@@ -9626,6 +9489,16 @@ fn short_dir(dir: &Path) -> String {
     }
 }
 
+/// A folder from the root, whole, with its last separator.
+fn full_dir(dir: &Path) -> String {
+    let shown = dir.display().to_string();
+    if shown.ends_with(std::path::MAIN_SEPARATOR) {
+        shown
+    } else {
+        format!("{shown}{}", std::path::MAIN_SEPARATOR)
+    }
+}
+
 /// Longest folder path shown in the toolbar, in characters.
 const MAX_DIR_CHARS: usize = 56;
 
@@ -9739,6 +9612,10 @@ const SIDEBAR_GRIP: f32 = 4.0;
 /// Width of the bar of panels.
 pub(crate) const ACTIVITY_WIDTH: f32 = 44.0;
 const SIDEBAR_MIN: f32 = 160.0;
+/// The bar of the path, and its text; taller with the switch of a preview.
+const PATH_BAR: f32 = 22.0;
+const SWITCH_BAR: f32 = 32.0;
+const PATH_SIZE: f32 = 11.0;
 const SIDEBAR_MAX: f32 = 700.0;
 pub(crate) const RIGHT_MIN: f32 = 280.0;
 pub(crate) const RIGHT_MAX: f32 = 900.0;

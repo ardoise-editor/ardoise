@@ -230,14 +230,7 @@ impl ArdoiseApp {
                 .font(se_theme::UI_SEMIBOLD)
                 .color(p.text),
             Space::new().width(Length::Fill),
-            crate::theme::with_tip(
-                dark,
-                button(text("—").size(12))
-                    .padding([1, 8])
-                    .on_press(Message::ToggleBookmarkPanel)
-                    .style(ghost(false)),
-                t!("panel.hide").to_string()
-            ),
+            self.panel_controls(&super::docks::PanelId::Bookmarks, dark),
         ]
         .align_y(Alignment::Center);
 
@@ -357,21 +350,18 @@ impl ArdoiseApp {
             }
         }
 
-        column![
-            super::resize_edge(dark),
-            container(
-                column![
-                    header,
-                    scrollable(container(list).padding([0, 4]).width(Length::Fill))
-                        .style(se_theme::Scrollbar { dark }.style())
-                        .height(Length::Fill),
-                ]
-                .spacing(8)
-            )
-            .padding([8, 12])
-            .height(Length::Fill),
-        ]
-        .height(Length::Fixed(self.panel_height))
+        container(
+            column![
+                header,
+                scrollable(container(list).padding([0, 4]).width(Length::Fill))
+                    .style(se_theme::Scrollbar { dark }.style())
+                    .height(Length::Fill),
+            ]
+            .spacing(8),
+        )
+        .padding([8, 12])
+        .width(Length::Fill)
+        .height(Length::Fill)
         .into()
     }
 }

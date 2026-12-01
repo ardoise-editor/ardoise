@@ -8,9 +8,14 @@ use crate::config::Config;
 use crate::menus::{self, Entry, MenuState, SubMenu};
 use crate::theme;
 
-/// The title bar: the menus on the left and the Dark/Light switch on the
-/// right. No layout side effects; the dropdown is drawn separately.
-pub fn view(config: &Config, open: Option<TopMenu>) -> Element<'static, Message> {
+/// The title bar: the menus on the left, the buttons of the panels over the
+/// editor on the right. No layout side effects; the dropdown is drawn
+/// separately.
+pub fn view<'a>(
+    config: &Config,
+    open: Option<TopMenu>,
+    panels: Element<'a, Message>,
+) -> Element<'a, Message> {
     let dark = config.dark_mode;
 
     // Each button sits in its own `container` carrying a stable `Id`, so its
@@ -38,41 +43,6 @@ pub fn view(config: &Config, open: Option<TopMenu>) -> Element<'static, Message>
         .on_enter(Message::HoverMenu(menu))
     };
 
-    // Sombre | Clair, a pill: the active side wears the accent wash.
-    let side = |label: String, is_dark: bool| {
-        button(text(label).size(12))
-            .padding([3, 10])
-            .on_press(Message::ThemeChanged(is_dark))
-            .style(
-                (theme::Segment {
-                    dark,
-                    active: dark == is_dark,
-                    radius: theme::R_PILL,
-                })
-                .style(),
-            )
-    };
-    let p = theme::palette(dark);
-    let theme_switch = container(
-        row![
-            side(t!("toolbar.dark").to_string(), true),
-            side(t!("toolbar.light").to_string(), false),
-        ]
-        .spacing(2),
-    )
-    .padding(2)
-    .style(move |_: &iced::Theme| container::Style {
-        text_color: Some(p.text),
-        background: Some(iced::Background::Color(p.elevated)),
-        border: iced::Border {
-            color: p.border,
-            width: 1.0,
-            radius: theme::R_PILL.into(),
-        },
-        shadow: iced::Shadow::default(),
-        ..container::Style::default()
-    });
-
     // On macOS the menus live in the system menu bar (`native_menu`).
     let titles = if cfg!(target_os = "macos") {
         row![]
@@ -85,7 +55,7 @@ pub fn view(config: &Config, open: Option<TopMenu>) -> Element<'static, Message>
         ]
         .spacing(2)
     };
-    let bar = row![titles, Space::new().width(Length::Fill), theme_switch]
+    let bar = row![titles, Space::new().width(Length::Fill), panels]
         .spacing(2)
         .padding([0, 14])
         .height(42)

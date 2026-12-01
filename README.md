@@ -24,8 +24,8 @@ A fast, stable, cross-platform text editor for **macOS** and **Linux**. Built in
   - **Spell check**, **Local history**, **Tasks**, **Remote files** over SSH, **Terminal**
 
   The tools you used before plugins existed install themselves on the first launch. Anyone can write a plugin, in any language: see [Write a plugin](https://ardoise-editor.github.io/ardoise/plugins.html)
-- **Scratch files** — a `Scratch` button under the file list opens a panel to create notes and trials (name + extension); they are saved as you type, never close, and stay until you delete them. Their folder can be changed in the Preferences
-- **Bookmarks panel** — a bookmark button under the file list opens a panel listing every bookmarked file with its bookmarked lines (`58: some code`); double-click a file or a line to open it (at the line). Add a file from the right click menu of the file list, a line from the right click menu of the editor; delete from the panel with a right click. Bookmarks show as a yellow ribbon in the gutter and a yellow mark in the minimap
+- **Scratch files** — a `Scratch` button at the bottom of the activity bar opens a panel to create notes and trials (name + extension); they are saved as you type, never close, and stay until you delete them. Their folder can be changed in the Preferences
+- **Bookmarks panel** — a bookmark button there opens a panel listing every bookmarked file with its bookmarked lines (`58: some code`); double-click a file or a line to open it (at the line). Add a file from the right click menu of the file list, a line from the right click menu of the editor; delete from the panel with a right click. Bookmarks show as a yellow ribbon in the gutter and a yellow mark in the minimap
 - **Code folding** — chevrons in the gutter fold blocks, comments and Markdown sections
 - **File sidebar** — open and switch between multiple files
 - **Search & Replace** with regex support
@@ -34,7 +34,8 @@ A fast, stable, cross-platform text editor for **macOS** and **Linux**. Built in
 - Configurable: font size, tab width, word wrap, auto-indent, bracket/quote completion
 - CamelHumps (off by default, two settings): a double click, and the moves and selections by word at the keyboard, stop at the changes of case and at `_` (`getHTMLParser` is `get`, `HTML`, `Parser`)
 - Line editing: duplicate, move, comment/uncomment, indent/dedent
-- Code formatting via external tools (prettier, rustfmt, …)
+- **Code formatting** — pick a formatter per language (Prettier, Biome, dprint, Black, Ruff, rustfmt, gofmt, shfmt, clang-format, StyLua, Taplo, ktlint, xmllint, or the language server) in Preferences › Formatting, most installable in one click; what a project is set up for wins over your general choice
+- **Panels on four sides** — left, right, top or bottom, moved or hidden from their own menu or View › Panel
 - Native binaries — macOS (Apple Silicon) and Linux (x86_64)
 
 ---
@@ -173,7 +174,7 @@ ardoise new-file.txt     # a file that doesn't exist yet opens empty; saving cre
 - Files up to **64 MB** open; larger ones are refused. Files must be **UTF-8** text. Line endings (LF / CRLF) and the presence of a final newline are kept as they were.
 - **Unsaved text is kept between runs**: the session (including the content of untitled and modified buffers) is stored in `~/.local/share/ardoise/session.json` (`~/Library/Application Support/ardoise` on macOS), readable by you only. Delete that folder to forget it.
 - **Language servers** installed from the Preferences live in `~/.local/share/ardoise/lsp` (`~/Library/Application Support/ardoise/lsp` on macOS). They need their installer tool on your machine: `npm` (Python, TypeScript / JavaScript, Shell, PHP), `rustup` (Rust), `go` (Go) or `dotnet` (C#). For the others (C / C++, Java, Lua, Ruby, Zig, Kotlin, Swift) the Preferences show the command to run.
-- Formatters (prettier, rustfmt, black…) run in the folder of the file, so the project's own configuration applies. prettier must be installed; nothing is downloaded for you.
+- Formatters run in the folder of the file, so the project's own configuration applies (in a trusted folder). The program used is the project's, else the machine's, else the one installed from Preferences › Formatting (kept in `~/.local/share/ardoise/formatters`). Nothing is downloaded without a click on Install.
 
 ---
 

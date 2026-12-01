@@ -66,7 +66,7 @@ impl ArdoiseApp {
         ]
         .spacing(10)
         .align_y(Alignment::Center);
-        if let Some((label, send)) = action {
+        for (label, send) in action.into_iter().chain(self.format_offers()) {
             line = line.push(
                 button(text(label).size(12.5).font(se_theme::UI_SEMIBOLD))
                     .padding([4, 12])

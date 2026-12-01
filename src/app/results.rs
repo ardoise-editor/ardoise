@@ -127,8 +127,8 @@ impl ArdoiseApp {
                 r.scrolled = 0.0;
             }
         }
-        r.open = true;
-        r.focus = true;
+        // Asked for: it comes up, wherever it is.
+        let _ = self.open_panel(&super::docks::PanelId::Results);
     }
 
     /// The window's matches, to the panel (Ctrl+Enter).
@@ -390,11 +390,8 @@ impl ArdoiseApp {
                 self.results.new_tab = !self.results.new_tab;
                 Task::none()
             }
-            ResultsMsg::Hide => {
-                self.results.open = !self.results.open && !self.results.tabs.is_empty();
-                self.results.focus = self.results.open;
-                Task::none()
-            }
+            // Its button.
+            ResultsMsg::Hide => self.toggle_panel(&super::docks::PanelId::Results),
             ResultsMsg::Step(next) => {
                 let Some(tab) = self.results_tab() else {
                     return Task::none();
@@ -404,8 +401,8 @@ impl ArdoiseApp {
                 }
                 let len = tab.hits.len() as i64;
                 let i = (tab.selected as i64 + if next { 1 } else { -1 }).rem_euclid(len) as usize;
-                self.results.open = true;
-                self.results_open(i)
+                let shown = self.open_panel(&super::docks::PanelId::Results);
+                Task::batch([shown, self.results_open(i)])
             }
         }
     }
@@ -445,7 +442,11 @@ impl ArdoiseApp {
         Some(self.results_update(msg))
     }
 
-    pub(super) fn results_view(&self, dark: bool) -> Element<'_, Message> {
+    pub(super) fn results_view(
+        &self,
+        dock: crate::config::Dock,
+        dark: bool,
+    ) -> Element<'_, Message> {
         let p = se_theme::palette(dark);
         let ghost = move |active: bool| (se_theme::GhostButton { dark, active }).style();
         let icon_button = |code: u32, tip: String, msg: Option<Message>, on: bool| {
@@ -467,12 +468,11 @@ impl ArdoiseApp {
         let tab = r.tabs.get(r.active);
         let replacing = tab.is_some_and(|t| t.search.as_ref().is_some_and(|s| s.replace.is_some()));
 
-        let mut header = row![text(t!("results.panel").to_string())
+        let title = text(t!("results.panel").to_string())
             .size(12)
             .font(se_theme::UI_SEMIBOLD)
-            .color(p.text)]
-        .spacing(4)
-        .align_y(Alignment::Center);
+            .color(p.text);
+        let mut header = row![].spacing(4).align_y(Alignment::Center);
         for (i, t) in r.tabs.iter().enumerate() {
             let mut label = row![text(t.title.clone()).size(12)]
                 .spacing(4)
@@ -487,7 +487,8 @@ impl ArdoiseApp {
                     .style(ghost(i == r.active)),
             );
         }
-        header = header.push(Space::new().width(Length::Fill));
+        let tabs = header;
+        let mut header = row![].spacing(4).align_y(Alignment::Center);
         if let Some(t) = tab {
             let active = r.active;
             header = header
@@ -549,14 +550,27 @@ impl ArdoiseApp {
                 .size(13)
                 .on_toggle(|_| Message::Results(ResultsMsg::NewTab)),
         );
-        header = header.push(crate::theme::with_tip(
-            dark,
-            button(text("—").size(12))
-                .padding([1, 8])
-                .on_press(Message::Results(ResultsMsg::Hide))
-                .style(ghost(false)),
-            t!("panel.hide").to_string(),
-        ));
+        let controls = self.panel_controls(&super::docks::PanelId::Results, dark);
+        // The tabs and the actions wrap: a strip between two columns may be
+        // as narrow as a column. In a column the tabs take a line of their own.
+        let header: Element<'_, Message> = if dock.is_vertical() {
+            column![
+                row![title, Space::new().width(Length::Fill), controls].align_y(Alignment::Center),
+                tabs.wrap(),
+                header.wrap(),
+            ]
+            .spacing(4)
+            .into()
+        } else {
+            column![
+                row![title, container(tabs.wrap()).width(Length::Fill), controls]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                header.wrap(),
+            ]
+            .spacing(4)
+            .into()
+        };
 
         let mut list = column![].spacing(0);
         if let Some(t) = tab {
@@ -732,26 +746,24 @@ impl ArdoiseApp {
             );
         }
 
-        column![
-            resize_edge(dark),
-            container(
-                column![
-                    header,
-                    scrollable(list)
-                        .on_scroll(|v| Message::Results(ResultsMsg::Scrolled(
-                            v.absolute_offset().y,
-                            v.bounds().height
-                        )))
-                        .style(se_theme::Scrollbar { dark }.style())
-                        .height(Length::Fill),
-                    footer,
-                ]
-                .spacing(6)
-            )
-            .padding([8, 12])
-            .height(Length::Fill),
-        ]
-        .height(Length::Fixed(self.panel_height))
+        let footer = footer.wrap();
+        container(
+            column![
+                header,
+                scrollable(list)
+                    .on_scroll(|v| Message::Results(ResultsMsg::Scrolled(
+                        v.absolute_offset().y,
+                        v.bounds().height
+                    )))
+                    .style(se_theme::Scrollbar { dark }.style())
+                    .height(Length::Fill),
+                footer,
+            ]
+            .spacing(6),
+        )
+        .padding([8, 12])
+        .width(Length::Fill)
+        .height(Length::Fill)
         .into()
     }
 }

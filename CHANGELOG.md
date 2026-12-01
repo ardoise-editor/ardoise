@@ -1,5 +1,25 @@
 # Changelog
 
+## [2.17.0] - 2026-12-01
+
+### Added
+- Panels on all four sides: left, right, top and bottom. Each has a menu to move it (its button follows) or stop showing it, and a “−” to minimize it. View › Panel lists them all, ticked when shown.
+- Preferences › Formatting: the formatter of each language, among all those Ardoise can use (Prettier, Biome, dprint, Black, Ruff, rustfmt, gofmt, shfmt, clang-format, StyLua, Taplo, ktlint, xmllint, the language server or none), installed from there when it can be.
+- The formatter is the one chosen for the project, else the one the project is set up for, else your choice; the page says which and why. The project’s program comes before the machine’s and the one Ardoise installed.
+- A missing formatter is never silently replaced: the message offers to install it or to choose another.
+- Prettier settings for projects without a configuration: quotes, semicolons, trailing commas, line width.
+
+### Changed
+- Under the tabs, only the path of the folder is left: whole, smaller, in italics, in a lower bar.
+- The “Dark” and “Light” buttons leave the menu bar; the theme is set in the preferences or the palette.
+- The crosses and dashes of the panels are now one “−”. In Projects, “Collapse all” has its own icon: the former “−” did not minimize the panel.
+- Search results and problems take their place like the other panels: one at a time.
+- The macOS build is published again (2.16.0 had none).
+
+### Fixed
+- “The language server stopped”: after a folder is approved, the check waits for the servers to restart; a server that goes while it is asked is started again once, and the message now says why it stops.
+- The `PATH` kept from one start to the next no longer repeats its folders at each launch.
+
 ## [2.16.0] - 2026-12-01
 
 ### Added

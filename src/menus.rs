@@ -29,6 +29,20 @@ pub enum SubMenu {
     EditFold,
 }
 
+/// A label with its tick, or the room of one.
+pub fn ticked(on: bool, label: &str) -> String {
+    if on {
+        format!("✓  {label}")
+    } else {
+        format!("     {label}")
+    }
+}
+
+/// An entry that does something, without a shortcut.
+pub fn choice(label: String, message: Message) -> Entry {
+    item(label, None, message)
+}
+
 /// An entry of a menu.
 #[derive(Debug, Clone)]
 pub enum Entry {
@@ -573,25 +587,10 @@ fn view(state: &MenuState) -> Vec<Entry> {
         Some(&sh.toggle_sidebar),
         Message::ToggleSidebar,
     )];
-    // The panels of the plugins, once the plugin is installed.
-    if state.tools.git || state.tools.terminal || !state.panels.is_empty() {
+    // Every panel there is: ticked when shown, a click shows or hides it.
+    if !state.panels.is_empty() {
         panel.push(Entry::Separator);
     }
-    if state.tools.git {
-        panel.push(item(
-            t!("git.title"),
-            Some(&sh.toggle_git),
-            Message::ToggleGit,
-        ));
-    }
-    if state.tools.terminal {
-        panel.push(item(
-            t!("terminal.title"),
-            Some(&sh.toggle_terminal),
-            Message::ToggleTerminal,
-        ));
-    }
-    // The panels of every other plugin installed, as soon as it is there.
     for (title, message) in &state.panels {
         panel.push(item(title.clone(), None, message.clone()));
     }
@@ -1203,14 +1202,18 @@ mod tests {
     fn the_panels_of_the_plugins_join_the_panel_submenu_once_installed() {
         let config = Config::default();
         let mut s = state(&config);
-        s.tools = crate::plugins::Tools::ALL;
+        s.panels = vec![
+            (ticked(true, "Git"), Message::ToggleSidebar),
+            (ticked(false, "Terminal"), Message::ToggleSidebar),
+        ];
         let view = entries(TopMenu::View, &s, false);
         let panel = labels(submenu(&view, SubMenu::ViewPanel));
-        assert!(panel.contains(&t!("git.title").to_string()));
-        assert!(panel.contains(&t!("terminal.title").to_string()));
+        assert!(panel.contains(&ticked(true, "Git")));
+        assert!(panel.contains(&ticked(false, "Terminal")));
+        assert_ne!(ticked(true, "Git"), ticked(false, "Git"));
         // Not at the top of the menu.
         let top = labels(&view);
-        assert!(!top.contains(&t!("git.title").to_string()));
+        assert!(!top.contains(&ticked(true, "Git")));
     }
 
     #[test]

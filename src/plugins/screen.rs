@@ -1605,6 +1605,7 @@ mod tests {
         Rectangle::new(Point::ORIGIN, Size::new(CELL_W * 40.0 + 2.0 * PAD_X, 400.0))
     }
 
+    #[cfg(not(target_os = "macos"))]
     /// What the screen sends for events, one after the other.
     fn played(grid: &Grid, events: &[(iced::Event, Point)]) -> Vec<PluginMsg> {
         use canvas::Program;
@@ -1646,6 +1647,7 @@ mod tests {
         )
     }
 
+    #[cfg(not(target_os = "macos"))]
     fn click(row: u16, col: u16) -> [(iced::Event, Point); 2] {
         let button = mouse::Button::Left;
         [
@@ -1660,6 +1662,7 @@ mod tests {
         ]
     }
 
+    #[cfg(not(target_os = "macos"))]
     fn chord(key: Key, modifiers: keyboard::Modifiers) -> (iced::Event, Point) {
         let event = keyboard::Event::KeyPressed {
             key: key.clone(),
@@ -1675,6 +1678,7 @@ mod tests {
         (iced::Event::Keyboard(event), Point::ORIGIN)
     }
 
+    #[cfg(not(target_os = "macos"))]
     fn copied(messages: &[PluginMsg]) -> Vec<&str> {
         messages
             .iter()
