@@ -53,6 +53,8 @@ jobs:
   build-macos:
     name: Build macOS (Apple Silicon)
     needs: [check-version, test]
+    # Left out while the repository variable SKIP_MACOS is "true".
+    if: vars.SKIP_MACOS != 'true'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -178,6 +180,11 @@ jobs:
   release:
     name: Create GitHub Release
     needs: [build-macos, build-linux]
+    # The macOS build may be left out, but never have failed.
+    if: >-
+      !cancelled() && needs.build-linux.result == 'success' &&
+      (needs.build-macos.result == 'success' ||
+      (vars.SKIP_MACOS == 'true' && needs.build-macos.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Signing waits for a person: the `release` environment requires a
@@ -192,7 +199,9 @@ jobs:
           merge-multiple: true
       # The in-app updater and install.sh verify downloads against this file.
       - name: Generate checksums
-        run: sha256sum ardoise-*.tar.gz ardoise-*-macos-aarch64.zip *.deb *.AppImage > SHA256SUMS
+        run: |
+          shopt -s nullglob
+          sha256sum ardoise-*.tar.gz ardoise-*-macos-aarch64.zip *.deb *.AppImage > SHA256SUMS
       # Ed25519 signature over SHA256SUMS; the app embeds the public key and
       # refuses an update whose checksums aren't signed by it.
       # One signature per key still trusted by an installed version:
@@ -238,6 +247,8 @@ jobs:
   update-tap:
     name: Update Homebrew tap
     needs: release
+    # The cask is the macOS app: it stays as it is without a macOS build.
+    if: "!cancelled() && vars.SKIP_MACOS != 'true' && needs.release.result == 'success'"
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
