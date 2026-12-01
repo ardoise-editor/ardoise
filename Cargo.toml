@@ -53,6 +53,8 @@ muda = { version = "0.22", default-features = false }
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop"] }
 wayland-backend = { version = "0.3", default-features = false, features = ["client_system"] }
 raw-window-handle = "0.6"
+# To read the text of the window's clipboard (`set_text_reader`, patched).
+iced_winit = { version = "0.14", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 # A plugin dies with the editor (`PR_SET_PDEATHSIG`, Linux), and a stopped

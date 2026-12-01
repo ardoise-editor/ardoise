@@ -50,6 +50,37 @@ const MOST: usize = 4 * 1024 * 1024;
 enum Command {
     Copy(Vec<PathBuf>, bool),
     Read(oneshot::Sender<Option<String>>),
+    /// The text of the clipboard, for the window, which waits for it.
+    Text(std::sync::mpsc::Sender<Option<String>>),
+}
+
+/// The types of a text, the best first.
+const TEXT_TYPES: [&str; 4] = [
+    "text/plain;charset=utf-8",
+    "text/plain;charset=UTF-8",
+    "UTF8_STRING",
+    "text/plain",
+];
+/// A text longer than this is not read (the app refuses long before).
+const MOST_TEXT: usize = 64 * 1024 * 1024;
+/// How long the window waits for a text: the program that has it may not
+/// answer.
+const TEXT_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+fn text_type(offered: &[String]) -> Option<&'static str> {
+    TEXT_TYPES
+        .into_iter()
+        .find(|wanted| offered.iter().any(|o| o == wanted))
+}
+
+/// The text of the clipboard, as the window reads it: at once. `None` when
+/// there is none to be had here.
+fn clipboard_text() -> Option<String> {
+    let (reply, answer) = std::sync::mpsc::channel();
+    if !send(Command::Text(reply)) {
+        return None;
+    }
+    answer.recv_timeout(TEXT_WAIT).ok().flatten()
 }
 
 static COMMANDS: OnceLock<Mutex<Sender<Command>>> = OnceLock::new();
@@ -91,6 +122,9 @@ pub fn start(display: usize) {
     // long as the process: the app leaves with `process::exit`.
     let backend = unsafe { Backend::from_foreign_display(display as *mut _) };
     let connection = Connection::from_backend(backend);
+    // Our data device is the latest one: the one told of the clipboard. The
+    // window's own can't read it any more.
+    iced_winit::clipboard::set_text_reader(clipboard_text);
     let _ = std::thread::Builder::new()
         .name("ardoise-files".into())
         .spawn(move || {
@@ -172,6 +206,7 @@ fn work(connection: Connection, commands: Channel<Command>) -> Option<()> {
                 match command {
                     Command::Copy(paths, cut) => state.set_selection(paths, cut),
                     Command::Read(reply) => state.read_selection(reply),
+                    Command::Text(reply) => state.read_text(reply),
                 }
             }
         })
@@ -192,7 +227,7 @@ fn non_blocking(fd: std::os::fd::RawFd) -> bool {
 
 impl State {
     /// Reads a pipe to its end, without waiting on it, then calls `done`.
-    fn receive(&self, pipe: ReadPipe, done: impl FnOnce(String) + 'static) {
+    fn receive(&self, pipe: ReadPipe, most: usize, done: impl FnOnce(String) + 'static) {
         if !non_blocking(pipe.as_raw_fd()) {
             return;
         }
@@ -205,7 +240,7 @@ impl State {
             loop {
                 match file.read(&mut buffer) {
                     Ok(0) => break,
-                    Ok(n) if text.len() + n <= MOST => text.extend_from_slice(&buffer[..n]),
+                    Ok(n) if text.len() + n <= most => text.extend_from_slice(&buffer[..n]),
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         return PostAction::Continue;
                     }
@@ -245,10 +280,30 @@ impl State {
             .filter(|offer| offer.with_mime_types(|m| m.iter().any(|m| m == URI_LIST)))
             .and_then(|offer| offer.receive(URI_LIST.to_string()).ok());
         match pipe {
-            Some(pipe) => self.receive(pipe, move |text| {
+            Some(pipe) => self.receive(pipe, MOST, move |text| {
                 let files = listed_files(&text);
                 let lines: Vec<_> = files.iter().map(|p| p.to_string_lossy()).collect();
                 let _ = reply.send((!lines.is_empty()).then(|| lines.join("\n")));
+            }),
+            None => {
+                let _ = reply.send(None);
+            }
+        }
+    }
+
+    fn read_text(&mut self, reply: std::sync::mpsc::Sender<Option<String>>) {
+        let pipe = self
+            .seat()
+            .and_then(|s| s.device.as_ref()?.data().selection_offer())
+            .and_then(|offer| {
+                let wanted = offer.with_mime_types(text_type)?;
+                offer.receive(wanted.to_string()).ok()
+            });
+        match pipe {
+            // Lines end as the editor writes them.
+            Some(pipe) => self.receive(pipe, MOST_TEXT, move |text| {
+                let text = text.replace("\r\n", "\n").replace('\r', "\n");
+                let _ = reply.send((!text.is_empty()).then_some(text));
             }),
             None => {
                 let _ = reply.send(None);
@@ -310,7 +365,7 @@ impl DataDeviceHandler for State {
         let Ok(pipe) = offer.receive(URI_LIST.to_string()) else {
             return;
         };
-        self.receive(pipe, move |text| {
+        self.receive(pipe, MOST, move |text| {
             let files = listed_files(&text);
             offer.finish();
             offer.destroy();
@@ -522,3 +577,26 @@ impl ProvidesRegistryState for State {
 // (the keyboard's, above, too).
 delegate_dispatch2!(State);
 delegate_registry!(State);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_best_type_of_a_text_is_asked_for() {
+        let offered =
+            |types: &[&str]| -> Vec<String> { types.iter().map(|t| t.to_string()).collect() };
+        assert_eq!(
+            text_type(&offered(&[
+                "text/html",
+                "UTF8_STRING",
+                "text/plain;charset=utf-8"
+            ])),
+            Some("text/plain;charset=utf-8")
+        );
+        assert_eq!(text_type(&offered(&["text/plain"])), Some("text/plain"));
+        assert_eq!(text_type(&offered(&["image/png", "text/uri-list"])), None);
+        // Without a connection, the library is left to read.
+        assert_eq!(clipboard_text(), None);
+    }
+}

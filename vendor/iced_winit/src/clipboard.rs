@@ -4,6 +4,19 @@ use crate::core::clipboard::Kind;
 use std::sync::Arc;
 use winit::window::{Window, WindowId};
 
+/// Ardoise patch: reads the text of the clipboard in place of the library,
+/// when it can.
+static TEXT_READER: std::sync::OnceLock<fn() -> Option<String>> =
+    std::sync::OnceLock::new();
+
+/// Ardoise patch: under Wayland, a program with two data devices is only told
+/// of the clipboard on one (GNOME tells the latest). The application, whose
+/// device is that one, reads the text for the window; `None` from `reader`
+/// leaves it to the library.
+pub fn set_text_reader(reader: fn() -> Option<String>) {
+    let _ = TEXT_READER.set(reader);
+}
+
 /// A buffer for short-term storage and transfer within and between
 /// applications.
 pub struct Clipboard {
@@ -54,7 +67,11 @@ impl Clipboard {
     pub fn read(&self, kind: Kind) -> Option<String> {
         match &self.state {
             State::Connected { clipboard, .. } => match kind {
-                Kind::Standard => clipboard.read().ok(),
+                // Ardoise patch: see `set_text_reader`.
+                Kind::Standard => TEXT_READER
+                    .get()
+                    .and_then(|reader| reader())
+                    .or_else(|| clipboard.read().ok()),
                 Kind::Primary => clipboard.read_primary().and_then(Result::ok),
             },
             State::Unavailable => None,

@@ -149,6 +149,7 @@ dependencies = [
  "iced_aw",
  "iced_fonts",
  "iced_test",
+ "iced_winit",
  "image",
  "libc",
  "muda",
