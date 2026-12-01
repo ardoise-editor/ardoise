@@ -198,9 +198,9 @@ pub async fn install(binary: &'static str) -> Result<(), String> {
     let info = SERVERS
         .iter()
         .find(|s| s.binary == binary)
-        .ok_or_else(|| format!("unknown server {binary}"))?;
-    let bin = managed_bin_dir().ok_or("no data folder")?;
-    let root = managed_dir().ok_or("no data folder")?;
+        .ok_or_else(|| t!("lsp.unknown_server", name = binary).to_string())?;
+    let bin = managed_bin_dir().ok_or_else(|| t!("lsp.no_data_folder").to_string())?;
+    let root = managed_dir().ok_or_else(|| t!("lsp.no_data_folder").to_string())?;
     std::fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
 
     let mut command = match info.installer {
@@ -251,7 +251,7 @@ pub async fn install(binary: &'static str) -> Result<(), String> {
     if usable {
         Ok(())
     } else {
-        Err(format!("{binary} not found after the installation"))
+        Err(t!("lsp.not_found_after_install", name = binary).to_string())
     }
 }
 
@@ -260,9 +260,9 @@ pub async fn uninstall(binary: &'static str) -> Result<(), String> {
     let info = SERVERS
         .iter()
         .find(|s| s.binary == binary)
-        .ok_or_else(|| format!("unknown server {binary}"))?;
-    let bin = managed_bin_dir().ok_or("no data folder")?;
-    let root = managed_dir().ok_or("no data folder")?;
+        .ok_or_else(|| t!("lsp.unknown_server", name = binary).to_string())?;
+    let bin = managed_bin_dir().ok_or_else(|| t!("lsp.no_data_folder").to_string())?;
+    let root = managed_dir().ok_or_else(|| t!("lsp.no_data_folder").to_string())?;
     let mut command = match info.installer {
         Installer::Npm(packages) => {
             let mut c = tool("npm")?;

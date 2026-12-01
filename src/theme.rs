@@ -349,8 +349,8 @@ pub fn palette(dark: bool) -> Palette {
             border: rgb(0x2B, 0x2D, 0x30),
             border_strong: rgb(0x39, 0x3B, 0x40),
             text: rgb(0xE9, 0xEC, 0xF4),
-            muted: rgb(0x80, 0x89, 0xA0),
-            gutter: rgb(0x64, 0x6A, 0x7C),
+            muted: rgb(0x8C, 0x94, 0xA9),
+            gutter: rgb(0x7C, 0x83, 0x96),
             accent: ACCENT_DARK,
             accent_ink: rgb(0x1A, 0x0C, 0x05),
             accent_soft: rgba(0xFF, 0x9B, 0x6B, 0.14),
@@ -369,8 +369,8 @@ pub fn palette(dark: bool) -> Palette {
             border: rgb(0xDD, 0xE1, 0xEA),
             border_strong: rgb(0xC9, 0xCF, 0xDC),
             text: rgb(0x13, 0x17, 0x24),
-            muted: rgb(0x6B, 0x73, 0x88),
-            gutter: rgb(0x8F, 0x94, 0xA0),
+            muted: rgb(0x63, 0x6A, 0x7E),
+            gutter: rgb(0x70, 0x76, 0x84),
             accent: ACCENT_LIGHT,
             accent_ink: rgb(0xFF, 0xFF, 0xFF),
             accent_soft: rgba(0xD2, 0x56, 0x1F, 0.10),
@@ -679,6 +679,16 @@ pub fn rule(dark: bool) -> impl Fn(&Theme) -> container::Style {
         background: Some(Background::Color(p.border)),
         border: no_border(),
         shadow: Shadow::default(),
+        ..container::Style::default()
+    }
+}
+
+/// The line between two groups of a menu: on a card, whose color the
+/// hairline of the panels may have.
+pub fn menu_rule(dark: bool) -> impl Fn(&Theme) -> container::Style {
+    let p = palette(dark);
+    move |_theme: &Theme| container::Style {
+        background: Some(Background::Color(p.border_strong)),
         ..container::Style::default()
     }
 }
@@ -1629,6 +1639,26 @@ mod tests {
     }
 
     #[test]
+    fn the_secondary_text_is_readable_wherever_it_stands() {
+        for dark in [true, false] {
+            let p = palette(dark);
+            for (name, ground) in [
+                ("panel", p.panel),
+                ("surface", p.surface),
+                ("window", p.bg),
+                ("tabs", p.tabs),
+                ("menus", p.elevated),
+            ] {
+                let muted = contrast(p.muted, ground);
+                assert!(muted >= 4.5, "{name} (dark: {dark}): {muted}");
+            }
+            // Still weaker than the text, and the numbers than it.
+            assert!(contrast(p.muted, p.panel) < contrast(p.text, p.panel));
+            assert!(contrast(p.gutter, p.panel) <= contrast(p.muted, p.panel));
+        }
+    }
+
+    #[test]
     fn code_colors_are_readable_on_the_editor_panel() {
         for dark in [true, false] {
             let (p, s) = (palette(dark), syntax(dark));
@@ -1642,8 +1672,8 @@ mod tests {
             ] {
                 assert!(contrast(color, p.panel) >= 4.5, "{name} (dark: {dark})");
             }
-            // Line numbers are decorative: WCAG asks 3:1 for those.
-            assert!(contrast(p.gutter, p.panel) >= 3.0, "gutter (dark: {dark})");
+            // The line numbers are read: the same as a text.
+            assert!(contrast(p.gutter, p.panel) >= 4.5, "gutter (dark: {dark})");
         }
     }
 

@@ -193,6 +193,9 @@ pub(super) async fn read_file(path: PathBuf, missing_ok: bool) -> Result<Loaded,
             Ok((raw, encoding)) => {
                 let (text, mut format) = TextFormat::decode(&raw);
                 format.encoding = encoding;
+                if raw.is_empty() {
+                    format = new_file_format(&path, format);
+                }
                 Ok(Loaded {
                     path,
                     text,
@@ -200,17 +203,31 @@ pub(super) async fn read_file(path: PathBuf, missing_ok: bool) -> Result<Loaded,
                     stamp,
                 })
             }
-            Err(_) if missing_ok && !path.exists() => Ok(Loaded {
-                path,
-                text: String::new(),
-                format: TextFormat::default(),
-                stamp: None,
-            }),
+            Err(_) if missing_ok && !path.exists() => {
+                let format = new_file_format(&path, TextFormat::default());
+                Ok(Loaded {
+                    path,
+                    text: String::new(),
+                    format,
+                    stamp: None,
+                })
+            }
             Err(e) => Err(e),
         }
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// The format of a file with nothing in it yet at `path`: the line endings
+/// and the encoding its `.editorconfig` asks for.
+pub(super) fn new_file_format(path: &Path, format: TextFormat) -> TextFormat {
+    let asked = crate::editorconfig::for_path(path);
+    TextFormat {
+        ending: asked.ending.unwrap_or(format.ending),
+        encoding: asked.encoding.unwrap_or(format.encoding),
+        ..format
+    }
 }
 
 /// Writes the buffer text as the file stores it (line endings, final

@@ -20,6 +20,7 @@ pub const SUPPORTED_LANGUAGES: &[(&str, &str)] = &[
     ("md", "Markdown"),
     ("sh", "Shell"),
     ("make", "Makefile"),
+    ("dockerfile", "Dockerfile"),
     ("c", "C"),
     ("cpp", "C++"),
     ("cs", "C#"),
@@ -509,6 +510,7 @@ pub(crate) fn extension_to_token(ext: &str) -> Option<&'static str> {
         "md" | "markdown" => Some("md"),
         "sh" | "bash" | "zsh" => Some("sh"),
         "mk" | "mak" => Some("make"),
+        "dockerfile" | "containerfile" => Some("dockerfile"),
         "c" | "h" => Some("c"),
         "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" => Some("cpp"),
         "cs" => Some("cs"),
@@ -535,6 +537,9 @@ pub(crate) fn extension_to_token(ext: &str) -> Option<&'static str> {
 fn filename_to_token(name: &str) -> Option<&'static str> {
     match name {
         "Makefile" | "makefile" | "GNUmakefile" => Some("make"),
+        "Dockerfile" | "Containerfile" => Some("dockerfile"),
+        // `Dockerfile.dev` and its like.
+        _ if name.starts_with("Dockerfile.") => Some("dockerfile"),
         ".bashrc" | ".bash_profile" | ".bash_aliases" | ".profile" | ".zshrc" | ".zprofile"
         | ".zshenv" => Some("sh"),
         _ => None,
@@ -564,6 +569,8 @@ fn shebang_to_token(first_line: &str) -> Option<&'static str> {
 
 /// The language of a file: by extension, then by name, then by shebang.
 pub fn detect_language(path: &std::path::Path, first_line: &str) -> Option<&'static str> {
+    // `Dockerfile.sh` is a script: a known extension says more than the
+    // start of the name.
     path.extension()
         .and_then(|e| e.to_str())
         .and_then(extension_to_token)
@@ -589,8 +596,9 @@ pub mod statusbar {
         /// A tab is open: without one, only the message shows.
         pub has_tab: bool,
         pub status: &'a str,
-        pub is_error: bool,
         pub dark: bool,
+        /// How wide the bar is: when narrow, it says less rather than wrap.
+        pub width: f32,
         /// Cursor as (line, column in characters), both from 0.
         pub cursor: (usize, usize),
         pub line_ending: String,
@@ -608,9 +616,6 @@ pub mod statusbar {
         /// What the lint says when nothing could look at the file (no tool
         /// found): a click opens its settings.
         pub lint_hint: Option<String>,
-        /// A language server that could be installed: its language, and
-        /// what the button sends.
-        pub offer: Option<(String, String, Message)>,
         /// The items the plugins put there: text, tooltip, what a click sends.
         pub plugin_items: Vec<(String, Option<String>, Option<Message>)>,
     }
@@ -621,9 +626,13 @@ pub mod statusbar {
         if b < 1024 {
             t!("status.size_b", n = b).to_string()
         } else if value < KB * KB {
-            t!("status.size_kb", n = format!("{:.1}", value / KB)).to_string()
+            t!("status.size_kb", n = crate::i18n::decimal(value / KB, 1)).to_string()
         } else {
-            t!("status.size_mb", n = format!("{:.1}", value / (KB * KB))).to_string()
+            t!(
+                "status.size_mb",
+                n = crate::i18n::decimal(value / (KB * KB), 1)
+            )
+            .to_string()
         }
     }
 
@@ -653,11 +662,7 @@ pub mod statusbar {
             t!("status.tabs", n = info.tab_width).to_string()
         };
 
-        let dot_color = if info.is_error {
-            theme::error_color(dark)
-        } else {
-            p.accent
-        };
+        let dot_color = p.accent;
 
         // The indentation, line endings and encoding: a click changes them.
         let choice = |label: String, which: crate::app::TextOption| -> Element<'a, Message> {
@@ -742,10 +747,13 @@ pub mod statusbar {
                     ),
             );
         }
+        // In a narrow window the least needed goes, so that the bar stays
+        // one line: the size first, then how the file is written.
+        let (sizes, writing) = (info.width >= 620.0, info.width >= 460.0);
         if let Some(sel) = info.selection {
             right = right.push(text(sel).size(11.5).color(muted));
         }
-        if let Some(bytes) = info.file_size {
+        if let Some(bytes) = info.file_size.filter(|_| sizes) {
             right = right.push(text(size_label(bytes)).size(11.5).color(muted));
         }
         if info.has_tab {
@@ -755,42 +763,39 @@ pub mod statusbar {
                         .size(11.5)
                         .color(muted),
                 )
-                .push(choice(indent, crate::app::TextOption::Indent))
-                .push(choice(info.line_ending, crate::app::TextOption::LineEnding))
-                .push(choice(
-                    info.encoding.to_string(),
-                    crate::app::TextOption::Encoding,
-                ))
-                .push(text(lang_label).size(11.5).color(p.text));
+                .push(choice(indent, crate::app::TextOption::Indent));
+            if writing {
+                right = right
+                    .push(choice(info.line_ending, crate::app::TextOption::LineEnding))
+                    .push(choice(
+                        info.encoding.to_string(),
+                        crate::app::TextOption::Encoding,
+                    ));
+            }
+            right = right.push(text(lang_label).size(11.5).color(p.text));
         }
 
-        let message: Element<'a, Message> = match info.offer {
-            Some((message, label, action)) => row![
-                text(message).size(11.5).color(muted),
-                button(text(label).size(11.5))
-                    .padding([1, 8])
-                    .on_press(action)
-                    .style((theme::GhostButton { dark, active: true }).style()),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center)
-            .into(),
-            None => text(info.status)
-                .size(11.5)
-                .shaping(iced::widget::text::Shaping::Advanced)
-                .color(if info.is_error { dot_color } else { muted })
-                .into(),
+        let message = text(info.status)
+            .size(11.5)
+            .shaping(iced::widget::text::Shaping::Advanced)
+            .color(muted);
+        // No dot beside nothing: an error says itself in the banner.
+        let dot: Element<'a, Message> = if info.status.is_empty() {
+            Space::new().into()
+        } else {
+            container(Space::new().width(6).height(6))
+                .style(theme::dot(dot_color))
+                .into()
         };
-        let bar = row![
-            container(Space::new().width(6).height(6)).style(theme::dot(dot_color)),
-            message,
-            Space::new().width(Length::Fill),
-            right,
-        ]
-        .spacing(6)
-        .padding([0, 14])
-        .height(30)
-        .align_y(Alignment::Center);
+        // The message takes what is left, cut short rather than wrapped.
+        let message = container(message.wrapping(iced::widget::text::Wrapping::None))
+            .width(Length::Fill)
+            .clip(true);
+        let bar = row![dot, message, right,]
+            .spacing(6)
+            .padding([0, 14])
+            .height(30)
+            .align_y(Alignment::Center);
 
         column![
             container(Space::new().height(1))
@@ -1003,6 +1008,16 @@ mod tests {
         );
         assert_eq!(detect_language(p("/x/run"), "#!/bin/bash"), Some("sh"));
         assert_eq!(detect_language(p("/x/run"), "plain"), None);
+        for name in [
+            "Dockerfile",
+            "Containerfile",
+            "Dockerfile.dev",
+            "api.dockerfile",
+        ] {
+            let path = std::path::PathBuf::from("/x").join(name);
+            assert_eq!(detect_language(&path, ""), Some("dockerfile"), "{name}");
+        }
+        assert_eq!(detect_language(p("/x/Dockerfile.sh"), ""), Some("sh"));
         // The extension wins over a shebang.
         assert_eq!(detect_language(p("/x/a.rb"), "#!/bin/sh"), Some("rb"));
     }
@@ -1013,9 +1028,41 @@ mod tests {
         // produce each of them.
         for (token, _) in SUPPORTED_LANGUAGES {
             let produced = [
-                "rs", "py", "js", "jsx", "ts", "tsx", "html", "css", "scss", "less", "json",
-                "toml", "yaml", "md", "sh", "mk", "c", "cpp", "cs", "java", "go", "rb", "php",
-                "pl", "hs", "scala", "swift", "kt", "xml", "sql", "lua", "r", "tex", "diff",
+                "rs",
+                "py",
+                "js",
+                "jsx",
+                "ts",
+                "tsx",
+                "html",
+                "css",
+                "scss",
+                "less",
+                "json",
+                "toml",
+                "yaml",
+                "md",
+                "sh",
+                "mk",
+                "c",
+                "cpp",
+                "cs",
+                "java",
+                "go",
+                "rb",
+                "php",
+                "pl",
+                "hs",
+                "scala",
+                "swift",
+                "kt",
+                "xml",
+                "sql",
+                "lua",
+                "r",
+                "tex",
+                "diff",
+                "dockerfile",
             ]
             .iter()
             .any(|ext| extension_to_token(ext) == Some(*token));

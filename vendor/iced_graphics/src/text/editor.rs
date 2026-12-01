@@ -26,6 +26,75 @@ struct Internal {
     version: text::Version,
     /// Lines (sorted, disjoint) laid out with a height of zero: folded code.
     hidden: Vec<std::ops::Range<usize>>,
+    /// Ardoise patch: the cursor (line, byte) when it was last shaped.
+    shaped_cursor: (usize, usize),
+}
+
+/// Ardoise patch: shapes what shows. A cursor that moved far below the view
+/// brings the view next to it first: `shape_until_cursor` would otherwise
+/// lay out every line in between (seconds in a large file).
+fn shape(internal: &mut Internal, font_system: &mut cosmic_text::FontSystem) {
+    let cursor = internal.editor.cursor();
+    let at = (cursor.line, cursor.index);
+    if at != internal.shaped_cursor {
+        internal.shaped_cursor = at;
+        let hidden = &internal.hidden;
+        let buffer = buffer_mut_from_editor(&mut internal.editor);
+        let window = rows_in_view(buffer);
+        let mut scroll = buffer.scroll();
+        let mut first = cursor.line.min(buffer.lines.len().saturating_sub(1));
+        let mut rows = 0;
+        while rows < window && first > scroll.line {
+            first -= 1;
+            if !is_hidden(hidden, first) {
+                rows += 1;
+            }
+        }
+        if window > 0 && first > scroll.line + window {
+            scroll.line = first;
+            scroll.vertical = 0.0;
+            buffer.set_scroll(scroll);
+        }
+    }
+    internal.editor.shape_as_needed(font_system, false);
+}
+
+/// Ardoise patch: how many rows the view holds, none before it has a size.
+fn rows_in_view(buffer: &cosmic_text::Buffer) -> usize {
+    buffer.size().1.map_or(0, |height| {
+        (height / buffer.metrics().line_height).ceil() as usize
+    })
+}
+
+/// Ardoise patch: scrolls far by counting rows (one for a line not laid out
+/// yet), without laying out what is jumped over.
+fn jump_scroll(
+    buffer: &mut cosmic_text::Buffer,
+    hidden: &[std::ops::Range<usize>],
+    lines: i32,
+) {
+    let line_height = buffer.metrics().line_height;
+    let last = buffer.lines.len().saturating_sub(1);
+    let rows = |i: usize| {
+        if is_hidden(hidden, i) {
+            0
+        } else {
+            buffer.lines[i].layout_opt().map_or(1, Vec::len) as i64
+        }
+    };
+    let mut scroll = buffer.scroll();
+    let mut left =
+        i64::from(lines) + (scroll.vertical / line_height).floor() as i64;
+    while left > 0 && scroll.line < last && left >= rows(scroll.line) {
+        left -= rows(scroll.line);
+        scroll.line += 1;
+    }
+    while left < 0 && scroll.line > 0 {
+        scroll.line -= 1;
+        left += rows(scroll.line);
+    }
+    scroll.vertical = left.max(0) as f32 * line_height;
+    buffer.set_scroll(scroll);
 }
 
 impl Editor {
@@ -71,7 +140,7 @@ impl Editor {
             }
             let mut font_system =
                 text::font_system().write().expect("Write font system");
-            internal.editor.shape_as_needed(font_system.raw(), false);
+            shape(internal, font_system.raw());
         });
     }
 
@@ -133,6 +202,11 @@ impl editor::Editor for Editor {
         let mut font_system =
             text::font_system().write().expect("Write font system");
 
+        // Ardoise patch: without a height, `set_text` lays out every line
+        // (about 60 µs each); with none to fill, only the first. The lines
+        // are laid out as they come into view.
+        buffer.set_size(font_system.raw(), None, Some(0.0));
+
         buffer.set_text(
             font_system.raw(),
             text,
@@ -193,7 +267,8 @@ impl editor::Editor for Editor {
 
                 // Rows can differ in height (folded lines have none).
                 let mut y =
-                    visual_y_offset(start.line, buffer) - buffer.scroll().vertical;
+                    visual_y_offset(start.line, buffer, &internal.hidden)
+                        - buffer.scroll().vertical;
                 let mut regions = Vec::new();
 
                 for (i, line) in buffer
@@ -205,6 +280,14 @@ impl editor::Editor for Editor {
                 {
                     let layout =
                         line.layout_opt().map(Vec::as_slice).unwrap_or_default();
+                    // Ardoise patch: a line out of view may have no layout;
+                    // it still takes its row (none if folded).
+                    if line.layout_opt().is_none() {
+                        if !is_hidden(&internal.hidden, start.line + i) {
+                            y += line_height;
+                        }
+                        continue;
+                    }
 
                     for (row, (x, width)) in highlight_line(
                         line,
@@ -245,8 +328,9 @@ impl editor::Editor for Editor {
                     .get(cursor.line)
                     .expect("Cursor line should be present");
 
+                // Ardoise patch: a line out of view may have no layout.
                 let layout =
-                    line.layout_opt().expect("Line layout should be cached");
+                    line.layout_opt().map(Vec::as_slice).unwrap_or_default();
 
                 let mut lines = layout.iter().enumerate();
 
@@ -308,7 +392,8 @@ impl editor::Editor for Editor {
 
                 Selection::Caret(Point::new(
                     offset,
-                    visual_y_offset(cursor.line, buffer) + rows_above
+                    visual_y_offset(cursor.line, buffer, &internal.hidden)
+                        + rows_above
                         - buffer.scroll().vertical,
                 ))
             }
@@ -538,6 +623,17 @@ impl editor::Editor for Editor {
                         editor.set_selection(cosmic_text::Selection::None);
                     }
                 }
+                Action::Scroll { lines }
+                    if lines.unsigned_abs() as usize
+                        > 2 * rows_in_view(buffer_from_editor(editor))
+                            .max(1) =>
+                {
+                    jump_scroll(
+                        buffer_mut_from_editor(editor),
+                        &internal.hidden,
+                        lines,
+                    );
+                }
                 Action::Scroll { lines } => {
                     editor.action(
                         font_system.raw(),
@@ -673,7 +769,7 @@ impl editor::Editor for Editor {
                 new_highlighter.change_line(topmost_line_changed);
             }
 
-            internal.editor.shape_as_needed(font_system.raw(), false);
+            shape(internal, font_system.raw());
         });
     }
 
@@ -769,7 +865,7 @@ impl editor::Editor for Editor {
         }
         internal.hidden = hidden;
 
-        internal.editor.shape_as_needed(font_system.raw(), false);
+        shape(&mut internal, font_system.raw());
 
         self.0 = Some(Arc::new(internal));
     }
@@ -805,6 +901,7 @@ impl Default for Internal {
             topmost_line_changed: None,
             version: text::Version::default(),
             hidden: Vec::new(),
+            shaped_cursor: (0, 0),
         }
     }
 }
@@ -891,24 +988,26 @@ fn highlight_line(
 
 /// The distance from the top of the line at the scroll position to the top
 /// of `line` (negative above it).
-fn visual_y_offset(line: usize, buffer: &cosmic_text::Buffer) -> f32 {
+fn visual_y_offset(line: usize, buffer: &cosmic_text::Buffer,
+    hidden: &[std::ops::Range<usize>]) -> f32 {
     let scroll = buffer.scroll();
     let default = buffer.metrics().line_height;
 
     let start = scroll.line.min(line);
     let end = scroll.line.max(line);
 
+    // Ardoise patch: a line not laid out counts as one row (none if folded).
     let offset: f32 = buffer.lines[start..]
         .iter()
+        .enumerate()
         .take(end - start)
-        .map(|line| {
-            line.layout_opt()
-                .map(|rows| {
-                    rows.iter()
-                        .map(|row| row.line_height_opt.unwrap_or(default))
-                        .sum::<f32>()
-                })
-                .unwrap_or_default()
+        .map(|(i, line)| match line.layout_opt() {
+            Some(rows) => rows
+                .iter()
+                .map(|row| row.line_height_opt.unwrap_or(default))
+                .sum::<f32>(),
+            None if is_hidden(hidden, start + i) => 0.0,
+            None => default,
         })
         .sum();
 

@@ -3,6 +3,7 @@
 //! Only Markdown and JSON files get a preview; every other language stays in
 //! [`ViewMode::Raw`] and shows no toolbar at all.
 
+pub mod images;
 pub mod json;
 pub mod markdown;
 

@@ -14,6 +14,11 @@ use crate::preferences::PreferencesMessage;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SubMenu {
     FileNew,
+    FileNewInProject,
+    /// Those of the right-click menus of files and folders.
+    ContextNew,
+    CopyPath,
+    OpenIn,
     Recents,
     ViewPanel,
     ViewSplit,
@@ -66,6 +71,8 @@ pub struct EditorState {
     pub can_complete: bool,
     /// There is code, and a language server to ask about the parameters.
     pub can_hint: bool,
+    /// There is code, and its language server is installed.
+    pub has_server: bool,
     /// A file (or a tab) is in front.
     pub has_file: bool,
     /// The text can be changed now (not blocked by a popin, the
@@ -169,24 +176,32 @@ const NEW_FILE_KINDS: &[(&str, &str)] = &[
     ("sql", "SQL"),
 ];
 
-/// What "New" offers: a file without an extension, or one of a kind.
-fn new_file_entries(shortcut: &ShortcutConfig) -> Vec<Entry> {
+/// The kinds of file "New" offers, plain text first: (extension, name).
+pub fn new_file_kinds() -> impl Iterator<Item = (&'static str, String)> {
+    let text = ("txt", t!("status.plain_text").to_string());
+    std::iter::once(text).chain(
+        NEW_FILE_KINDS
+            .iter()
+            .map(|&(extension, name)| (extension, name.to_string())),
+    )
+}
+
+/// What "New" offers, in or out of a project: a file without an extension
+/// (`blank`), or one of a kind.
+pub fn new_entries(
+    shortcut: Option<&ShortcutConfig>,
+    blank: Message,
+    of_kind: fn(&'static str) -> Message,
+) -> Vec<Entry> {
     let mut entries = vec![
-        item(t!("menu.file_new_blank"), Some(shortcut), Message::NewFile),
+        item(t!("menu.file_new_blank"), shortcut, blank),
         Entry::Separator,
-        item(
-            format!("{} (.txt)", t!("status.plain_text")),
-            None,
-            Message::NewFileOfKind("txt"),
-        ),
     ];
-    entries.extend(NEW_FILE_KINDS.iter().map(|&(extension, name)| {
-        item(
-            format!("{name} (.{extension})"),
-            None,
-            Message::NewFileOfKind(extension),
-        )
-    }));
+    entries.extend(
+        new_file_kinds().map(|(extension, name)| {
+            item(format!("{name} (.{extension})"), None, of_kind(extension))
+        }),
+    );
     entries
 }
 
@@ -214,22 +229,16 @@ fn file(state: &MenuState, native: bool) -> Vec<Entry> {
         sub(
             SubMenu::FileNew,
             t!("menu.file_new_sub"),
-            new_file_entries(&sh.new_file),
+            new_entries(Some(&sh.new_file), Message::NewFile, Message::NewFileOfKind),
         ),
-        item_if(
-            ed.has_project,
-            t!("menu.file_new_in_project"),
-            None,
-            Message::NewInProject,
-        ),
+        Entry::Sub {
+            id: SubMenu::FileNewInProject,
+            label: t!("menu.file_new_in_project").to_string(),
+            enabled: ed.has_project,
+            entries: new_entries(None, Message::NewInProject, Message::NewInProjectOfKind),
+        },
         item(t!("menu.file_open"), Some(&sh.open_file), Message::OpenFile),
         item(t!("menu.file_add_project"), None, Message::AddProject),
-        item_if(
-            ed.can_reopen,
-            t!("shortcuts.reopen_tab"),
-            Some(&sh.reopen_tab),
-            Message::ReopenTab,
-        ),
         Entry::Separator,
         Entry::Sub {
             id: SubMenu::Recents,
@@ -275,6 +284,12 @@ fn file(state: &MenuState, native: bool) -> Vec<Entry> {
             t!("menu.file_close_all"),
             None,
             Message::CloseTabs(None),
+        ),
+        item_if(
+            ed.can_reopen,
+            t!("shortcuts.reopen_tab"),
+            Some(&sh.reopen_tab),
+            Message::ReopenTab,
         ),
     ];
     if !native {
@@ -1119,13 +1134,57 @@ mod tests {
     }
 
     #[test]
+    fn reopening_a_tab_stands_with_closing_them() {
+        let config = Config::default();
+        let file = entries(TopMenu::File, &state(&config), false);
+        let at = |wanted: fn(&Message) -> bool| {
+            file.iter()
+                .position(|e| matches!(e, Entry::Item { message, .. } if wanted(message)))
+                .unwrap()
+        };
+        // Right after "Close all tabs", no separator between them.
+        assert_eq!(
+            at(|m| matches!(m, Message::ReopenTab)),
+            at(|m| matches!(m, Message::CloseTabs(None))) + 1
+        );
+    }
+
+    #[test]
+    fn new_in_the_project_offers_what_new_does() {
+        let config = Config::default();
+        let mut s = state(&config);
+        let on = |s: &MenuState| {
+            entries(TopMenu::File, s, false).into_iter().any(|e| {
+                matches!(
+                    e,
+                    Entry::Sub {
+                        id: SubMenu::FileNewInProject,
+                        enabled: true,
+                        ..
+                    }
+                )
+            })
+        };
+        assert!(!on(&s), "off without a project");
+        s.editor.has_project = true;
+        assert!(on(&s));
+        let file = entries(TopMenu::File, &s, false);
+        let inside = submenu(&file, SubMenu::FileNewInProject);
+        assert_eq!(labels(inside), labels(submenu(&file, SubMenu::FileNew)));
+        assert!(inside.iter().any(|e| matches!(
+            e,
+            Entry::Item {
+                message: Message::NewInProjectOfKind("py"),
+                ..
+            }
+        )));
+    }
+
+    #[test]
     fn the_panels_of_the_plugins_join_the_panel_submenu_once_installed() {
         let config = Config::default();
         let mut s = state(&config);
-        s.tools = crate::plugins::Tools {
-            git: true,
-            terminal: true,
-        };
+        s.tools = crate::plugins::Tools::ALL;
         let view = entries(TopMenu::View, &s, false);
         let panel = labels(submenu(&view, SubMenu::ViewPanel));
         assert!(panel.contains(&t!("git.title").to_string()));

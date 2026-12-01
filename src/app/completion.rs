@@ -135,7 +135,7 @@ pub struct CompletionState {
     /// the disk; it is not asked again at each key).
     keys: HashMap<(PathBuf, String), ServerKey>,
     /// Whether a server is installed, by file extension.
-    installed: HashMap<String, bool>,
+    pub(super) installed: HashMap<String, bool>,
     pub snippet: Option<SnippetRun>,
     import: Option<PendingImport>,
     import_token: u64,

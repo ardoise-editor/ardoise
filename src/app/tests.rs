@@ -932,7 +932,8 @@ mod behavior_tests {
         let mut app = ArdoiseApp::blank(Config::default());
         let _ = app.restore_session(crate::session::Session::default());
         for (label, expected) in [
-            (t!("empty.new_file"), "NewFile"),
+            // It opens the list of the kinds of file.
+            (t!("empty.new_file"), "ContextSub(None)"),
             (t!("empty.open_file"), "OpenFile"),
             (t!("menu.file_add_project"), "AddProject"),
         ] {
@@ -1202,24 +1203,51 @@ mod behavior_tests {
     }
 
     #[test]
-    fn a_scratch_file_is_made_open_and_kept_out_of_the_file_list() {
+    fn a_scratch_file_is_made_and_open_in_a_tab_of_its_own() {
         let (app, _dir, path) = app_on_scratch();
         assert_eq!(app.current_file.as_ref(), Some(&path));
-        assert!(!app.sidebar.files().contains(&path));
+        assert!(app.sidebar.files().contains(&path));
         assert_eq!(app.scratch.files, vec![path]);
         assert!(app.scratch.name.is_empty());
+        // It comes back with the tabs, but is no recent file.
+        let session = app.build_session();
+        assert!(session.files.iter().any(|f| f.path.ends_with("notes.md")));
+        assert!(!app
+            .config
+            .recent_files
+            .iter()
+            .any(|f| f.ends_with("notes.md")));
     }
 
     #[test]
-    fn a_scratch_file_is_saved_by_itself_and_never_closes() {
+    fn a_scratch_file_opened_beside_another_keeps_both_tabs() {
+        let (mut app, dir, scratch) = app_on_scratch();
+        let other = dir.path().join("style.css");
+        std::fs::write(&other, "a {}\n").unwrap();
+        app.stash_current();
+        app.load_buffer(other.clone(), CachedBuffer::blank());
+        let _ = app.handle(Message::ScratchOpen(scratch.clone()));
+        assert_eq!(app.current_file.as_ref(), Some(&scratch));
+        assert!(app.sidebar.files().contains(&scratch));
+        assert!(app.sidebar.files().contains(&other));
+    }
+
+    #[test]
+    fn a_scratch_file_is_saved_by_itself_and_closing_its_tab_keeps_it() {
         let (mut app, _dir, path) = app_on_scratch();
         type_text(&mut app, "hello");
         assert!(app.is_dirty);
         let _ = app.handle(Message::AutoSave);
         assert!(!app.is_dirty);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "hello\n");
+        // What was typed since is written as the tab closes, without asking.
+        type_text(&mut app, " again");
         let _ = app.handle(Message::CloseFile);
-        assert_eq!(app.current_file.as_ref(), Some(&path));
+        assert_eq!(app.overlay, ActiveOverlay::None);
+        assert!(!app.sidebar.files().contains(&path));
+        assert!(std::fs::read_to_string(&path).unwrap().contains("again"));
+        assert_eq!(app.scratch.files, vec![path.clone()], "still a scratch");
+        assert_eq!(app.closed_tabs.last(), Some(&path), "can be reopened");
     }
 
     #[test]
@@ -1246,6 +1274,8 @@ mod behavior_tests {
         assert!(!path.exists());
         assert!(app.scratch.files.is_empty());
         assert_ne!(app.current_file.as_ref(), Some(&path));
+        assert!(!app.sidebar.files().contains(&path));
+        assert!(!app.closed_tabs.contains(&path), "nothing to reopen");
     }
 
     #[test]
@@ -2209,15 +2239,16 @@ mod welcome_tests {
             crate::preferences::PreferencesMessage::AutoSaveToggled(true),
         ));
         assert!(app.config.auto_save);
+        // The tests share the language: it is only ever set to theirs.
+        app.config.locale = "fr".into();
         let _ = app.update(Message::Preferences(
-            crate::preferences::PreferencesMessage::LocaleChanged("fr".into()),
+            crate::preferences::PreferencesMessage::LocaleChanged("en".into()),
         ));
-        assert_eq!(app.config.locale, "fr");
+        assert_eq!(app.config.locale, "en");
         let _ = app.update(Message::ThemeChanged(false));
         assert!(!app.config.dark_mode);
         // Still open: the settings are changed while it shows.
         assert_eq!(app.overlay, ActiveOverlay::Welcome);
-        rust_i18n::set_locale("en");
     }
 }
 
@@ -2227,6 +2258,17 @@ mod welcome_tests {
 mod look_tests {
     use super::*;
 
+    /// `SIZE=600x400` for a small window.
+    fn snapshot_size() -> (f32, f32) {
+        std::env::var("SIZE")
+            .ok()
+            .and_then(|s| {
+                let (w, h) = s.split_once('x')?;
+                Some((w.parse().ok()?, h.parse().ok()?))
+            })
+            .unwrap_or((1280.0, 800.0))
+    }
+
     #[test]
     #[ignore]
     fn the_window_is_drawn_to_a_png() {
@@ -2234,8 +2276,11 @@ mod look_tests {
             return;
         };
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let (width, height) = snapshot_size();
         let config = Config {
             dark_mode: std::env::var("LIGHT").is_err(),
+            window_width: width,
+            window_height: height,
             ..Config::default()
         };
         let mut app = ArdoiseApp::blank(config);
@@ -2262,7 +2307,7 @@ mod look_tests {
             ..Default::default()
         };
         let _ = std::fs::remove_file(&out);
-        let mut ui = iced_test::Simulator::with_size(settings, (1280.0, 800.0), app.view());
+        let mut ui = iced_test::Simulator::with_size(settings, (width, height), app.view());
         let shot = ui.snapshot(&theme).unwrap();
         assert!(shot.matches_image(&out).unwrap());
     }
@@ -2279,8 +2324,11 @@ mod look_tests {
         let (Ok(out), Ok(scene)) = (std::env::var("SNAPSHOT"), std::env::var("SCENE")) else {
             return;
         };
+        let (width, height) = snapshot_size();
         let config = Config {
             dark_mode: std::env::var("LIGHT").is_err(),
+            window_width: width,
+            window_height: height,
             ..Config::default()
         };
         let mut app = ArdoiseApp::blank(config);
@@ -2421,7 +2469,7 @@ mod look_tests {
             ..Default::default()
         };
         let _ = std::fs::remove_file(&out);
-        let mut ui = iced_test::Simulator::with_size(settings, (1280.0, 800.0), app.view());
+        let mut ui = iced_test::Simulator::with_size(settings, (width, height), app.view());
         let shot = ui.snapshot(&theme).unwrap();
         assert!(shot.matches_image(&out).unwrap());
     }
@@ -2951,10 +2999,16 @@ mod language_server_tests {
         let rs = dir.path().join("a.rs");
         std::fs::write(&rs, "  \n").unwrap();
         let mut app = app_with(&rs, "  \n");
+        app.completion.installed.insert("rs".into(), true);
         let _ = app.update(Message::RenameSymbol);
         assert!(app.status_is_error, "no name under the cursor");
         let mut app = app_with(&rs, "let foo = 1;\n");
         app.editor.content.select_bytes(0, 5, 0);
+        // Known of, but not installed: nothing to rename with.
+        app.completion.installed.insert("rs".into(), false);
+        let _ = app.update(Message::RenameSymbol);
+        assert!(app.status_is_error && app.overlay == ActiveOverlay::None);
+        app.completion.installed.insert("rs".into(), true);
         let _ = app.update(Message::RenameSymbol);
         assert_eq!(app.overlay, ActiveOverlay::Rename("foo".into()));
         let _ = app.update(Message::RenameInput("bar".into()));

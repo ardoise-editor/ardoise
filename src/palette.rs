@@ -785,6 +785,10 @@ pub fn entries(
         .filter(|e| match e.command {
             PaletteCommand::ToggleGit => tools.git,
             PaletteCommand::ToggleTerminal => tools.terminal,
+            PaletteCommand::RunSqlFile => tools.database,
+            PaletteCommand::OpenRemote => tools.remote,
+            PaletteCommand::RunTask => tools.tasks,
+            PaletteCommand::SpellFix | PaletteCommand::SpellLanguages => tools.spelling,
             _ => true,
         })
         // As in the menus, what cannot do anything now is off.
@@ -816,6 +820,12 @@ fn available(command: PaletteCommand, ed: &crate::menus::EditorState) -> bool {
         PaletteCommand::NavBack => ed.can_back,
         PaletteCommand::NavForward => ed.can_forward,
         PaletteCommand::Complete => ed.can_complete,
+        PaletteCommand::ParameterInfo => ed.can_hint,
+        PaletteCommand::RenameSymbol
+        | PaletteCommand::FileOutline
+        | PaletteCommand::GotoTypeDefinition
+        | PaletteCommand::GotoImplementation
+        | PaletteCommand::OrganizeImports => ed.has_server,
         PaletteCommand::LintNow => ed.can_check,
         PaletteCommand::LintFix => ed.can_check && ed.has_problems,
         PaletteCommand::LintNext | PaletteCommand::LintPrev => ed.has_problems,
@@ -940,11 +950,43 @@ mod tests {
     }
 
     #[test]
-    fn every_command_maps_to_a_message() {
-        let all = crate::plugins::Tools {
-            git: true,
-            terminal: true,
+    fn an_action_of_a_plugin_is_listed_only_once_it_is_installed() {
+        use PaletteCommand::*;
+        let of_plugins = [
+            ToggleGit,
+            ToggleTerminal,
+            RunSqlFile,
+            OpenRemote,
+            RunTask,
+            SpellFix,
+            SpellLanguages,
+        ];
+        let listed = |tools| -> Vec<PaletteCommand> {
+            entries(&Config::default(), true, true, tools, &Default::default())
+                .iter()
+                .map(|e| e.command)
+                .collect()
         };
+        let (none, all) = (
+            listed(Default::default()),
+            listed(crate::plugins::Tools::ALL),
+        );
+        for command in of_plugins {
+            assert!(!none.contains(&command), "{command:?}");
+            assert!(all.contains(&command), "{command:?}");
+        }
+        assert_eq!(all.len(), none.len() + of_plugins.len());
+        // Each plugin brings its own only.
+        let database = crate::plugins::Tools {
+            database: true,
+            ..Default::default()
+        };
+        assert_eq!(listed(database).len(), none.len() + 1);
+    }
+
+    #[test]
+    fn every_command_maps_to_a_message() {
+        let all = crate::plugins::Tools::ALL;
         for entry in entries(&Config::default(), true, true, all, &Default::default()) {
             let _ = entry.command.message();
         }
@@ -952,10 +994,7 @@ mod tests {
 
     #[test]
     fn the_real_list_has_every_command_once() {
-        let all = crate::plugins::Tools {
-            git: true,
-            terminal: true,
-        };
+        let all = crate::plugins::Tools::ALL;
         let list = entries(&Config::default(), true, true, all, &Default::default());
         for (i, a) in list.iter().enumerate() {
             assert!(

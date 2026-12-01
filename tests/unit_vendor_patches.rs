@@ -20,6 +20,9 @@ fn iced_winit_patch_is_applied() {
 fn iced_graphics_patch_is_applied() {
     let editor = read("vendor/iced_graphics/src/text/editor.rs");
     assert!(editor.contains("pub fn set_hidden_lines"));
+    // The text laid out as it comes into view.
+    assert!(editor.contains("buffer.set_size(font_system.raw(), None, Some(0.0));"));
+    assert!(editor.contains("fn jump_scroll"));
 }
 
 #[test]

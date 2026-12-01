@@ -20,6 +20,7 @@ mod definition;
 mod diff;
 mod diff_view;
 mod editor;
+mod editorconfig;
 mod encoding;
 mod everywhere;
 mod file_icons;
@@ -37,6 +38,7 @@ mod lsp;
 mod lsp_install;
 mod menu_bar;
 mod menus;
+mod native_files;
 #[cfg(all(target_os = "macos", not(test)))]
 mod native_menu;
 mod palette;

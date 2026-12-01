@@ -21,6 +21,8 @@ pub struct PointerArea<'a, Message> {
     /// Sees the events before its content does and takes none from it (a
     /// button under it still gets its press).
     early: bool,
+    /// Leaves the pointer's shape to what is under it.
+    plain: bool,
     on_press_abs: Option<At<'a, Message>>,
     on_right_press: Option<Message>,
 }
@@ -35,6 +37,7 @@ pub fn pointer_area<'a, Message>(
         on_release: None,
         quiet: false,
         early: false,
+        plain: false,
         on_press_abs: None,
         on_right_press: None,
     }
@@ -129,6 +132,12 @@ impl<'a, Message> PointerArea<'a, Message> {
     /// A right press, which this area only hears of.
     pub fn on_right_press(mut self, message: Message) -> Self {
         self.on_right_press = Some(message);
+        self
+    }
+
+    /// Only listens: the pointer keeps the shape its content gives it.
+    pub fn plain(mut self) -> Self {
+        self.plain = true;
         self
     }
 
@@ -234,7 +243,7 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for PointerAre
             viewport,
             renderer,
         );
-        if inner == mouse::Interaction::None && cursor.is_over(layout.bounds()) {
+        if !self.plain && inner == mouse::Interaction::None && cursor.is_over(layout.bounds()) {
             mouse::Interaction::Text
         } else {
             inner
@@ -284,6 +293,20 @@ impl<'a, Message: Clone + 'a> From<PointerArea<'a, Message>> for Element<'a, Mes
     fn from(area: PointerArea<'a, Message>) -> Self {
         Element::new(area)
     }
+}
+
+/// `content`, which only tells of the presses in it, before it has them.
+pub fn tells_presses<'a, Message: Clone + 'a>(
+    content: impl Into<Element<'a, Message>>,
+    pressed: Message,
+) -> Element<'a, Message> {
+    let left = pressed.clone();
+    pointer_area(content)
+        .watching()
+        .plain()
+        .on_press(move |_| left.clone())
+        .on_right_press(pressed)
+        .into()
 }
 
 /// A context menu whose overlay takes no part in widget operations (see

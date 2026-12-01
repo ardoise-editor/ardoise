@@ -272,7 +272,7 @@ impl ArdoiseApp {
         else {
             return Task::none();
         };
-        if is_untitled(&path) || is_virtual(&path) || crate::lsp::server_of(&ext).is_none() {
+        if is_untitled(&path) || is_virtual(&path) || !self.server_installed(&ext) {
             self.set_status(t!("outline.no_server"), true);
             return Task::none();
         }
@@ -1564,46 +1564,32 @@ impl ArdoiseApp {
                 .cloned()
                 .unwrap_or_default();
             let can_assign = command.shortcut_target().is_some();
-            let (add, assign) = (
-                t!("everywhere.add_abbreviation").to_string(),
-                t!("everywhere.assign_shortcut").to_string(),
-            );
             return crate::pointer_area::context_menu(row_button, move || {
-                let item = |label: String, msg: Option<Message>| -> Element<'static, Message> {
-                    let mut b = button(text(label).size(13))
-                        .padding([7, 10])
-                        .width(Length::Fixed(240.0))
-                        .style(
-                            (se_theme::MenuItem {
-                                dark,
-                                radius: se_theme::R_SM,
-                                highlighted: false,
-                            })
-                            .style(),
-                        );
-                    if let Some(m) = msg {
-                        b = b.on_press(m);
-                    }
-                    b.into()
-                };
-                let mut items = vec![
-                    item(add.clone(), Some(Message::EverywhereAbbreviate(command))),
-                    item(
-                        assign.clone(),
-                        can_assign.then_some(Message::EverywhereAssign(command)),
-                    ),
-                ];
-                for a in &abbreviations {
-                    let label =
-                        t!("everywhere.remove_abbreviation", abbreviation = a.as_str()).to_string();
-                    items.push(item(
-                        label,
-                        Some(Message::EverywhereAbbreviationRemove(command, a.clone())),
-                    ));
-                }
-                container(column(items).spacing(1).padding(6))
-                    .style(se_theme::card(dark))
-                    .into()
+                use context_menus::{grouped, item, item_if, plain};
+                let removes = abbreviations
+                    .iter()
+                    .map(|a| {
+                        item(
+                            t!("everywhere.remove_abbreviation", abbreviation = a.as_str()),
+                            Message::EverywhereAbbreviationRemove(command, a.clone()),
+                        )
+                    })
+                    .collect();
+                let entries = grouped(vec![
+                    vec![
+                        item(
+                            t!("everywhere.add_abbreviation"),
+                            Message::EverywhereAbbreviate(command),
+                        ),
+                        item_if(
+                            can_assign,
+                            t!("everywhere.assign_shortcut"),
+                            Message::EverywhereAssign(command),
+                        ),
+                    ],
+                    removes,
+                ]);
+                plain(&entries, 260.0, dark)
             });
         }
         row_button.into()
@@ -1734,10 +1720,7 @@ impl ArdoiseApp {
                 &self.config,
                 true,
                 true,
-                crate::plugins::Tools {
-                    git: true,
-                    terminal: true,
-                },
+                crate::plugins::Tools::ALL,
                 &Default::default(),
             )
             .into_iter()

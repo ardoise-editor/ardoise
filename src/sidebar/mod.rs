@@ -34,6 +34,12 @@ pub enum SidebarAction {
 pub const TREE_ROW: f32 = 26.0;
 
 /// The id of the tree's scrollable, to bring a file into view.
+/// The list of projects with the room under it: where dropped files are
+/// copied.
+pub fn projects_id() -> iced::widget::Id {
+    iced::widget::Id::new("projects-list")
+}
+
 pub fn tree_id() -> iced::widget::Id {
     iced::widget::Id::new("project-tree")
 }
@@ -169,20 +175,10 @@ impl SidebarState {
         tree_view: (f32, f32),
         width: f32,
         plugin_menus: std::sync::Arc<Vec<crate::plugins::MenuItem>>,
-        copy_menu: Option<std::sync::Arc<crate::app::copy_path::CopyMenu>>,
+        context_sub: Option<std::sync::Arc<crate::app::context_menus::OpenSub>>,
+        can_reopen: bool,
+        git: bool,
     ) -> Element<'a, Message> {
-        let lbl_close = t!("sidebar.close").to_string();
-        let lbl_close_others = t!("menu.file_close_others").to_string();
-        let lbl_close_all = t!("menu.file_close_all").to_string();
-        let lbl_save = t!("sidebar.save").to_string();
-        let lbl_save_as = t!("sidebar.save_as").to_string();
-        let lbl_delete = t!("sidebar.delete").to_string();
-        let lbl_lint_fix = t!("menu.lint_fix").to_string();
-        let lbl_show = t!("sidebar.show_in_tree").to_string();
-        let lbl_split_right = t!("sidebar.split_right").to_string();
-        let lbl_split_down = t!("sidebar.split_down").to_string();
-        let lbl_bookmark_add = t!("sidebar.bookmark_add").to_string();
-        let lbl_bookmark_remove = t!("sidebar.bookmark_remove").to_string();
         let p = theme::palette(dark);
 
         let labels = crate::app::unique_labels(&self.files);
@@ -195,7 +191,6 @@ impl SidebarState {
                 let is_selected = is_active;
                 let is_dirty = dirty.contains(path);
                 let path_clone = path.clone();
-                let close_path = path.clone();
                 let close_now = path.clone();
 
                 let ext_color = if is_selected { p.accent } else { p.muted };
@@ -246,24 +241,9 @@ impl SidebarState {
                     .style(),
                 );
 
-                // Build context menu labels (owned Strings for 'static closure)
-                let lbl_close = lbl_close.clone();
-                let lbl_close_others = lbl_close_others.clone();
-                let lbl_close_all = lbl_close_all.clone();
-                let lbl_save = lbl_save.clone();
-                let lbl_save_as = lbl_save_as.clone();
-                let lbl_bookmark = if marked.contains(path) {
-                    lbl_bookmark_remove.clone()
-                } else {
-                    lbl_bookmark_add.clone()
-                };
-                let bookmark_path = path.clone();
-                let lbl_delete = lbl_delete.clone();
-                let lbl_lint_fix = lbl_lint_fix.clone();
-                let lbl_show = lbl_show.clone();
+                let menu_path = path.clone();
                 let in_project = projects.roots.iter().any(|r| path.starts_with(r));
-                let lbl_split_right = lbl_split_right.clone();
-                let lbl_split_down = lbl_split_down.clone();
+                let bookmarked = marked.contains(path);
                 let full_path = path.clone();
                 let file_menus: Vec<(String, Message)> = plugin_menus
                     .iter()
@@ -272,90 +252,24 @@ impl SidebarState {
                     })
                     .map(|m| (m.label.clone(), m.message(path)))
                     .collect();
-
-                let row_with_menu = crate::pointer_area::context_menu(row_button, move || {
-                    let ctx_item =
-                        |label: String, msg: Option<Message>| -> Element<'static, Message> {
-                            let mut btn = button(text(label).size(13))
-                                .padding([7, 10])
-                                .width(Length::Fixed(176.0))
-                                .style(
-                                    (theme::MenuItem {
-                                        dark,
-                                        radius: theme::R_SM,
-                                        highlighted: false,
-                                    })
-                                    .style(),
-                                );
-                            if let Some(m) = msg {
-                                btn = btn.on_press(m);
-                            }
-                            btn.into()
-                        };
-
-                    container(
-                        column![
-                            ctx_item(
-                                lbl_close.clone(),
-                                Some(Message::Sidebar(SidebarMessage::RemoveFile(
-                                    close_path.clone(),
-                                ))),
-                            ),
-                            ctx_item(
-                                lbl_close_others.clone(),
-                                Some(Message::CloseTabs(Some(close_path.clone()))),
-                            ),
-                            ctx_item(lbl_close_all.clone(), Some(Message::CloseTabs(None))),
-                            ctx_item(
-                                lbl_save.clone(),
-                                is_active.then_some(Message::Sidebar(SidebarMessage::RequestSave)),
-                            ),
-                            ctx_item(
-                                lbl_save_as.clone(),
-                                is_active
-                                    .then_some(Message::Sidebar(SidebarMessage::RequestSaveAs)),
-                            ),
-                            ctx_item(
-                                lbl_show.clone(),
-                                in_project.then(|| Message::ShowInProjects(bookmark_path.clone())),
-                            ),
-                            ctx_item(
-                                lbl_lint_fix.clone(),
-                                crate::app::splittable(&bookmark_path)
-                                    .then(|| Message::LintFixFile(bookmark_path.clone())),
-                            ),
-                            ctx_item(
-                                lbl_split_right.clone(),
-                                crate::app::splittable(&bookmark_path)
-                                    .then(|| Message::SplitWith(bookmark_path.clone(), true)),
-                            ),
-                            ctx_item(
-                                lbl_split_down.clone(),
-                                crate::app::splittable(&bookmark_path)
-                                    .then(|| Message::SplitWith(bookmark_path.clone(), false)),
-                            ),
-                            ctx_item(
-                                lbl_bookmark.clone(),
-                                (!crate::app::is_untitled(&bookmark_path))
-                                    .then(|| Message::ToggleFileBookmark(bookmark_path.clone())),
-                            ),
-                            ctx_item(
-                                lbl_delete.clone(),
-                                (!crate::app::is_untitled(&bookmark_path))
-                                    .then(|| Message::AskDeleteFile(bookmark_path.clone())),
-                            ),
-                        ]
-                        .extend(
-                            file_menus
-                                .iter()
-                                .map(|(label, msg)| ctx_item(label.clone(), Some(msg.clone()))),
+                let row_with_menu = crate::app::context_menus::on_right_click(
+                    row_button,
+                    path.clone(),
+                    context_sub.clone(),
+                    dark,
+                    move || {
+                        crate::app::context_menus::open_file_entries(
+                            &crate::app::context_menus::OpenFileLine {
+                                path: &menu_path,
+                                active: is_active,
+                                in_project,
+                                bookmarked,
+                                reopen: can_reopen,
+                            },
+                            plugin_entries(&file_menus),
                         )
-                        .spacing(1)
-                        .padding(6),
-                    )
-                    .style(theme::card(dark))
-                    .into()
-                });
+                    },
+                );
                 // The whole path, as the IDEs show it under the pointer.
                 if crate::app::is_untitled(&full_path) {
                     row_with_menu
@@ -442,7 +356,8 @@ impl SidebarState {
             content = content.push(if has_projects {
                 // The tree, then the empty room under it: a right click there
                 // is the menu of the panel (the lines have their own).
-                column![
+                // Its place is asked for when files are dragged over it.
+                container(column![
                     scrollable(project_tree(
                         projects,
                         colors,
@@ -452,38 +367,29 @@ impl SidebarState {
                         tree_view,
                         dark,
                         &plugin_menus,
-                        &copy_menu,
+                        &context_sub,
+                        git,
                     ))
                     .id(tree_id())
                     .on_scroll(|v| Message::TreeScrolled(v.absolute_offset().y, v.bounds().height))
                     .style(theme::Scrollbar { dark }.style())
                     .height(Length::Shrink),
-                    panel_menu(
-                        dark,
-                        vec![
-                            (
-                                t!("sidebar.add_project").to_string(),
-                                Some(Message::AddProject),
-                            ),
-                            (
-                                t!("sidebar.collapse_all").to_string(),
-                                Some(Message::CollapseProjects),
-                            ),
-                            (
-                                t!("sidebar.refresh").to_string(),
-                                Some(Message::RefreshProjects),
-                            ),
-                            (
-                                if projects.hide_ignored {
-                                    t!("sidebar.show_ignored").to_string()
-                                } else {
-                                    t!("sidebar.hide_ignored").to_string()
-                                },
-                                Some(Message::ToggleHideIgnored),
-                            ),
-                        ],
-                    ),
-                ]
+                    panel_menu(dark, {
+                        use crate::app::context_menus::{grouped, hide_ignored_entry, item};
+                        let mut tree = vec![
+                            item(t!("sidebar.collapse_all"), Message::CollapseProjects),
+                            item(t!("sidebar.refresh"), Message::RefreshProjects),
+                        ];
+                        if git {
+                            tree.push(hide_ignored_entry(projects.hide_ignored));
+                        }
+                        grouped(vec![
+                            vec![item(t!("sidebar.add_project"), Message::AddProject)],
+                            tree,
+                        ])
+                    }),
+                ])
+                .id(projects_id())
                 .height(if both {
                     Length::FillPortion(5)
                 } else {
@@ -515,35 +421,26 @@ impl SidebarState {
                 .push(
                     // The list, then the empty room under it: a right click
                     // there is the menu of the panel (the lines have their own).
-                    column![
-                        scrollable(file_list)
-                            .style(theme::Scrollbar { dark }.style())
-                            .height(Length::Shrink),
-                        panel_menu(
-                            dark,
-                            vec![
-                                (t!("menu.file_new").to_string(), Some(Message::NewFile)),
-                                (t!("menu.file_open").to_string(), Some(Message::OpenFile)),
-                                (
-                                    t!("menu.file_add_project").to_string(),
-                                    Some(Message::AddProject),
-                                ),
-                                (
-                                    t!("menu.file_save_all").to_string(),
-                                    (!dirty.is_empty()).then_some(Message::SaveAll),
-                                ),
-                                (
-                                    t!("menu.file_close_all").to_string(),
-                                    has_files.then_some(Message::CloseTabs(None)),
-                                ),
-                            ],
-                        ),
-                    ]
-                    .height(if both && has_projects {
-                        Length::FillPortion(2)
-                    } else {
-                        Length::Fill
-                    }),
+                    // A press there is not in the tree: it loses its keys.
+                    crate::pointer_area::tells_presses(
+                        column![
+                            scrollable(file_list)
+                                .style(theme::Scrollbar { dark }.style())
+                                .height(Length::Shrink),
+                            files_panel_menu(
+                                dark,
+                                !dirty.is_empty(),
+                                has_files,
+                                context_sub.clone(),
+                            ),
+                        ]
+                        .height(if both && has_projects {
+                            Length::FillPortion(2)
+                        } else {
+                            Length::Fill
+                        }),
+                        Message::TreeBlur,
+                    ),
                 )
                 .push(container(text(footer).size(11.5).color(muted)).padding(8));
         }
@@ -558,87 +455,69 @@ impl SidebarState {
     }
 }
 
-/// The empty room under a list: a right click opens a menu of these entries
-/// (a label, and the message it sends; none: the entry is off).
-fn panel_menu(dark: bool, entries: Vec<(String, Option<Message>)>) -> Element<'static, Message> {
+/// The empty room under the open files: its menu, with the "New" submenu.
+fn files_panel_menu<'a>(
+    dark: bool,
+    unsaved: bool,
+    any: bool,
+    context_sub: Option<std::sync::Arc<crate::app::context_menus::OpenSub>>,
+) -> Element<'a, Message> {
+    let room = container(Space::new())
+        .width(Length::Fill)
+        .height(Length::Fill);
+    crate::app::context_menus::on_right_click(
+        room,
+        PathBuf::from(crate::app::context_menus::FILES_PANEL),
+        context_sub,
+        dark,
+        move || crate::app::context_menus::files_panel_entries(unsaved, any),
+    )
+}
+
+/// The empty room under a list: a right click opens a menu of these groups.
+fn panel_menu(dark: bool, entries: Vec<crate::menus::Entry>) -> Element<'static, Message> {
     let room = container(Space::new())
         .width(Length::Fill)
         .height(Length::Fill);
     crate::pointer_area::context_menu(room, move || {
-        let items: Vec<Element<'static, Message>> = entries
-            .iter()
-            .map(|(label, message)| {
-                let mut btn = button(text(label.clone()).size(13))
-                    .padding([7, 10])
-                    .width(Length::Fixed(190.0))
-                    .style(
-                        (theme::MenuItem {
-                            dark,
-                            radius: theme::R_SM,
-                            highlighted: false,
-                        })
-                        .style(),
-                    );
-                if let Some(m) = message {
-                    btn = btn.on_press(m.clone());
-                }
-                btn.into()
-            })
-            .collect();
-        container(column(items).spacing(1).padding(6))
-            .style(theme::card(dark))
-            .into()
+        crate::app::context_menus::plain(&entries, 230.0, dark)
     })
 }
 
 /// The tree of the projects: a line per folder or file that is shown.
-/// What the menu of a line of the tree says.
-struct ProjectMenuLabels {
-    new_file: String,
-    new_folder: String,
-    refresh: String,
-    remove: String,
-    split_right: String,
-    split_down: String,
-    bookmark: String,
-    delete: String,
-    rename: String,
-    hide_ignored: String,
-    duplicate: String,
-    terminal: String,
-    reveal: String,
-    find: String,
-    replace: String,
+/// The arrow of a folder: one click on it opens or closes the folder.
+fn chevron_button<'a>(
+    chevron: &'static str,
+    path: &std::path::Path,
+    is_dir: bool,
+    dark: bool,
+) -> Element<'a, Message> {
+    let arrow = text(chevron)
+        .size(11)
+        .color(theme::muted_text(dark))
+        .width(14);
+    if !is_dir {
+        return arrow.into();
+    }
+    button(arrow)
+        .padding(0)
+        .on_press(Message::ToggleProjectFolder(path.to_path_buf()))
+        .style(
+            (theme::GhostButton {
+                dark,
+                active: false,
+            })
+            .style(),
+        )
+        .into()
 }
 
-impl ProjectMenuLabels {
-    fn new(bookmarked: bool, hide_ignored: bool) -> Self {
-        Self {
-            new_file: t!("sidebar.new_file").to_string(),
-            new_folder: t!("sidebar.new_folder").to_string(),
-            refresh: t!("sidebar.refresh").to_string(),
-            remove: t!("sidebar.remove_project").to_string(),
-            split_right: t!("sidebar.split_right").to_string(),
-            split_down: t!("sidebar.split_down").to_string(),
-            bookmark: if bookmarked {
-                t!("sidebar.bookmark_remove").to_string()
-            } else {
-                t!("sidebar.bookmark_add").to_string()
-            },
-            delete: t!("sidebar.delete").to_string(),
-            rename: t!("sidebar.rename").to_string(),
-            duplicate: t!("sidebar.duplicate").to_string(),
-            terminal: t!("sidebar.open_terminal").to_string(),
-            reveal: t!("sidebar.reveal").to_string(),
-            find: t!("sidebar.find_here").to_string(),
-            replace: t!("sidebar.replace_here").to_string(),
-            hide_ignored: if hide_ignored {
-                t!("sidebar.show_ignored").to_string()
-            } else {
-                t!("sidebar.hide_ignored").to_string()
-            },
-        }
-    }
+/// The entries the plugins add to a menu: (label, what it sends).
+fn plugin_entries(menus: &[(String, Message)]) -> Vec<crate::menus::Entry> {
+    menus
+        .iter()
+        .map(|(label, message)| crate::app::context_menus::item(label.clone(), message.clone()))
+        .collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -651,7 +530,8 @@ fn project_tree<'a>(
     tree_view: (f32, f32),
     dark: bool,
     plugin_menus: &std::sync::Arc<Vec<crate::plugins::MenuItem>>,
-    copy_menu: &Option<std::sync::Arc<crate::app::copy_path::CopyMenu>>,
+    context_sub: &Option<std::sync::Arc<crate::app::context_menus::OpenSub>>,
+    git: bool,
 ) -> Element<'a, Message> {
     let p = theme::palette(dark);
     // Only the lines in view (and a few around them) become widgets: a tree
@@ -681,7 +561,7 @@ fn project_tree<'a>(
             };
             let mut label = row![
                 Space::new().width(Length::Fixed(line.depth as f32 * 14.0)),
-                text(chevron).size(11).color(p.muted).width(14),
+                chevron_button(chevron, &path, line.entry.is_dir, dark),
                 if line.entry.is_dir {
                     crate::file_icons::folder(line.open, dark)
                 } else {
@@ -729,7 +609,7 @@ fn project_tree<'a>(
                 ));
             }
             let press = if line.entry.is_dir {
-                Message::ToggleProjectFolder(path.clone())
+                Message::TreeFolderClicked(path.clone())
             } else {
                 Message::TreeOpenFile(path.clone())
             };
@@ -751,120 +631,39 @@ fn project_tree<'a>(
             let is_dir = line.entry.is_dir;
             let root = line.root;
             let bookmarked = marked.contains(&path);
-            let hide_ignored = projects.hide_ignored;
+            let hide_ignored = git.then_some(projects.hide_ignored);
             let menu_path = path.clone();
             let plugin_menus = plugin_menus.clone();
-            let copy_menu = copy_menu.clone();
-            let opened = Message::CopySubmenu(None);
-            let with_menu = crate::submenu::context_menu(entry, opened, move || {
-                // Built when the menu opens, not for every line of every view.
-                let lbl = ProjectMenuLabels::new(bookmarked, hide_ignored);
-                let item = |label: String, msg: Message| -> Element<'static, Message> {
-                    button(text(label).size(13))
-                        .padding([7, 10])
-                        .width(Length::Fixed(196.0))
-                        .on_press(msg)
-                        .style(
-                            (theme::MenuItem {
-                                dark,
-                                radius: theme::R_SM,
-                                highlighted: false,
-                            })
-                            .style(),
-                        )
-                        .into()
-                };
-                let mut entries: Vec<Element<'static, Message>> = Vec::new();
-                if is_dir {
-                    entries.push(item(
-                        lbl.new_file.clone(),
-                        Message::NewProjectEntry(menu_path.clone(), false),
-                    ));
-                    entries.push(item(
-                        lbl.new_folder.clone(),
-                        Message::NewProjectEntry(menu_path.clone(), true),
-                    ));
-                    entries.push(item(
-                        lbl.find.clone(),
-                        Message::FindInFolder(menu_path.clone()),
-                    ));
-                    entries.push(item(
-                        lbl.replace.clone(),
-                        Message::ReplaceInFolder(menu_path.clone()),
-                    ));
-                    entries.push(item(lbl.refresh.clone(), Message::RefreshProjects));
-                    entries.push(item(
-                        lbl.terminal.clone(),
-                        Message::OpenTerminalAt(menu_path.clone()),
-                    ));
-                } else {
-                    entries.push(item(
-                        lbl.split_right.clone(),
-                        Message::SplitWith(menu_path.clone(), true),
-                    ));
-                    entries.push(item(
-                        lbl.split_down.clone(),
-                        Message::SplitWith(menu_path.clone(), false),
-                    ));
-                    entries.push(item(
-                        lbl.bookmark.clone(),
-                        Message::ToggleFileBookmark(menu_path.clone()),
-                    ));
-                }
-                let copy_at = entries.len();
-                entries.push(crate::app::copy_path::entry(dark, &menu_path, 196.0));
-                entries.push(item(
-                    lbl.reveal.clone(),
-                    Message::RevealInFileManager(menu_path.clone()),
-                ));
-                if !root {
-                    entries.push(item(
-                        lbl.rename.clone(),
-                        Message::RenameProjectEntry(menu_path.clone()),
-                    ));
-                    entries.push(item(
-                        lbl.duplicate.clone(),
-                        Message::DuplicateEntry(menu_path.clone()),
-                    ));
-                    entries.push(item(
-                        lbl.delete.clone(),
-                        if is_dir {
-                            Message::AskDeleteFolder(menu_path.clone())
-                        } else {
-                            Message::AskDeleteFile(menu_path.clone())
-                        },
-                    ));
-                }
-                if root {
-                    entries.push(item(lbl.hide_ignored.clone(), Message::ToggleHideIgnored));
-                    entries.push(item(
-                        lbl.remove.clone(),
-                        Message::RemoveProject(menu_path.clone()),
-                    ));
-                }
-                let kind = if is_dir {
-                    crate::plugins::Menu::Folder
-                } else {
-                    crate::plugins::Menu::File
-                };
-                for m in plugin_menus.iter().filter(|m| m.menu == kind) {
-                    entries.push(item(m.label.clone(), m.message(&menu_path)));
-                }
-                let entries = entries.into_iter().enumerate().map(|(i, entry)| {
-                    if i == copy_at {
-                        entry
+            let with_menu = crate::app::context_menus::on_right_click(
+                entry,
+                path.clone(),
+                context_sub.clone(),
+                dark,
+                move || {
+                    // Built when the menu opens, not for every line of
+                    // every view.
+                    let kind = if is_dir {
+                        crate::plugins::Menu::Folder
                     } else {
-                        crate::app::copy_path::other_entry(entry)
-                    }
-                });
-                crate::submenu::Menu {
-                    card: container(column(entries).spacing(1).padding(6))
-                        .style(theme::card(dark))
-                        .into(),
-                    entry: copy_at,
-                    submenu: crate::app::copy_path::submenu(dark, copy_menu.as_deref(), &menu_path),
-                }
-            });
+                        crate::plugins::Menu::File
+                    };
+                    let ours: Vec<(String, Message)> = plugin_menus
+                        .iter()
+                        .filter(|m| m.menu == kind)
+                        .map(|m| (m.label.clone(), m.message(&menu_path)))
+                        .collect();
+                    crate::app::context_menus::tree_entries(
+                        &crate::app::context_menus::TreeLine {
+                            path: &menu_path,
+                            is_dir,
+                            root,
+                            bookmarked,
+                            hide_ignored,
+                        },
+                        plugin_entries(&ours),
+                    )
+                },
+            );
             iced::widget::tooltip(
                 with_menu,
                 container(

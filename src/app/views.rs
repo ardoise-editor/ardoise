@@ -298,42 +298,6 @@ impl ArdoiseApp {
         )
     }
 
-    pub(super) fn view_goto_line_overlay(&self, dark: bool) -> Element<'_, Message> {
-        use crate::popin::{action, Action};
-        let field = text_input(t!("goto_line.placeholder").as_ref(), &self.goto_line_input)
-            .id(goto_line_id())
-            .on_input(Message::GotoLineInputChanged)
-            .on_submit(Message::GotoLineSubmit)
-            .padding([8, 10])
-            .size(14)
-            .style(se_theme::Field::new(dark).style());
-        crate::popin::card(
-            dark,
-            crate::popin::WIDTH_CARD,
-            crate::popin::Head::new("hash", t!("goto_line.title").to_string())
-                .sub(t!("goto_line.subtitle").to_string()),
-            Some(Message::CloseOverlay),
-            field.into(),
-            Some((
-                vec![],
-                vec![
-                    action(
-                        dark,
-                        t!("goto_line.cancel").to_string(),
-                        Some(Message::CloseOverlay),
-                        Action::Cancel,
-                    ),
-                    action(
-                        dark,
-                        t!("goto_line.go").to_string(),
-                        Some(Message::GotoLineSubmit),
-                        Action::Primary,
-                    ),
-                ],
-            )),
-        )
-    }
-
     /// The scratch files: a form to make one, then the list.
     pub(super) fn scratch_panel(&self, dark: bool) -> Element<'_, Message> {
         let p = se_theme::palette(dark);
@@ -850,7 +814,7 @@ impl ArdoiseApp {
             active_file: self
                 .current_file
                 .as_ref()
-                .filter(|p| !self.is_scratch(p) && !is_virtual(p))
+                .filter(|p| !is_virtual(p))
                 .map(|p| p.to_string_lossy().into_owned()),
             untitled_counter: self.untitled_counter,
             // The links of the copies of remote files are the plugin's now.
@@ -1203,12 +1167,26 @@ impl ArdoiseApp {
             .on_press(message)
             .style((se_theme::GhostButton { dark, active: true }).style())
         };
+        let new_entries = crate::menus::new_entries(
+            Some(&self.config.shortcuts.new_file),
+            Message::NewFile,
+            Message::NewFileOfKind,
+        );
         let card = container(
             column![
                 text(t!("empty.title").to_string())
                     .size(15)
                     .font(se_theme::UI_SEMIBOLD),
-                action(t!("empty.new_file").to_string(), Message::NewFile),
+                // The same choices as File › New.
+                crate::submenu::click_menu(
+                    action(t!("empty.new_file").to_string(), Message::ReadOnlyTyped),
+                    Message::ContextSub(None),
+                    move || crate::submenu::Menu {
+                        card: context_menus::plain(&new_entries.clone(), 240.0, dark),
+                        subs: Vec::new(),
+                        submenu: None,
+                    },
+                ),
                 action(t!("empty.open_file").to_string(), Message::OpenFile),
                 action(t!("menu.file_add_project").to_string(), Message::AddProject),
             ]
@@ -1298,76 +1276,15 @@ impl ArdoiseApp {
                     .on_press(Message::Sidebar(SidebarMessage::OpenFile(path.clone())))
                     .style(se_theme::tab(dark, active));
                 let menu_path = path.clone();
-                let labels = (
-                    t!("sidebar.close").to_string(),
-                    t!("menu.file_close_others").to_string(),
-                    t!("menu.file_close_all").to_string(),
-                    t!("sidebar.show_in_tree").to_string(),
-                    t!("tabs.keep").to_string(),
-                );
                 let in_project = self.projects.roots.iter().any(|r| path.starts_with(r));
-                let untitled = is_untitled(path);
-                let copy_menu = self.copy_menu.clone();
-                let opened = Message::CopySubmenu(None);
-                let with_menu = crate::submenu::context_menu(tab, opened, move || {
-                    let item = |label: String, msg: Option<Message>| -> Element<'static, Message> {
-                        let mut b = button(text(label).size(13))
-                            .padding([7, 10])
-                            .width(Length::Fixed(190.0))
-                            .style(
-                                (se_theme::MenuItem {
-                                    dark,
-                                    radius: se_theme::R_SM,
-                                    highlighted: false,
-                                })
-                                .style(),
-                            );
-                        if let Some(m) = msg {
-                            b = b.on_press(m);
-                        }
-                        b.into()
-                    };
-                    // Where "Copy the path" is among the entries.
-                    const COPY: usize = 4;
-                    let copy = if untitled {
-                        item(t!("sidebar.copy_path").to_string(), None)
-                    } else {
-                        copy_path::entry(dark, &menu_path, 190.0)
-                    };
-                    let entries = [
-                        item(
-                            labels.0.clone(),
-                            Some(Message::Sidebar(SidebarMessage::RemoveFile(
-                                menu_path.clone(),
-                            ))),
-                        ),
-                        item(
-                            labels.1.clone(),
-                            Some(Message::CloseTabs(Some(menu_path.clone()))),
-                        ),
-                        item(labels.2.clone(), Some(Message::CloseTabs(None))),
-                        item(
-                            labels.3.clone(),
-                            in_project.then(|| Message::ShowInProjects(menu_path.clone())),
-                        ),
-                        copy,
-                        item(labels.4.clone(), preview.then_some(Message::KeepTab)),
-                    ];
-                    let entries = entries.into_iter().enumerate().map(|(i, entry)| {
-                        if i == COPY {
-                            entry
-                        } else {
-                            copy_path::other_entry(entry)
-                        }
-                    });
-                    crate::submenu::Menu {
-                        card: container(column(entries).spacing(1).padding(6))
-                            .style(se_theme::card(dark))
-                            .into(),
-                        entry: COPY,
-                        submenu: copy_path::submenu(dark, copy_menu.as_deref(), &menu_path),
-                    }
-                });
+                let reopen = !self.closed_tabs.is_empty();
+                let with_menu = context_menus::on_right_click(
+                    tab,
+                    path.clone(),
+                    self.context_menu_sub.clone(),
+                    dark,
+                    move || context_menus::tab_entries(&menu_path, in_project, preview, reopen),
+                );
                 // The open tab has the editor's color, over the bar's bottom
                 // hairline: it joins the editor. A hairline splits the tabs.
                 let framed = container(with_menu)

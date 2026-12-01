@@ -58,7 +58,7 @@ pub fn modal<'a, Message: Clone + 'a>(
     dark: bool,
     top: bool,
 ) -> Element<'a, Message> {
-    let content = opaque(content.into());
+    let content = opaque(container(content).id(modal_layer()));
     let backdrop = container(content)
         .width(Length::Fill)
         .height(Length::Fill)
@@ -76,6 +76,11 @@ pub fn modal<'a, Message: Clone + 'a>(
     stack![underlay.into(), opaque(backdrop)].into()
 }
 
+/// What names the content of a window over the editor, for Tab to stay in it.
+pub fn modal_layer() -> iced::widget::Id {
+    iced::widget::Id::new("modal-layer")
+}
+
 /// `content` over `underlay` on a dimmed backdrop, at `(x, y)` from the
 /// top left of the window; a click on the backdrop outside of it sends
 /// `on_blur`. Only the content takes the clicks it covers.
@@ -86,7 +91,7 @@ pub fn modal_at<'a, Message: Clone + 'a>(
     on_blur: Message,
     dark: bool,
 ) -> Element<'a, Message> {
-    let placed = container(opaque(content.into()))
+    let placed = container(opaque(container(content).id(modal_layer())))
         .padding(iced::Padding {
             top: at.1.max(0.0),
             left: at.0.max(0.0),

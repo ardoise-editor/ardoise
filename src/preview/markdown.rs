@@ -18,6 +18,7 @@ use iced::{
     Color, Element, Event, Font, Length, Rectangle, Size, Task, Theme, Vector,
 };
 
+use super::images::{Picture, Pictures};
 use crate::app::Message;
 use crate::theme;
 
@@ -30,6 +31,8 @@ pub enum Style {
     BoldItalic,
     Code,
     Link,
+    /// A picture: the text is what stands for it, `href` its address.
+    Image,
 }
 
 /// A run of text sharing one inline style.
@@ -40,6 +43,8 @@ pub struct Span {
     /// The `(url)` half of a `[label](url)` link; `None` for every other
     /// style.
     pub href: Option<String>,
+    /// Where a click on a picture goes.
+    pub target: Option<String>,
 }
 
 impl Span {
@@ -48,6 +53,7 @@ impl Span {
             text: text.into(),
             style,
             href: None,
+            target: None,
         }
     }
 
@@ -56,6 +62,16 @@ impl Span {
             text: text.into(),
             style: Style::Link,
             href: Some(href.into()),
+            target: None,
+        }
+    }
+
+    fn image(text: impl Into<String>, address: impl Into<String>, target: Option<String>) -> Self {
+        Self {
+            text: text.into(),
+            style: Style::Image,
+            href: Some(address.into()),
+            target,
         }
     }
 }
@@ -449,10 +465,25 @@ pub fn parse_inline(src: &str) -> Vec<Span> {
             '[' | '!' => {
                 let open = if c == '!' { i + 1 } else { i };
                 let is_link = chars.get(open) == Some(&'[');
-                match is_link.then(|| link(&chars, open, &mut misses)).flatten() {
-                    Some((label, href, end)) => {
+                let found = if c == '[' {
+                    linked_image(&chars, i, &mut misses)
+                } else {
+                    None
+                };
+                let found = found.or_else(|| {
+                    let (label, href, end) =
+                        is_link.then(|| link(&chars, open, &mut misses)).flatten()?;
+                    let span = if c == '!' {
+                        Span::image(label, address(&href), None)
+                    } else {
+                        Span::link(label, address(&href))
+                    };
+                    Some((span, end))
+                });
+                match found {
+                    Some((span, end)) => {
                         push_plain(&mut spans, &mut buf);
-                        spans.push(Span::link(label, href));
+                        spans.push(span);
                         i = end;
                     }
                     None => {
@@ -526,6 +557,36 @@ fn link(chars: &[char], start: usize, misses: &mut Misses) -> Option<(String, St
     ))
 }
 
+/// `[![alt](picture)](target)`: a picture that is a link, starting at the
+/// first `[`.
+fn linked_image(chars: &[char], start: usize, misses: &mut Misses) -> Option<(Span, usize)> {
+    if chars.get(start + 1..start + 3) != Some(&['!', '[']) {
+        return None;
+    }
+    let (alt, picture, end) = link(chars, start + 2, misses)?;
+    if chars.get(end..end + 2) != Some(&[']', '(']) {
+        return None;
+    }
+    let close = find_cached(chars, end + 2, ")", misses)?;
+    let target = address(&collect(chars, end + 2, close));
+    Some((Span::image(alt, address(&picture), Some(target)), close + 1))
+}
+
+/// The address between the parentheses, without the title that may follow
+/// it nor the `<>` that may hold it.
+fn address(inside: &str) -> String {
+    let inside = inside.trim();
+    if let Some((held, _)) = inside.strip_prefix('<').and_then(|r| r.split_once('>')) {
+        return held.to_string();
+    }
+    match inside.split_once([' ', '\t']) {
+        Some((address, title)) if title.trim_start().starts_with(['"', '\'']) => {
+            address.to_string()
+        }
+        _ => inside.to_string(),
+    }
+}
+
 /// `find`, remembering a failure: no occurrence after `from` means none
 /// after any later position either.
 fn find_cached(chars: &[char], from: usize, needle: &str, misses: &mut Misses) -> Option<usize> {
@@ -590,7 +651,7 @@ fn slugify(text: &str) -> String {
 }
 
 /// An anchor as written in a link: `%C3%A9` is `é`.
-fn percent_decode(text: &str) -> String {
+pub(super) fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -636,6 +697,34 @@ fn assign_slugs(blocks: &[Block]) -> Vec<Option<String>> {
             Some(slug)
         })
         .collect()
+}
+
+/// The addresses of the pictures of a document, each once.
+pub fn picture_addresses(blocks: &[Block]) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    let mut add = |spans: &[Span]| {
+        for span in spans.iter().filter(|s| s.style == Style::Image) {
+            if let Some(address) = &span.href {
+                if !found.contains(address) && found.len() < super::images::MAX_PICTURES {
+                    found.push(address.clone());
+                }
+            }
+        }
+    };
+    for block in blocks {
+        match block {
+            Block::Heading { spans, .. }
+            | Block::ListItem { spans, .. }
+            | Block::Paragraph(spans)
+            | Block::Quote(spans) => add(spans),
+            Block::Table { header, rows, .. } => header
+                .iter()
+                .chain(rows.iter().flatten())
+                .for_each(|c| add(c)),
+            Block::Code(_) | Block::Rule => {}
+        }
+    }
+    found
 }
 
 /// Stable id of the preview's own scrollable, so a link click can scroll it.
@@ -740,12 +829,12 @@ fn bold_italic_font() -> Font {
 }
 
 /// The rendered document, scrollable.
-pub fn view(blocks: &[Block], dark: bool) -> Element<'static, Message> {
+pub fn view(blocks: &[Block], dark: bool, pictures: &Pictures) -> Element<'static, Message> {
     let slugs = assign_slugs(blocks);
     let body: Vec<Element<'static, Message>> = blocks
         .iter()
         .zip(slugs.iter())
-        .map(|(b, slug)| block_view(b, dark, slug.as_deref()))
+        .map(|(b, slug)| drawn_block(b, dark, slug.as_deref(), pictures))
         .collect();
 
     scrollable(
@@ -765,6 +854,15 @@ pub(crate) fn block_view(
     dark: bool,
     slug: Option<&str>,
 ) -> Element<'static, Message> {
+    drawn_block(block, dark, slug, &Pictures::new())
+}
+
+fn drawn_block(
+    block: &Block,
+    dark: bool,
+    slug: Option<&str>,
+    pictures: &Pictures,
+) -> Element<'static, Message> {
     let p = theme::palette(dark);
     match block {
         Block::Heading { level, spans } => {
@@ -774,18 +872,26 @@ pub(crate) fn block_view(
                 p.text,
                 dark,
                 heading_font(*level),
+                pictures,
             );
             match slug {
                 Some(slug) => container(heading).id(anchor_id(slug)).into(),
                 None => heading,
             }
         }
-        Block::Paragraph(spans) => spans_view(spans, BODY_SIZE, p.text, dark, theme::UI),
-        Block::Quote(spans) => container(spans_view(spans, BODY_SIZE, p.text, dark, theme::UI))
-            .width(Length::Fill)
-            .padding([10, 14])
-            .style(theme::quote_block(dark))
-            .into(),
+        Block::Paragraph(spans) => spans_view(spans, BODY_SIZE, p.text, dark, theme::UI, pictures),
+        Block::Quote(spans) => container(spans_view(
+            spans,
+            BODY_SIZE,
+            p.text,
+            dark,
+            theme::UI,
+            pictures,
+        ))
+        .width(Length::Fill)
+        .padding([10, 14])
+        .style(theme::quote_block(dark))
+        .into(),
         Block::ListItem {
             depth,
             marker,
@@ -811,7 +917,7 @@ pub(crate) fn block_view(
                 Space::new().width(Length::Fixed(*depth as f32 * 18.0)),
                 marker,
                 Space::new().width(Length::Fixed(10.0)),
-                spans_view(spans, BODY_SIZE, p.text, dark, theme::UI),
+                spans_view(spans, BODY_SIZE, p.text, dark, theme::UI, pictures),
             ]
             .into()
         }
@@ -834,7 +940,7 @@ pub(crate) fn block_view(
             alignments,
             header,
             rows,
-        } => table_view(alignments, header, rows, dark),
+        } => table_view(alignments, header, rows, dark, pictures),
     }
 }
 
@@ -847,18 +953,21 @@ fn table_view(
     header: &[Vec<Span>],
     rows: &[Vec<Vec<Span>>],
     dark: bool,
+    pictures: &Pictures,
 ) -> Element<'static, Message> {
     let p = theme::palette(dark);
     let columns = header
         .len()
         .max(rows.iter().map(Vec::len).max().unwrap_or(0));
 
-    let cell = move |spans: &[Span], is_header: bool| -> Element<'static, Message> {
-        let font = if is_header { bold_font() } else { theme::UI };
-        container(spans_view(spans, BODY_SIZE, p.text, dark, font))
-            .padding([6, 10])
-            .into()
-    };
+    let pictures = std::sync::Arc::new(pictures.clone());
+    let cell =
+        move |spans: &[Span], is_header: bool, pictures: &Pictures| -> Element<'static, Message> {
+            let font = if is_header { bold_font() } else { theme::UI };
+            container(spans_view(spans, BODY_SIZE, p.text, dark, font, pictures))
+                .padding([6, 10])
+                .into()
+        };
 
     // The body rows are looked up by index; the data is shared by every
     // column's cell builder.
@@ -871,9 +980,11 @@ fn table_view(
             .copied()
             .map(Into::into)
             .unwrap_or(iced::alignment::Horizontal::Left);
-        iced::widget::table::column(cell(header_spans, true), move |row: usize| {
+        let pictures = std::sync::Arc::clone(&pictures);
+        let head = cell(header_spans, true, &pictures);
+        iced::widget::table::column(head, move |row: usize| {
             let spans = body[row].get(col).map(Vec::as_slice).unwrap_or(&[]);
-            cell(spans, false)
+            cell(spans, false, &pictures)
         })
         .align_x(align)
     });
@@ -1044,6 +1155,7 @@ fn spans_view(
     color: Color,
     dark: bool,
     base_font: Font,
+    pictures: &Pictures,
 ) -> Element<'static, Message> {
     let accent = theme::accent_color(dark);
     let mut clusters: Vec<Element<'static, Message>> = Vec::new();
@@ -1052,6 +1164,28 @@ fn spans_view(
     for span in spans {
         if span.text.starts_with(char::is_whitespace) && !cluster.is_empty() {
             clusters.push(row(std::mem::take(&mut cluster)).into());
+        }
+        if span.style == Style::Image {
+            let address = span.href.clone().unwrap_or_default();
+            let picture: Element<'static, Message> = match pictures.get(&address) {
+                // As large as it is, or as the room there is.
+                Some(Some(Picture::Pixels(handle))) => iced::widget::image(handle.clone()).into(),
+                Some(Some(Picture::Vector(handle))) => iced::widget::svg(handle.clone())
+                    .width(Length::Shrink)
+                    .height(Length::Shrink)
+                    .into(),
+                // Not read (yet): what the document says in its place.
+                _ => text(format!("[{}]", span.text))
+                    .size(size)
+                    .shaping(iced::widget::text::Shaping::Advanced)
+                    .color(theme::muted_text(dark))
+                    .into(),
+            };
+            cluster.push(match &span.target {
+                Some(target) => clickable(picture, target),
+                None => picture,
+            });
+            continue;
         }
         for (i, word) in span.text.split_whitespace().enumerate() {
             if i > 0 && !cluster.is_empty() {
@@ -1069,16 +1203,12 @@ fn spans_view(
                 Style::Italic => widget.font(italic_font()).color(color),
                 Style::BoldItalic => widget.font(bold_italic_font()).color(color),
                 Style::Code => widget.font(theme::MONO).size(size - 1.5).color(color),
-                Style::Link => widget.font(base_font).color(accent),
+                // A picture is drawn above.
+                Style::Link | Style::Image => widget.font(base_font).color(accent),
             };
-            // Only in-document anchors (`#slug`) are wired up to jump
-            // anywhere; an external link stays styled but inert.
             let element: Element<'static, Message> = match &span.href {
-                Some(href) if href.starts_with('#') => mouse_area(widget)
-                    .interaction(mouse::Interaction::Pointer)
-                    .on_press(Message::MarkdownLinkClicked(href.clone()))
-                    .into(),
-                _ => widget.into(),
+                Some(href) => clickable(widget.into(), href),
+                None => widget.into(),
             };
             cluster.push(element);
         }
@@ -1093,6 +1223,14 @@ fn spans_view(
     iced_aw::Wrap::with_elements(clusters)
         .spacing(size * 0.28)
         .line_spacing(5.0)
+        .into()
+}
+
+/// What goes to `href` at a click.
+fn clickable(content: Element<'static, Message>, href: &str) -> Element<'static, Message> {
+    mouse_area(content)
+        .interaction(mouse::Interaction::Pointer)
+        .on_press(Message::MarkdownLinkClicked(href.to_string()))
         .into()
 }
 
@@ -1261,9 +1399,23 @@ mod tests {
                 Span::new("see ", Style::Plain),
                 Span::link("docs", "http://x"),
                 Span::new(" and ", Style::Plain),
-                Span::link("pic", "y.png"),
+                Span::image("pic", "y.png", None),
             ]
         );
+    }
+
+    #[test]
+    fn a_picture_may_be_a_link_and_an_address_loses_its_title() {
+        assert_eq!(
+            parse_inline("[![CI](https://x/b.svg)](https://x/ci \"build\") [a](<my file.md>)"),
+            vec![
+                Span::image("CI", "https://x/b.svg", Some("https://x/ci".into())),
+                Span::new(" ", Style::Plain),
+                Span::link("a", "my file.md"),
+            ]
+        );
+        let blocks = parse("![a](a.png)\n\n| ![a](a.png) |\n|---|\n| ![b](b.png) |\n");
+        assert_eq!(picture_addresses(&blocks), ["a.png", "b.png"]);
     }
 
     #[test]

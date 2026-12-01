@@ -232,14 +232,23 @@ pub fn set_aside(path: &Path) -> Option<PathBuf> {
     std::fs::rename(path, &aside).ok().map(|()| aside)
 }
 
-/// Removes a file or a folder by sending it to the system trash; when there
-/// is no trash (a headless box, another volume), it is deleted for good.
-pub fn trash_or_remove(path: &Path) -> std::io::Result<()> {
-    // Unit tests delete for good: they must not fill the developer's trash.
-    if !cfg!(test) && trash::delete(path).is_ok() {
+/// Sends a file or a folder to the system trash. When it can't be (a
+/// headless box, a volume without one), nothing is removed: deleting for good
+/// is asked again (`remove_for_good`). What is not there is gone already.
+pub fn move_to_trash(path: &Path) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(path).is_err() {
         return Ok(());
     }
-    if path.is_dir() {
+    // Unit tests delete for good: they must not fill the developer's trash.
+    if cfg!(test) {
+        return remove_for_good(path);
+    }
+    trash::delete(path).map_err(std::io::Error::other)
+}
+
+pub fn remove_for_good(path: &Path) -> std::io::Result<()> {
+    // A link to a folder goes as a link: what it points to stays.
+    if std::fs::symlink_metadata(path)?.is_dir() {
         std::fs::remove_dir_all(path)
     } else {
         std::fs::remove_file(path)

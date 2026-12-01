@@ -1,8 +1,8 @@
 [package]
 name = "ardoise"
-version = "2.14.0"
+version = "2.15.0"
 edition = "2021"
-rust-version = "1.90"
+rust-version = "1.92"
 description = "A fast, stable, cross-platform text editor"
 license = "MIT"
 repository = "https://github.com/ardoise-editor/ardoise"
@@ -15,7 +15,7 @@ name = "ardoise"
 path = "src/main.rs"
 
 [dependencies]
-iced = { version = "0.14", features = ["advanced", "tokio", "lazy", "selector", "canvas", "svg"] }
+iced = { version = "0.14", features = ["advanced", "tokio", "lazy", "selector", "canvas", "svg", "image-without-codecs"] }
 iced_aw = { version = "0.14", default-features = false, features = ["context_menu", "wrap"] }
 iced_fonts = { version = "0.3", features = ["nerd", "lucide"] }
 syntect = { version = "5", default-features = false, features = ["default-syntaxes", "regex-onig"] }
@@ -23,20 +23,20 @@ two-face = { version = "0.5", default-features = false, features = ["syntect-oni
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
-rfd = "0.14"
-dirs = "5"
-rust-i18n = "3"
-image = { version = "0.25", default-features = false, features = ["png"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "rustls-tls-native-roots", "multipart", "gzip", "brotli", "deflate"] }
+rfd = "0.18"
+dirs = "7"
+rust-i18n = "4"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "multipart", "gzip", "brotli", "deflate"] }
 tokio = { version = "1", features = ["rt", "process", "io-util", "time", "sync", "fs", "macros"] }
-sha2 = "0.10"
-ed25519-dalek = { version = "2", default-features = false }
+sha2 = "0.11"
+ed25519-dalek = { version = "3", default-features = false }
 tempfile = "3"
 similar = "3.2.1"
 unicode-segmentation = "1"
 unicode-width = "0.2"
 trash = "5.3.0"
-notify = "8"
+notify = "9"
 # The protocol and manifest of the plugins (the editor needs only the types).
 ardoise-plugin = { git = "https://github.com/ardoise-editor/plugin-sdk", tag = "v0.17.0", default-features = false }
 # The archives the plugins are published as.
@@ -45,7 +45,14 @@ flate2 = "1"
 
 # The system menu bar on macOS (File, Edit, View and Help up there).
 [target.'cfg(target_os = "macos")'.dependencies]
-muda = { version = "0.20", default-features = false }
+muda = { version = "0.22", default-features = false }
+
+# Files dropped on the window and copied for the file manager under Wayland
+# (`native_files`), on the same versions as the window's clipboard.
+[target.'cfg(target_os = "linux")'.dependencies]
+smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop"] }
+wayland-backend = { version = "0.3", default-features = false, features = ["client_system"] }
+raw-window-handle = "0.6"
 
 [target.'cfg(unix)'.dependencies]
 # A plugin dies with the editor (`PR_SET_PDEATHSIG`, Linux), and a stopped

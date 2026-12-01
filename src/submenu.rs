@@ -17,11 +17,11 @@ const GAP: f32 = 4.0;
 pub struct Menu<'a> {
     /// A card holding a column of entries.
     pub card: Element<'a, Message>,
-    /// The entry of that column the submenu belongs to: a click on it keeps
+    /// The entries of that column that open a submenu: a click on one keeps
     /// the menu open.
-    pub entry: usize,
-    /// The submenu, while it is open.
-    pub submenu: Option<Element<'a, Message>>,
+    pub subs: Vec<usize>,
+    /// The submenu open and the entry it belongs to.
+    pub submenu: Option<(usize, Element<'a, Message>)>,
 }
 
 /// `base` with a right-click menu; `opened` is sent each time it opens.
@@ -35,7 +35,31 @@ pub fn context_menu<'a>(
         opened,
         build: Box::new(menu),
         menu: None,
+        opens_on: Opens::RightPress,
     })
+}
+
+/// `base`, which a click opens `menu` from, as a button with a list does.
+pub fn click_menu<'a>(
+    base: impl Into<Element<'a, Message>>,
+    opened: Message,
+    menu: impl Fn() -> Menu<'a> + 'a,
+) -> Element<'a, Message> {
+    Element::new(ContextMenu {
+        base: base.into(),
+        opened,
+        build: Box::new(menu),
+        menu: None,
+        opens_on: Opens::Click,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Opens {
+    RightPress,
+    /// On the release: the menu would take that of the press that opened it
+    /// for a click of its own.
+    Click,
 }
 
 struct ContextMenu<'a> {
@@ -43,6 +67,7 @@ struct ContextMenu<'a> {
     opened: Message,
     build: Box<dyn Fn() -> Menu<'a> + 'a>,
     menu: Option<Menu<'a>>,
+    opens_on: Opens,
 }
 
 #[derive(Default)]
@@ -133,11 +158,17 @@ impl Widget<Message, iced::Theme, iced::Renderer> for ContextMenu<'_> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        if matches!(
-            event,
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right))
-        ) && cursor.is_over(layout.bounds())
-        {
+        let asked = match self.opens_on {
+            Opens::RightPress => matches!(
+                event,
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right))
+            ),
+            Opens::Click => matches!(
+                event,
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+            ),
+        };
+        if asked && cursor.is_over(layout.bounds()) {
             let state: &mut State = tree.state.downcast_mut();
             state.at = match state.at {
                 Some(_) => None,
@@ -221,7 +252,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for ContextMenu<'_> {
         let (_, trees) = tree.children.split_at_mut(1);
         let (card_tree, submenu_tree) = trees.split_at_mut(1);
         card_tree[0].diff(&menu.card);
-        if let Some(submenu) = &menu.submenu {
+        if let Some((_, submenu)) = &menu.submenu {
             submenu_tree[0].diff(submenu);
         }
         Some(overlay::Element::new(Box::new(Open {
@@ -244,10 +275,17 @@ struct Open<'a, 'b> {
 }
 
 impl Open<'_, '_> {
-    /// Where the entry of the submenu is in the card laid out as `card`.
-    fn entry_bounds(&self, card: Layout<'_>) -> Option<Rectangle> {
-        let column = card.children().next()?;
-        column.children().nth(self.menu.entry).map(|e| e.bounds())
+    /// Whether the pointer is on an entry that opens a submenu, in the card
+    /// laid out as `card`.
+    fn on_a_sub(&self, card: Layout<'_>, cursor: mouse::Cursor) -> bool {
+        let Some(column) = card.children().next() else {
+            return false;
+        };
+        self.menu
+            .subs
+            .iter()
+            .filter_map(|&row| column.children().nth(row))
+            .any(|row| cursor.is_over(row.bounds()))
     }
 }
 
@@ -259,7 +297,8 @@ impl overlay::Overlay<Message, iced::Theme, iced::Renderer> for Open<'_, '_> {
             .card
             .as_widget_mut()
             .layout(self.card_tree, renderer, &limits);
-        let mut submenu = self.menu.submenu.as_mut().map(|submenu| {
+        let entry = self.menu.submenu.as_ref().map(|(row, _)| *row);
+        let mut submenu = self.menu.submenu.as_mut().map(|(_, submenu)| {
             submenu
                 .as_widget_mut()
                 .layout(self.submenu_tree, renderer, &limits)
@@ -267,7 +306,7 @@ impl overlay::Overlay<Message, iced::Theme, iced::Renderer> for Open<'_, '_> {
         // The submenu's first entry level with the one it comes from: its
         // card has the same margin above as the menu's.
         let level = card.children().first().map_or(0.0, |column| {
-            let row = column.children().get(self.menu.entry);
+            let row = entry.and_then(|row| column.children().get(row));
             row.map_or(0.0, |row| row.bounds().y)
         });
         let size = submenu.as_ref().map_or(Size::ZERO, |s| s.size());
@@ -313,8 +352,7 @@ impl overlay::Overlay<Message, iced::Theme, iced::Renderer> for Open<'_, '_> {
                 let on_entry = layout
                     .children()
                     .next()
-                    .and_then(|card| self.entry_bounds(card))
-                    .is_some_and(|bounds| cursor.is_over(bounds));
+                    .is_some_and(|card| self.on_a_sub(card, cursor));
                 (close, capture) = (!on_entry, true);
             }
             Event::Window(window::Event::Resized { .. }) => {
@@ -337,7 +375,8 @@ impl overlay::Overlay<Message, iced::Theme, iced::Renderer> for Open<'_, '_> {
                     &viewport,
                 );
             }
-            if let (Some(submenu), Some(place)) = (self.menu.submenu.as_mut(), children.next()) {
+            if let (Some((_, submenu)), Some(place)) = (self.menu.submenu.as_mut(), children.next())
+            {
                 submenu.as_widget_mut().update(
                     self.submenu_tree,
                     event,
@@ -380,7 +419,7 @@ impl overlay::Overlay<Message, iced::Theme, iced::Renderer> for Open<'_, '_> {
                 &viewport,
             );
         }
-        if let (Some(submenu), Some(place)) = (self.menu.submenu.as_ref(), children.next()) {
+        if let (Some((_, submenu)), Some(place)) = (self.menu.submenu.as_ref(), children.next()) {
             submenu.as_widget().draw(
                 self.submenu_tree,
                 renderer,
@@ -400,7 +439,11 @@ impl overlay::Overlay<Message, iced::Theme, iced::Renderer> for Open<'_, '_> {
         renderer: &iced::Renderer,
     ) -> mouse::Interaction {
         let viewport = layout.bounds();
-        let submenu = self.menu.submenu.as_ref().map(|s| (s, &*self.submenu_tree));
+        let submenu = self
+            .menu
+            .submenu
+            .as_ref()
+            .map(|(_, s)| (s, &*self.submenu_tree));
         let widgets = std::iter::once((&self.menu.card, &*self.card_tree)).chain(submenu);
         for ((widget, tree), place) in widgets.zip(layout.children()) {
             if cursor.is_over(place.bounds()) {

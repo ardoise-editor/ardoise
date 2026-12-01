@@ -79,6 +79,17 @@ fn git_says(dir: &Path, args: &[&str]) -> Option<String> {
     (output.status.success() && !said.is_empty()).then_some(said)
 }
 
+/// The page of `path` on the host its repository is fetched from, on the
+/// branch checked out (or the commit when none is).
+pub(super) fn repository_page(path: &Path) -> Option<(&'static str, String)> {
+    let repository = path.ancestors().find(|dir| dir.join(".git").exists())?;
+    let relative = from_root(path, repository)?;
+    let remote = git_says(repository, &["remote", "get-url", "origin"])?;
+    let revision = git_says(repository, &["symbolic-ref", "--short", "-q", "HEAD"])
+        .or_else(|| git_says(repository, &["rev-parse", "HEAD"]))?;
+    web_url(&remote, &revision, &relative, path.is_dir())
+}
+
 /// `path` from `root`, with `/` between the names; `None` for the root.
 fn from_root(path: &Path, root: &Path) -> Option<String> {
     let names: Vec<_> = path
@@ -90,7 +101,8 @@ fn from_root(path: &Path, root: &Path) -> Option<String> {
     (!names.is_empty()).then(|| names.join("/"))
 }
 
-/// The ways to name `path`; `projects` are the roots of the open ones.
+/// The ways to name `path` that need no program; `projects` are the roots
+/// of the open ones. The address of its page comes apart (`page_entry`).
 fn choices(path: &Path, projects: &[PathBuf]) -> Vec<CopyChoice> {
     let mut out = Vec::new();
     let mut add = |label: String, value: String| out.push(CopyChoice { label, value });
@@ -117,27 +129,8 @@ fn choices(path: &Path, projects: &[PathBuf]) -> Vec<CopyChoice> {
     let Some(relative) = from_root(path, repository) else {
         return out;
     };
-    add(
-        t!("copy_path.from_repository").to_string(),
-        relative.clone(),
-    );
-    // The branch, or the commit when none is checked out.
-    let url = git_says(repository, &["remote", "get-url", "origin"]).and_then(|remote| {
-        let revision = git_says(repository, &["symbolic-ref", "--short", "-q", "HEAD"])
-            .or_else(|| git_says(repository, &["rev-parse", "HEAD"]))?;
-        web_url(&remote, &revision, &relative, path.is_dir())
-    });
-    if let Some((host, url)) = url {
-        add(t!("copy_path.url", host = host).to_string(), url);
-    }
+    add(t!("copy_path.from_repository").to_string(), relative);
     out
-}
-
-/// The ways to name the file or folder whose submenu is open.
-#[derive(Debug)]
-pub struct CopyMenu {
-    path: PathBuf,
-    choices: Vec<CopyChoice>,
 }
 
 /// Characters of a value shown in the submenu: its end tells the most.
@@ -152,99 +145,31 @@ fn shortened(value: &str) -> String {
     format!("…{end}")
 }
 
-fn style(
-    dark: bool,
-) -> impl Fn(&iced::Theme, iced::widget::button::Status) -> iced::widget::button::Style {
-    (se_theme::MenuItem {
-        dark,
-        radius: se_theme::R_SM,
-        highlighted: false,
+/// The submenu: each way to name `path`, its value beside it.
+pub(super) fn entries(path: &Path, projects: &[PathBuf]) -> Vec<crate::menus::Entry> {
+    choices(path, projects).into_iter().map(row).collect()
+}
+
+/// The row of the address of its page on a host.
+pub(super) fn page_entry((host, value): (&'static str, String)) -> crate::menus::Entry {
+    row(CopyChoice {
+        label: t!("copy_path.url", host = host).to_string(),
+        value,
     })
-    .style()
 }
 
-/// The entry of a context menu that opens the submenu, pointed at or clicked.
-pub fn entry(dark: bool, path: &Path, width: f32) -> Element<'static, Message> {
-    let open = Message::CopySubmenu(Some(path.to_path_buf()));
-    let line = iced::widget::row![
-        iced::widget::text(t!("sidebar.copy_path").to_string()).size(13),
-        iced::widget::Space::new().width(iced::Length::Fill),
-        iced::widget::text("›").size(13),
-    ];
-    iced::widget::mouse_area(
-        iced::widget::button(line)
-            .width(iced::Length::Fixed(width))
-            .padding([7, 10])
-            .on_press(open.clone())
-            .style(style(dark)),
-    )
-    .on_enter(open)
-    .into()
-}
-
-/// Another entry of that menu: pointing at it folds the submenu away.
-pub fn other_entry<'a>(entry: Element<'a, Message>) -> Element<'a, Message> {
-    iced::widget::mouse_area(entry)
-        .on_enter(Message::CopySubmenu(None))
-        .into()
-}
-
-/// The submenu of `path`, when it is the one open.
-pub fn submenu(
-    dark: bool,
-    open: Option<&CopyMenu>,
-    path: &Path,
-) -> Option<Element<'static, Message>> {
-    use iced::widget::text::{Shaping, Wrapping};
-    let open = open.filter(|menu| menu.path == path)?;
-    let muted = se_theme::palette(dark).muted;
-    let rows = open.choices.iter().map(|choice| {
-        let line = iced::widget::row![
-            iced::widget::text(choice.label.clone())
-                .size(13)
-                .wrapping(Wrapping::None),
-            iced::widget::Space::new().width(iced::Length::Fill),
-            iced::widget::text(shortened(&choice.value))
-                .size(11.5)
-                .color(muted)
-                .wrapping(Wrapping::None)
-                .shaping(Shaping::Advanced),
-        ]
-        .spacing(16)
-        .align_y(iced::Alignment::Center);
-        iced::widget::button(line)
-            .width(iced::Length::Fill)
-            .padding([7, 10])
-            .on_press(Message::CopyChosen(choice.value.clone()))
-            .style(style(dark))
-            .into()
-    });
-    Some(
-        iced::widget::container(iced::widget::column(rows).spacing(1).padding(6))
-            .width(iced::Length::Fixed(540.0))
-            .style(se_theme::card(dark))
-            .into(),
+fn row(choice: CopyChoice) -> crate::menus::Entry {
+    context_menus::keyed(
+        true,
+        choice.label,
+        shortened(&choice.value),
+        Message::CopyChosen(choice.value),
     )
 }
 
 impl ArdoiseApp {
-    /// Opens the submenu of `path`, or folds it away. The values are worked
-    /// out here, once: Git is asked for some of them.
-    pub(super) fn copy_submenu(&mut self, path: Option<PathBuf>) {
-        let shown = self.copy_menu.as_ref().map(|menu| &menu.path);
-        if shown == path.as_ref() {
-            return;
-        }
-        self.copy_menu = path.map(|path| {
-            std::sync::Arc::new(CopyMenu {
-                choices: choices(&path, &self.projects.roots),
-                path,
-            })
-        });
-    }
-
     pub(super) fn copy_choice(&mut self, value: String) -> Task<Message> {
-        self.copy_menu = None;
+        self.context_menu_sub = None;
         self.set_status(t!("copy_path.copied", text = value.as_str()), false);
         iced::clipboard::write(value)
     }
@@ -329,34 +254,20 @@ mod tests {
         ];
         assert_eq!(values(&choices(&file, &projects)), local);
         git(&["remote", "add", "origin", "git@github.com:me/app.git"]);
-        assert_eq!(
-            values(&choices(&file, &projects)).last().copied(),
-            Some("https://github.com/me/app/blob/main/web/src/page.jsx")
-        );
+        // Its page is not asked for while the list is made: it comes after.
+        assert_eq!(values(&choices(&file, &projects)), local);
+        let mut app = ArdoiseApp::blank(Config::default());
+        let _ = app.update(Message::ContextSub(Some((
+            crate::menus::SubMenu::CopyPath,
+            file.clone(),
+        ))));
+        assert!(app.context_sub_entries().iter().any(|e| matches!(
+            e,
+            crate::menus::Entry::Item { message: Message::CopyChosen(url), .. }
+                if url == "https://github.com/me/app/blob/main/web/src/page.jsx"
+        )));
         // The root of a project has no path from itself.
         assert_eq!(values(&choices(&project, &projects))[2], "web");
-    }
-
-    #[test]
-    fn the_submenu_lists_the_ways_and_a_choice_is_copied() {
-        let mut app = ArdoiseApp::blank(Config::default());
-        let path = PathBuf::from("/tmp/notes.md");
-        let _ = app.update(Message::CopySubmenu(Some(path.clone())));
-        let open = app.copy_menu.clone().unwrap();
-        assert_eq!(open.choices[1].value, "notes.md");
-        assert!(submenu(true, Some(&open), &path).is_some());
-        // The menu of another line shows none of it.
-        assert!(submenu(true, Some(&open), Path::new("/tmp/other")).is_none());
-        // Pointed at again, nothing is worked out a second time.
-        let _ = app.update(Message::CopySubmenu(Some(path)));
-        assert!(std::sync::Arc::ptr_eq(
-            &open,
-            app.copy_menu.as_ref().unwrap()
-        ));
-        let _ = app.update(Message::CopySubmenu(None));
-        assert!(app.copy_menu.is_none());
-        let _ = app.update(Message::CopyChosen("notes.md".into()));
-        assert!(!app.status_is_error);
     }
 
     #[test]

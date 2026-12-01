@@ -80,10 +80,11 @@ fn move_path(from: &Path, to: &Path) -> std::io::Result<()> {
 /// `copy_all`, and what was made of the copy is removed if it fails (a full
 /// disk, a right missing): half a folder is not left behind. `to` is a name
 /// that did not exist.
-fn copy_cleanly(from: &Path, to: &Path) -> Result<(), String> {
+pub(super) fn copy_cleanly(from: &Path, to: &Path) -> Result<(), String> {
     // Never touch what was there already.
     if std::fs::symlink_metadata(to).is_ok() {
-        return Err(format!("{}: already exists", to.display()));
+        let name = to.display().to_string();
+        return Err(t!("projects.exists", name = name.as_str()).to_string());
     }
     copy_all(from, to).map_err(|e| {
         let _ = match std::fs::symlink_metadata(to) {
@@ -114,6 +115,8 @@ fn copy_link(from: &Path, to: &Path) -> std::io::Result<()> {
 pub struct NameDialog {
     pub purpose: NameFor,
     pub input: String,
+    /// The kind picked in a menu: the name gets this extension.
+    pub extension: Option<&'static str>,
 }
 
 /// A project in the list of the card.
@@ -191,8 +194,30 @@ impl ArdoiseApp {
             NameFor::Duplicate(path) => copy_name(path),
             _ => String::new(),
         };
-        self.overlay = ActiveOverlay::ProjectName(NameDialog { purpose, input });
+        self.overlay = ActiveOverlay::ProjectName(NameDialog {
+            purpose,
+            input,
+            extension: None,
+        });
         iced::widget::operation::focus(name_field_id())
+    }
+
+    /// Asks for the name of a new file of a kind in `folder`.
+    pub(super) fn ask_file_of_kind(
+        &mut self,
+        folder: PathBuf,
+        extension: &'static str,
+    ) -> Task<Message> {
+        let task = self.ask_name(NameFor::File(folder));
+        self.name_takes_extension(extension);
+        task
+    }
+
+    /// The name asked for gets this extension.
+    pub(super) fn name_takes_extension(&mut self, kind: &'static str) {
+        if let ActiveOverlay::ProjectName(dialog) = &mut self.overlay {
+            dialog.extension = Some(kind);
+        }
     }
 
     pub(super) fn name_typed(&mut self, text: String) {
@@ -206,7 +231,14 @@ impl ArdoiseApp {
         let ActiveOverlay::ProjectName(dialog) = self.overlay.clone() else {
             return Task::none();
         };
-        let name = dialog.input.clone();
+        let mut name = dialog.input.clone();
+        if let Some(extension) = dialog.extension {
+            let suffix = format!(".{extension}");
+            // `folder/` alone is not a name: no hidden `.py` in it.
+            if !name.is_empty() && !name.ends_with('/') && !name.ends_with(&suffix) {
+                name.push_str(&suffix);
+            }
+        }
         if matches!(dialog.purpose, NameFor::NewInProject(_)) {
             if !valid_path(&name) {
                 self.set_status(t!("projects.invalid_path"), true);
@@ -248,7 +280,7 @@ impl ArdoiseApp {
                     Ok(()) => {
                         self.projects.open(&dir);
                         self.projects.show(&target);
-                        self.projects.refresh(true);
+                        self.projects.invalidate();
                         self.save_projects();
                         self.activate(target)
                     }
@@ -263,7 +295,7 @@ impl ArdoiseApp {
                     Ok(()) => {
                         self.projects.open(&dir);
                         self.projects.open(&target);
-                        self.projects.refresh(true);
+                        self.projects.invalidate();
                         self.save_projects();
                     }
                     Err(e) => self.set_status(format!("{}: {e}", t!("status.error")), true),
@@ -294,14 +326,14 @@ impl ArdoiseApp {
     ) -> Task<Message> {
         match result {
             Ok(()) => {
-                self.projects.refresh(true);
+                self.projects.invalidate();
                 if target.is_file() {
                     return self.activate(target);
                 }
                 Task::none()
             }
             Err(e) => {
-                self.projects.refresh(true);
+                self.projects.invalidate();
                 self.set_status(format!("{}: {e}", t!("status.error")), true);
                 Task::none()
             }
@@ -407,14 +439,18 @@ impl ArdoiseApp {
                 let target = dir.clone();
                 // Removed on a thread made for blocking work, not on one of
                 // the runtime.
-                tokio::task::spawn_blocking(move || crate::fsutil::trash_or_remove(&target))
-                    .await
-                    .map_err(|e| std::io::Error::other(e.to_string()))
-                    .and_then(|r| r)
-                    .map(|()| dir.clone())
-                    .map_err(|e| format!("{}: {e}", dir.display()))
+                let result =
+                    tokio::task::spawn_blocking(move || crate::fsutil::move_to_trash(&target))
+                        .await
+                        .map_err(|e| std::io::Error::other(e.to_string()))
+                        .and_then(|r| r)
+                        .map_err(|e| e.to_string());
+                (dir, result)
             },
-            Message::FolderDeleted,
+            |(dir, result)| match result {
+                Ok(()) => Message::FolderDeleted(Ok(dir)),
+                Err(why) => Message::TrashFailed(dir, why),
+            },
         ));
         Task::batch(tasks)
     }
@@ -426,7 +462,7 @@ impl ArdoiseApp {
                 if self.projects.roots.contains(&dir) {
                     self.projects.remove(&dir);
                 }
-                self.projects.refresh(true);
+                self.projects.invalidate();
                 self.save_projects();
                 self.set_status(t!("status.file_deleted"), false);
             }
@@ -453,7 +489,14 @@ impl ArdoiseApp {
         };
         let (title, confirm) = match &dialog.purpose {
             NameFor::File(dir) | NameFor::NewInProject(dir) => (
-                t!("projects.new_file_title", dir = folder_name(dir).as_str()).to_string(),
+                {
+                    let title =
+                        t!("projects.new_file_title", dir = folder_name(dir).as_str()).to_string();
+                    match dialog.extension {
+                        Some(extension) => format!("{title} (.{extension})"),
+                        None => title,
+                    }
+                },
                 t!("projects.create").to_string(),
             ),
             NameFor::Folder(dir) => (
@@ -668,6 +711,29 @@ mod tests {
     }
 
     #[test]
+    fn a_file_of_a_kind_is_made_in_the_project_from_the_menu() {
+        let (mut app, dir) = app_with_project();
+        let _ = app.update(Message::NewInProjectOfKind("py"));
+        // A folder alone is no name.
+        type_name(&mut app, "tools/");
+        assert!(app.status_is_error);
+        assert!(!dir.path().join("tools").exists());
+        type_name(&mut app, "tools/utils");
+        assert!(dir.path().join("tools/utils.py").is_file());
+    }
+
+    #[test]
+    fn nothing_is_hidden_for_git_once_its_plugin_is_gone() {
+        let (mut app, _dir) = app_with_project();
+        // The settings say to hide, but the plugin is not there.
+        app.config.projects_hide_ignored = true;
+        app.projects.set_hide_ignored(true);
+        let _ = app.update(Message::RefreshProjects);
+        assert!(!app.projects.hide_ignored);
+        assert!(app.config.projects_hide_ignored, "the choice is kept");
+    }
+
+    #[test]
     fn without_a_project_there_is_nothing_to_make_a_file_in() {
         let mut app = ArdoiseApp::blank(Config::default());
         let _ = app.update(Message::NewInProject);
@@ -809,6 +875,27 @@ mod tests {
         std::fs::remove_dir_all(&src).unwrap();
         let _ = app.update(Message::FolderDeleted(Ok(src.clone())));
         assert!(!app.projects.rows().iter().any(|r| r.entry.name == "src"));
+    }
+
+    #[test]
+    fn what_the_trash_refuses_is_deleted_only_after_a_second_yes() {
+        let (mut app, dir) = app_with_project();
+        let src = dir.path().join("src");
+        let file = src.join("main.rs");
+        for path in [file.clone(), src.clone()] {
+            // Not asked about: nothing goes.
+            let _ = app.update(Message::DeleteForGood(path.clone()));
+            assert!(path.exists());
+            let _ = app.update(Message::TrashFailed(path.clone(), "no trash".into()));
+            assert!(matches!(
+                app.overlay,
+                ActiveOverlay::ConfirmPermanentDelete(..)
+            ));
+            let _ = app.view();
+            assert!(path.exists(), "nothing before the answer");
+            let _ = app.update(Message::DeleteForGood(path.clone()));
+            assert!(!path.exists());
+        }
     }
 
     #[test]

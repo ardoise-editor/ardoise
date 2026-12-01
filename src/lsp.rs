@@ -620,7 +620,7 @@ fn targets(value: &Value) -> Vec<Target> {
 /// cursor already is there.
 fn resolve(target: &Target, path: &Path, text: &str, line: usize, col: usize) -> Outcome {
     let Some(target_path) = uri_to_path(&target.uri) else {
-        return Outcome::Failed(format!("unsupported location: {}", target.uri));
+        return Outcome::Failed(t!("lsp.bad_location", uri = target.uri.as_str()).to_string());
     };
     let on_disk;
     let target_text = if target_path == path {
@@ -769,7 +769,7 @@ pub fn installed(ext: &str) -> bool {
 async fn connect(ext: &str, path: &Path) -> Result<(Arc<Server>, &'static str, String), String> {
     let ext = ext.to_ascii_lowercase();
     let (language_id, candidates) =
-        spec_for(&ext).ok_or_else(|| format!("no language server for .{ext}"))?;
+        spec_for(&ext).ok_or_else(|| t!("lsp.none_for", ext = ext.as_str()).to_string())?;
     let (exe, args) = candidates
         .iter()
         .find_map(|(name, args)| {
@@ -780,7 +780,7 @@ async fn connect(ext: &str, path: &Path) -> Result<(Arc<Server>, &'static str, S
         })
         .ok_or_else(|| {
             let names: Vec<_> = candidates.iter().map(|c| c.0).collect();
-            format!("no language server installed ({})", names.join(" / "))
+            t!("lsp.not_installed", names = names.join(" / ").as_str()).to_string()
         })?;
     let mut root = crate::definition::project_root(path)
         .or_else(|| path.parent().map(Path::to_path_buf))
@@ -860,7 +860,7 @@ pub async fn diagnostics(
             return Ok(Vec::new());
         }
         if !server.alive.load(Ordering::SeqCst) {
-            return Err("language server stopped".to_string());
+            return Err(t!("lsp.stopped").to_string());
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -1102,9 +1102,9 @@ pub async fn organize_imports(ext: &str, path: &Path, text: &str) -> Result<Stri
                 .and_then(Value::as_str)
                 .is_some_and(|k| k.starts_with("source.organizeImports"))
         })
-        .ok_or("this language server has nothing to organize")?;
+        .ok_or_else(|| t!("lsp.nothing_to_organize").to_string())?;
     let Some(edit) = action.get("edit") else {
-        return Err("this action runs a command of the server, which is not supported".into());
+        return Err(t!("lsp.server_command").to_string());
     };
     let files = workspace_files(edit, &uri, text)?;
     // Only this file: an action that touches others is not followed.
@@ -1170,7 +1170,7 @@ fn workspace_files(edit: &Value, uri: &str, text: &str) -> Result<Vec<FileEdits>
         .flatten()
     {
         if change.get("kind").is_some() {
-            return Err("the language server also asks to create, rename or delete files".into());
+            return Err(t!("lsp.file_operations").to_string());
         }
         if let (Some(u), Some(list)) = (
             change["textDocument"]["uri"].as_str(),
@@ -1244,7 +1244,7 @@ async fn rename_on(
 ) -> Result<Vec<FileEdits>, String> {
     let provider = server.capability(&["renameProvider"]);
     if provider.is_null() || provider == json!(false) {
-        return Err("this language server cannot rename".into());
+        return Err(t!("lsp.cannot_rename").to_string());
     }
     let uri = path_to_uri(path);
     server.close_others(&uri).await?;
@@ -1253,7 +1253,7 @@ async fn rename_on(
     params["newName"] = json!(new_name);
     let answer = request_retrying(server, "textDocument/rename", params).await?;
     if answer.is_null() {
-        return Err("there is no name to rename here".into());
+        return Err(t!("lsp.no_name").to_string());
     }
     workspace_files(&answer, &uri, text)
 }
@@ -1341,7 +1341,7 @@ async fn format_on(
 ) -> Result<String, String> {
     let provider = server.capability(&["documentFormattingProvider"]);
     if provider.is_null() || provider == json!(false) {
-        return Err("this language server cannot format".into());
+        return Err(t!("lsp.cannot_format").to_string());
     }
     let uri = path_to_uri(path);
     server.sync(&uri, language_id, text).await?;
@@ -1380,7 +1380,7 @@ pub async fn format_range(
     let (server, language_id, _) = connect(ext, path).await?;
     let provider = server.capability(&["documentRangeFormattingProvider"]);
     if provider.is_null() || provider == json!(false) {
-        return Err("this language server cannot format a selection".into());
+        return Err(t!("lsp.cannot_format_selection").to_string());
     }
     let uri = path_to_uri(path);
     server.sync(&uri, language_id, text).await?;
@@ -1435,7 +1435,10 @@ fn selection_after(
         offset_of(before, start.0, start.1),
         offset_of(before, end.0, end.1),
     );
-    let tail = before.len().checked_sub(b).ok_or("bad selection")?;
+    let tail = before
+        .len()
+        .checked_sub(b)
+        .ok_or_else(|| t!("lsp.bad_selection").to_string())?;
     let stop = after.len().checked_sub(tail).filter(|s| *s >= a);
     match stop {
         Some(stop)
@@ -1445,7 +1448,7 @@ fn selection_after(
         {
             Ok(after[a..stop].to_string())
         }
-        _ => Err("the server changed more than the selection".into()),
+        _ => Err(t!("lsp.changed_more").to_string()),
     }
 }
 
@@ -1752,7 +1755,7 @@ pub async fn document_symbols(
     let (server, language_id, _) = connect(ext, path).await?;
     let provider = server.capability(&["documentSymbolProvider"]);
     if provider.is_null() || provider == json!(false) {
-        return Err("this language server does not list the names of a file".into());
+        return Err(t!("lsp.no_symbols").to_string());
     }
     let uri = path_to_uri(path);
     server.sync(&uri, language_id, text).await?;
@@ -1983,8 +1986,14 @@ impl Server {
             .kill_on_drop(true)
             .spawn()
             .map_err(|e| format!("{}: {e}", exe.display()))?;
-        let stdin = child.stdin.take().ok_or("no stdin")?;
-        let stdout = child.stdout.take().ok_or("no stdout")?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| t!("lsp.stopped").to_string())?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| t!("lsp.stopped").to_string())?;
         let server = Arc::new(Server {
             stdin: Mutex::new(stdin),
             pending: Default::default(),
@@ -2417,7 +2426,7 @@ fn text_change(old: &str, new: &str) -> Value {
 fn stopped() -> RpcError {
     RpcError {
         code: -1,
-        message: "language server stopped".to_string(),
+        message: t!("lsp.stopped").to_string(),
     }
 }
 

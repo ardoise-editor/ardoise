@@ -1232,49 +1232,35 @@ pub fn view<'a>(viewer: &'a Viewer, nav: &Nav, dark: bool, empty: String) -> Ele
         };
         let (sh_copy, sh_all) = (key("C"), key("A"));
         crate::pointer_area::context_menu(content, move || {
-            use crate::menu_bar::{disabled_item, item};
-            let copy_item = if can_copy {
-                item(
-                    t!("ctx.copy").to_string(),
-                    Some(sh_copy.clone()),
-                    dark,
-                    copy.clone(),
-                )
-            } else {
-                disabled_item(t!("ctx.copy").to_string(), dark)
-            };
-            let stage_item = match &stage_lines {
-                Some((undo, msg)) => item(
+            use crate::app::context_menus::{grouped, item_if, keyed, plain};
+            let stage = match &stage_lines {
+                Some((undo, msg)) => item_if(
+                    true,
                     if *undo {
-                        t!("git.unstage_lines").to_string()
+                        t!("git.unstage_lines")
                     } else {
-                        t!("git.stage_lines").to_string()
+                        t!("git.stage_lines")
                     },
-                    None,
-                    dark,
                     msg.clone(),
                 ),
-                None => disabled_item(t!("git.stage_lines").to_string(), dark),
+                None => item_if(false, t!("git.stage_lines"), select_all.clone()),
             };
-            let card = container(
-                column![
-                    stage_item,
-                    disabled_item(t!("ctx.cut").to_string(), dark),
-                    copy_item,
-                    disabled_item(t!("ctx.paste").to_string(), dark),
-                    item(
-                        t!("ctx.select_all").to_string(),
-                        Some(sh_all.clone()),
-                        dark,
-                        select_all.clone(),
-                    ),
-                ]
-                .spacing(1)
-                .padding(6)
-                .width(Length::Fixed(220.0)),
-            )
-            .style(se_theme::card(dark));
-            card.into()
+            let entries = grouped(vec![
+                vec![stage],
+                vec![
+                    // A diff is neither cut from nor pasted into.
+                    item_if(false, t!("ctx.cut"), select_all.clone()),
+                    keyed(can_copy, t!("ctx.copy"), sh_copy.clone(), copy.clone()),
+                    item_if(false, t!("ctx.paste"), select_all.clone()),
+                ],
+                vec![keyed(
+                    true,
+                    t!("ctx.select_all"),
+                    sh_all.clone(),
+                    select_all.clone(),
+                )],
+            ]);
+            plain(&entries, 220.0, dark)
         })
     } else {
         content
