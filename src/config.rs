@@ -533,6 +533,76 @@ pub const DEFAULT_SIDEBAR_WIDTH: f32 = 360.0;
 /// What it was before: still in the config of those who never moved it.
 const OLD_SIDEBAR_WIDTH: f32 = 208.0;
 
+/// Where Prettier puts a comma after the last item.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrailingCommas {
+    #[default]
+    All,
+    Es5,
+    None,
+}
+
+impl TrailingCommas {
+    pub const ALL: [TrailingCommas; 3] = [
+        TrailingCommas::All,
+        TrailingCommas::Es5,
+        TrailingCommas::None,
+    ];
+
+    pub fn flag(self) -> &'static str {
+        match self {
+            TrailingCommas::All => "all",
+            TrailingCommas::Es5 => "es5",
+            TrailingCommas::None => "none",
+        }
+    }
+}
+
+/// How Prettier lays out the files of a project that has no settings of its
+/// own for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PrettierStyle {
+    pub single_quote: bool,
+    pub semicolons: bool,
+    pub trailing_commas: TrailingCommas,
+    pub print_width: u16,
+}
+
+impl Default for PrettierStyle {
+    fn default() -> Self {
+        // Prettier's own.
+        PrettierStyle {
+            single_quote: false,
+            semicolons: true,
+            trailing_commas: TrailingCommas::All,
+            print_width: 80,
+        }
+    }
+}
+
+/// The four places of the window a panel can be at. Its button goes with it:
+/// at the left of the bar for the left, at its bottom for the bottom, in the
+/// bar at the right for the right, in the title bar for the top.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Dock {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+impl Dock {
+    pub const ALL: [Dock; 4] = [Dock::Left, Dock::Right, Dock::Top, Dock::Bottom];
+
+    /// A column beside the editor (else a strip over or under it).
+    pub fn is_vertical(self) -> bool {
+        matches!(self, Dock::Left | Dock::Right)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -606,6 +676,16 @@ pub struct Config {
     pub sidebar_width: f32,
     /// Width of a plugin's panel at the right (dragged by its left edge).
     pub right_panel_width: f32,
+    /// Where the panels moved from their own place are, by panel.
+    pub panel_docks: std::collections::BTreeMap<String, Dock>,
+    /// The panels not shown at all: neither them nor their button.
+    pub hidden_panels: std::collections::BTreeSet<String>,
+    /// The formatter chosen for a language (`formatter::catalog`).
+    pub formatters: std::collections::BTreeMap<String, String>,
+    /// Those chosen for one project, by its folder, then by language.
+    pub project_formatters:
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    pub prettier: PrettierStyle,
     /// How `pull` and `merge` were made (`rebase`, `no-fast-forward`…) and
     /// the minutes between two fetches, before Git became the Git plugin:
     /// carried over to its settings, no longer used.
@@ -747,6 +827,11 @@ impl Default for Config {
             show_api_panel: false,
             sidebar_width: DEFAULT_SIDEBAR_WIDTH,
             right_panel_width: 440.0,
+            panel_docks: Default::default(),
+            hidden_panels: Default::default(),
+            formatters: Default::default(),
+            project_formatters: Default::default(),
+            prettier: Default::default(),
             git_pull_mode: "merge".into(),
             git_merge_mode: "default".into(),
             git_auto_fetch_minutes: 5,
@@ -990,6 +1075,7 @@ impl Config {
             self.sidebar_width = DEFAULT_SIDEBAR_WIDTH;
         }
         self.tab_width = self.tab_width.clamp(1, 16);
+        self.prettier.print_width = self.prettier.print_width.clamp(20, 400);
         self.font_size = if self.font_size.is_finite() {
             self.font_size.clamp(8.0, 32.0)
         } else {

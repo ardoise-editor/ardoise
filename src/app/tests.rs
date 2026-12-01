@@ -153,8 +153,8 @@ mod behavior_tests {
     fn the_bottom_panels_are_resized_by_dragging_its_top_edge() {
         let mut app = app();
         let start = app.panel_height;
-        let _ = app.handle(Message::PanelResizeStart);
-        assert!(app.panel_resizing);
+        let _ = app.handle(Message::PanelResizeStart(crate::config::Dock::Bottom));
+        assert!(app.panel_resizing.is_some());
         // The first move only anchors the drag; moving up makes it taller.
         let _ = app.handle(Message::PanelResize(500.0));
         assert_eq!(app.panel_height, start);
@@ -166,7 +166,14 @@ mod behavior_tests {
         let _ = app.handle(Message::PanelResize(-1.0e6));
         assert!(app.panel_height <= app.config.window_height * 0.85 + 0.01);
         let _ = app.handle(Message::PanelResizeEnd);
-        assert!(!app.panel_resizing && app.panel_drag.is_none());
+        assert!(app.panel_resizing.is_none() && app.panel_drag.is_none());
+        // The strip over the editor grows as its edge goes down.
+        let start = app.top_height;
+        let _ = app.handle(Message::PanelResizeStart(crate::config::Dock::Top));
+        let _ = app.handle(Message::PanelResize(300.0));
+        let _ = app.handle(Message::PanelResize(340.0));
+        assert_eq!(app.top_height, start + 40.0);
+        let _ = app.handle(Message::PanelResizeEnd);
     }
 
     fn open_text(app: &mut ArdoiseApp, path: &Path, text: &str) {

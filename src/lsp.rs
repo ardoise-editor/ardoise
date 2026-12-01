@@ -11,7 +11,7 @@
 
 use crate::definition::Hit;
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
@@ -826,7 +826,42 @@ pub async fn diagnostics(
     path: &Path,
     text: &str,
 ) -> Result<Vec<crate::lint::Diagnostic>, String> {
-    let (server, language_id, name) = connect(ext, path).await?;
+    diagnostics_from(|| connect(ext, path), path, text).await
+}
+
+/// The same, from the server `connect` gives (its language id and its name
+/// with it). A server that goes while it is asked (the servers restarted
+/// meanwhile, a crash) is started again once before it is called stopped.
+async fn diagnostics_from<'a, F, Fut>(
+    connect: F,
+    path: &Path,
+    text: &str,
+) -> Result<Vec<crate::lint::Diagnostic>, String>
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = Result<(Arc<Server>, &'a str, String), String>>,
+{
+    let mut again = true;
+    loop {
+        let (server, language_id, name) = connect().await?;
+        match published_by(&server, path, language_id, &name, text).await {
+            Err(_) if again && !server.alive.load(Ordering::SeqCst) => again = false,
+            Err(error) if !server.alive.load(Ordering::SeqCst) => {
+                return Err(format!("{name}: {}", server.why_stopped(error).await));
+            }
+            other => return other,
+        }
+    }
+}
+
+/// What a running server publishes about `path`.
+async fn published_by(
+    server: &Server,
+    path: &Path,
+    language_id: &str,
+    name: &str,
+    text: &str,
+) -> Result<Vec<crate::lint::Diagnostic>, String> {
     let uri = path_to_uri(path);
     let seen = server.published_count(&uri);
     let changed = server.sync(&uri, language_id, text).await?;
@@ -851,10 +886,7 @@ pub async fn diagnostics(
                 }
             }
             let (_, list) = server.published_of(&uri);
-            return Ok(list
-                .iter()
-                .filter_map(|d| lint_of(d, text, &name))
-                .collect());
+            return Ok(list.iter().filter_map(|d| lint_of(d, text, name)).collect());
         }
         if started.elapsed() > DIAGNOSTICS_WAIT {
             return Ok(Vec::new());
@@ -1909,6 +1941,8 @@ struct Server {
     capabilities: StdMutex<Value>,
     /// The completion request still running, cancelled by the next one.
     completing: AtomicI64,
+    /// The last lines the program wrote on its error output.
+    errors: Arc<StdMutex<VecDeque<String>>>,
     /// Which family of server it is, for its settings.
     family: &'static str,
     /// The folder was trusted when the server started.
@@ -1982,7 +2016,7 @@ impl Server {
             .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
             .map_err(|e| format!("{}: {e}", exe.display()))?;
@@ -1994,7 +2028,14 @@ impl Server {
             .stdout
             .take()
             .ok_or_else(|| t!("lsp.stopped").to_string())?;
+        // Read to the end whatever it says, or it would block once the pipe
+        // is full.
+        let errors: Arc<StdMutex<VecDeque<String>>> = Default::default();
+        if let Some(stderr) = child.stderr.take() {
+            tokio::spawn(keep_last_lines(stderr, errors.clone()));
+        }
         let server = Arc::new(Server {
+            errors,
             stdin: Mutex::new(stdin),
             pending: Default::default(),
             next_id: AtomicI64::new(1),
@@ -2074,10 +2115,10 @@ impl Server {
                 },
             },
         });
-        let answer = server
-            .request("initialize", params)
-            .await
-            .map_err(|e| e.message)?;
+        let answer = match server.request("initialize", params).await {
+            Ok(answer) => answer,
+            Err(e) => return Err(server.why_stopped(e.message).await),
+        };
         if let Ok(mut capabilities) = server.capabilities.lock() {
             *capabilities = answer.get("capabilities").cloned().unwrap_or(Value::Null);
         }
@@ -2088,6 +2129,17 @@ impl Server {
             .await?;
         guard.0 = None;
         Ok(server)
+    }
+
+    /// `error`, with what the program said last about itself.
+    async fn why_stopped(&self, error: String) -> String {
+        // What it wrote as it went may still be on its way.
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let said = self.errors.lock().ok().and_then(|lines| telling(&lines));
+        match said {
+            Some(line) => format!("{error} ({line})"),
+            None => error,
+        }
     }
 
     /// The process is stopped, and the server no longer used.
@@ -2423,6 +2475,54 @@ fn text_change(old: &str, new: &str) -> Value {
     })
 }
 
+/// The lines kept of what a server wrote on its error output.
+const ERROR_LINES: usize = 40;
+const ERROR_LINE_LENGTH: usize = 300;
+
+async fn keep_last_lines(
+    output: impl tokio::io::AsyncRead + Unpin,
+    kept: Arc<StdMutex<VecDeque<String>>>,
+) {
+    let mut reader = BufReader::new(output);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        // (A line without an end is cut, not kept whole in memory.)
+        let read = (&mut reader)
+            .take(8 * ERROR_LINE_LENGTH as u64)
+            .read_until(b'\n', &mut line)
+            .await;
+        if !matches!(read, Ok(n) if n > 0) {
+            return;
+        }
+        let text: String = String::from_utf8_lossy(&line)
+            .trim()
+            .chars()
+            .take(ERROR_LINE_LENGTH)
+            .collect();
+        if text.is_empty() {
+            continue;
+        }
+        if let Ok(mut kept) = kept.lock() {
+            if kept.len() == ERROR_LINES {
+                kept.pop_front();
+            }
+            kept.push_back(text);
+        }
+    }
+}
+
+/// The line that says the most of why a program stopped: the last that
+/// names an error, else the last one.
+fn telling(lines: &VecDeque<String>) -> Option<String> {
+    lines
+        .iter()
+        .rev()
+        .find(|line| line.contains("Error") || line.contains("error"))
+        .or_else(|| lines.back())
+        .cloned()
+}
+
 fn stopped() -> RpcError {
     RpcError {
         code: -1,
@@ -2740,6 +2840,72 @@ while True:
             std::thread::sleep(Duration::from_millis(100));
         }
         panic!("the server process {pid} still runs");
+    }
+
+    /// A server that goes as a file is opened the first `deaths` times,
+    /// saying why, then publishes one problem.
+    fn mortal_server(dir: &Path, deaths: usize) -> String {
+        let count = dir.join("deaths");
+        let script = FAKE_SERVER.replace(
+            r#"    elif meth == "textDocument/didOpen":
+        d = m["params"]["textDocument"]; opened[d["uri"]] = d["text"]
+"#,
+            &format!(
+                r#"    elif meth == "textDocument/didOpen":
+        d = m["params"]["textDocument"]; opened[d["uri"]] = d["text"]
+        import os
+        n = len(open({count:?}).read()) if os.path.exists({count:?}) else 0
+        if n < {deaths}:
+            open({count:?}, "a").write("x")
+            sys.stderr.write("TypeError: cannot find tsserver\n    at start\n")
+            sys.stderr.flush()
+            sys.exit(1)
+        send({{"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {{
+            "uri": d["uri"], "diagnostics": [{{"message": "oops", "severity": 1,
+            "range": {{"start": {{"line": 0, "character": 0}}, "end": {{"line": 0, "character": 1}}}}}}]}}}})
+"#
+            ),
+        );
+        assert!(script.contains("cannot find tsserver"));
+        let path = dir.join("mortal.py");
+        std::fs::write(&path, script).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    fn problems_from_a_mortal_server(deaths: usize) -> Result<Vec<String>, String> {
+        let dir = tempfile::tempdir().unwrap();
+        let script = mortal_server(dir.path(), deaths);
+        let file = dir.path().join("m.py");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime
+            .block_on(diagnostics_from(
+                || async {
+                    let server =
+                        server_for(Path::new(PYTHON), &[script.as_str()], dir.path()).await?;
+                    Ok((server, "python", "fake".to_string()))
+                },
+                &file,
+                "x\n",
+            ))
+            .map(|found| found.into_iter().map(|d| d.message).collect())
+    }
+
+    #[test]
+    fn a_server_that_goes_while_it_is_asked_is_started_again_once() {
+        assert_eq!(
+            problems_from_a_mortal_server(1),
+            Ok(vec!["oops".to_string()])
+        );
+    }
+
+    #[test]
+    fn a_server_that_keeps_stopping_says_why() {
+        let error = problems_from_a_mortal_server(9).unwrap_err();
+        assert!(error.starts_with("fake: "), "{error}");
+        assert!(error.contains("TypeError: cannot find tsserver"), "{error}");
     }
 
     #[test]

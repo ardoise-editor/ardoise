@@ -23,6 +23,8 @@ use ardoise_plugin::protocol::{Settings, StatusParams};
 use ardoise_plugin::ui::Node;
 use serde_json::Value;
 
+use crate::config::Dock;
+
 pub use host::Incoming;
 pub use remote::Listed;
 pub use store::Installed;
@@ -118,8 +120,6 @@ pub enum PluginMsg {
     DeleteOptionToggled(usize, bool),
     /// The button of a panel in the activity bar.
     TogglePanel(String, String),
-    /// Closes the panel under the editor.
-    CloseBottom,
     /// The button of the Git group: opens its tab seen last, or closes it.
     ToggleGitGroup,
     /// A tab of the Git group clicked.
@@ -132,8 +132,6 @@ pub enum PluginMsg {
     /// Enter in an editor of a panel that sends: the plugin, the panel, the
     /// editor, what Enter sends.
     EditorSubmit(String, String, String, String),
-    /// Closes the panel at the right.
-    CloseRight,
     /// The edge of the panel at the right is dragged (to this x) or let go.
     RightResizeStart,
     RightResize(f32),
@@ -316,8 +314,9 @@ pub struct Plugins {
     /// The panel of a plugin shown in the sidebar, and the one under the editor.
     pub sidebar: Option<PanelKey>,
     pub bottom: Option<PanelKey>,
-    /// The panel at the right of the editor.
+    /// The panels at the right of the editor, and over it.
     pub right: Option<PanelKey>,
+    pub top: Option<PanelKey>,
     /// The tab of the Git group seen last.
     pub git_tab: Option<PanelKey>,
     /// The settings panel open in Preferences › Plugins.
@@ -592,12 +591,50 @@ impl Plugins {
             .map_or(rendered, String::as_str)
     }
 
+    /// The panel of a plugin at `dock`.
+    pub fn slot(&self, dock: Dock) -> &Option<PanelKey> {
+        match dock {
+            Dock::Left => &self.sidebar,
+            Dock::Right => &self.right,
+            Dock::Top => &self.top,
+            Dock::Bottom => &self.bottom,
+        }
+    }
+
+    pub fn slot_mut(&mut self, dock: Dock) -> &mut Option<PanelKey> {
+        match dock {
+            Dock::Left => &mut self.sidebar,
+            Dock::Right => &mut self.right,
+            Dock::Top => &mut self.top,
+            Dock::Bottom => &mut self.bottom,
+        }
+    }
+
+    /// Where the panel `key` is on show, if it is.
+    pub fn dock_showing(&self, key: &PanelKey) -> Option<Dock> {
+        Dock::ALL
+            .into_iter()
+            .find(|dock| self.slot(*dock).as_ref() == Some(key))
+    }
+
+    /// Every place a panel may be open in, the settings included.
+    pub fn open_slots_mut(&mut self) -> [&mut Option<PanelKey>; 5] {
+        [
+            &mut self.sidebar,
+            &mut self.right,
+            &mut self.top,
+            &mut self.bottom,
+            &mut self.settings_open,
+        ]
+    }
+
     /// Whether a panel of this plugin is open.
     pub fn has_open_panel(&self, id: &str) -> bool {
         [
             &self.sidebar,
             &self.bottom,
             &self.right,
+            &self.top,
             &self.settings_open,
         ]
         .into_iter()

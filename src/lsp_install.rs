@@ -8,7 +8,7 @@
 //! manages).
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::process::Command;
@@ -18,6 +18,8 @@ use tokio::process::Command;
 pub enum Installer {
     /// `npm install -g` of these packages.
     Npm(&'static [&'static str]),
+    /// A Python program, in an environment of its own (uv, pipx or venv).
+    Python(&'static str),
     /// `rustup component add`.
     Rustup(&'static str),
     /// `go install` of this package.
@@ -203,46 +205,7 @@ pub async fn install(binary: &'static str) -> Result<(), String> {
     let root = managed_dir().ok_or_else(|| t!("lsp.no_data_folder").to_string())?;
     std::fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
 
-    let mut command = match info.installer {
-        Installer::Npm(packages) => {
-            let mut c = tool("npm")?;
-            c.args(["install", "-g", "--ignore-scripts", "--prefix"])
-                .arg(&root)
-                .args(packages);
-            c
-        }
-        Installer::Rustup(component) => {
-            let mut c = tool("rustup")?;
-            c.args(["component", "add", component]);
-            c
-        }
-        Installer::Go(package) => {
-            let mut c = tool("go")?;
-            c.args(["install", package]).env("GOBIN", &bin);
-            c
-        }
-        Installer::Dotnet(name) => {
-            let mut c = tool("dotnet")?;
-            c.args(["tool", "install", "--tool-path"])
-                .arg(&bin)
-                .arg(name);
-            c
-        }
-        Installer::Manual(hint) => return Err(hint.to_string()),
-    };
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let run = command.output();
-    let output = tokio::time::timeout(INSTALL_TIMEOUT, run)
-        .await
-        .map_err(|_| "timeout".to_string())?
-        .map_err(|e| e.to_string())?;
-    if !output.status.success() {
-        return Err(tail(&String::from_utf8_lossy(&output.stderr)));
-    }
+    run_installer(info.installer, &root, &bin).await?;
     // The tool can succeed without leaving a program that runs.
     crate::lsp::forget_usable();
     let usable = tokio::task::spawn_blocking(move || crate::lsp::usable(binary))
@@ -263,15 +226,81 @@ pub async fn uninstall(binary: &'static str) -> Result<(), String> {
         .ok_or_else(|| t!("lsp.unknown_server", name = binary).to_string())?;
     let bin = managed_bin_dir().ok_or_else(|| t!("lsp.no_data_folder").to_string())?;
     let root = managed_dir().ok_or_else(|| t!("lsp.no_data_folder").to_string())?;
-    let mut command = match info.installer {
+    let removed = run_uninstaller(info.installer, binary, &root, &bin).await;
+    crate::lsp::forget_usable();
+    removed
+}
+
+/// Puts a program in `bin` (its files under `root`) the way `installer`
+/// says; the error is what the tool said.
+pub(crate) async fn run_installer(
+    installer: Installer,
+    root: &Path,
+    bin: &Path,
+) -> Result<(), String> {
+    let mut command = match installer {
         Installer::Npm(packages) => {
             let mut c = tool("npm")?;
-            c.args(["uninstall", "-g", "--prefix"]).arg(&root);
+            c.args(["install", "-g", "--ignore-scripts", "--prefix"])
+                .arg(root)
+                .args(packages);
+            c
+        }
+        Installer::Python(name) => return install_python(name, root, bin).await,
+        Installer::Rustup(component) => {
+            let mut c = tool("rustup")?;
+            c.args(["component", "add", component]);
+            c
+        }
+        Installer::Go(package) => {
+            let mut c = tool("go")?;
+            c.args(["install", package]).env("GOBIN", bin);
+            c
+        }
+        Installer::Dotnet(name) => {
+            let mut c = tool("dotnet")?;
+            c.args(["tool", "install", "--tool-path"])
+                .arg(bin)
+                .arg(name);
+            c
+        }
+        Installer::Manual(hint) => return Err(hint.to_string()),
+    };
+    run(&mut command).await
+}
+
+/// Removes what [`run_installer`] put there.
+pub(crate) async fn run_uninstaller(
+    installer: Installer,
+    program: &str,
+    root: &Path,
+    bin: &Path,
+) -> Result<(), String> {
+    // A single program (`go install`, a link to an environment).
+    let remove_program = || {
+        ["", ".exe"]
+            .iter()
+            .map(|suffix| bin.join(format!("{program}{suffix}")))
+            .filter(|path| path.symlink_metadata().is_ok())
+            .try_for_each(std::fs::remove_file)
+            .map_err(|e| e.to_string())
+    };
+    let mut command = match installer {
+        Installer::Npm(packages) => {
+            let mut c = tool("npm")?;
+            c.args(["uninstall", "-g", "--prefix"]).arg(root);
             // `typescript@5` is installed as `typescript`.
             for package in packages {
                 c.arg(package_name(package));
             }
             c
+        }
+        Installer::Python(name) => {
+            let environment = python_environment(root, name);
+            if environment.is_dir() {
+                std::fs::remove_dir_all(&environment).map_err(|e| e.to_string())?;
+            }
+            return remove_program();
         }
         Installer::Rustup(component) => {
             let mut c = tool("rustup")?;
@@ -281,21 +310,18 @@ pub async fn uninstall(binary: &'static str) -> Result<(), String> {
         Installer::Dotnet(name) => {
             let mut c = tool("dotnet")?;
             c.args(["tool", "uninstall", "--tool-path"])
-                .arg(&bin)
+                .arg(bin)
                 .arg(name);
             c
         }
-        // `go install` leaves a single program.
-        Installer::Go(_) => {
-            return ["", ".exe"]
-                .iter()
-                .map(|suffix| bin.join(format!("{binary}{suffix}")))
-                .filter(|path| path.is_file())
-                .try_for_each(std::fs::remove_file)
-                .map_err(|e| e.to_string());
-        }
+        Installer::Go(_) => return remove_program(),
         Installer::Manual(hint) => return Err(hint.to_string()),
     };
+    run(&mut command).await
+}
+
+/// Runs an installer's command to its end.
+async fn run(command: &mut Command) -> Result<(), String> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -305,12 +331,77 @@ pub async fn uninstall(binary: &'static str) -> Result<(), String> {
         .await
         .map_err(|_| "timeout".to_string())?
         .map_err(|e| e.to_string())?;
-    crate::lsp::forget_usable();
     if output.status.success() {
         Ok(())
     } else {
         Err(tail(&String::from_utf8_lossy(&output.stderr)))
     }
+}
+
+fn python_environment(root: &Path, name: &str) -> PathBuf {
+    root.join("python").join(name)
+}
+
+/// A Python program in an environment of its own, linked into `bin`: with
+/// uv or pipx when there, else with `venv`.
+async fn install_python(name: &str, root: &Path, bin: &Path) -> Result<(), String> {
+    if let Some(uv) = crate::lsp::find_executable("uv") {
+        let mut command = Command::new(uv);
+        command
+            .args(["tool", "install", "--force", name])
+            .env("UV_TOOL_DIR", root.join("python"))
+            .env("UV_TOOL_BIN_DIR", bin);
+        return run(&mut command).await;
+    }
+    if let Some(pipx) = crate::lsp::find_executable("pipx") {
+        let mut command = Command::new(pipx);
+        command
+            .args(["install", "--force", name])
+            .env("PIPX_HOME", root.join("python").join("pipx"))
+            .env("PIPX_BIN_DIR", bin);
+        return run(&mut command).await.map_err(|error| {
+            // pipx needs the same part of Python.
+            if error.contains("ensurepip") {
+                python_missing(&error)
+            } else {
+                error
+            }
+        });
+    }
+    let environment = python_environment(root, name);
+    let mut create = tool("python3")?;
+    create.args(["-m", "venv"]).arg(&environment);
+    if let Err(error) = run(&mut create).await {
+        // What it leaves half made would pass for one.
+        let _ = std::fs::remove_dir_all(&environment);
+        // Debian and Ubuntu ship Python without it.
+        return Err(python_missing(&error));
+    }
+    let mut add = Command::new(environment.join("bin").join("pip"));
+    add.args(["install", name]);
+    run(&mut add).await?;
+    link(&environment.join("bin").join(name), &bin.join(name))
+}
+
+/// What to install when Python can't make an environment.
+fn python_missing(error: &str) -> String {
+    let advice = t!("format.python_missing").to_string();
+    // (`venv` often says why on its standard output, which isn't kept.)
+    if error.is_empty() {
+        advice
+    } else {
+        format!("{advice} ({error})")
+    }
+}
+
+fn link(program: &Path, at: &Path) -> Result<(), String> {
+    let _ = std::fs::remove_file(at);
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(program, at).map_err(|e| e.to_string());
+    #[cfg(not(unix))]
+    return std::fs::copy(program, at)
+        .map(|_| ())
+        .map_err(|e| e.to_string());
 }
 
 /// `typescript@5` is installed as `typescript` (a scope's `@` stays).

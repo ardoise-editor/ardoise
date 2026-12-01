@@ -10,6 +10,7 @@ use iced::{
 
 mod groups;
 pub use groups::{Group, HistoryKind};
+pub mod formatting;
 mod plugins;
 
 use crate::{
@@ -43,6 +44,14 @@ pub enum PreferencesMessage {
     ShowLineNumbersToggled(bool),
     AutoIndentToggled(bool),
     CompletionToggled(bool),
+    /// The formatter of a language.
+    FormatterChosen(&'static str, String),
+    /// That of one project, by its folder (`None`: nothing of its own).
+    ProjectFormatterChosen(String, &'static str, Option<String>),
+    PrettierSingleQuote(bool),
+    PrettierSemicolons(bool),
+    PrettierTrailingCommas(crate::config::TrailingCommas),
+    PrettierPrintWidth(u16),
     CompletionAutoToggled(bool),
     /// A completion setting of a language (`rust.postfix`, …).
     CompletionOption(String, bool),
@@ -103,6 +112,7 @@ pub enum PrefsPage {
     Snippets,
     Shortcuts,
     Lint,
+    Formatting,
     Servers,
     /// The settings of a plugin: which one is `PreferencesState::plugin_page`.
     /// Not in the list of the pages: each plugin has its own entry.
@@ -111,12 +121,13 @@ pub enum PrefsPage {
 }
 
 impl PrefsPage {
-    pub(crate) const ALL: [PrefsPage; 7] = [
+    pub(crate) const ALL: [PrefsPage; 8] = [
         PrefsPage::Editor,
         PrefsPage::Appearance,
         PrefsPage::Snippets,
         PrefsPage::Shortcuts,
         PrefsPage::Lint,
+        PrefsPage::Formatting,
         PrefsPage::Servers,
         PrefsPage::Plugins,
     ];
@@ -128,6 +139,7 @@ impl PrefsPage {
             PrefsPage::Snippets => t!("prefs.group_snippets"),
             PrefsPage::Shortcuts => t!("prefs.nav_shortcuts"),
             PrefsPage::Lint => t!("prefs.nav_lint"),
+            PrefsPage::Formatting => t!("prefs.nav_formatting"),
             PrefsPage::Servers => t!("prefs.nav_servers"),
             PrefsPage::PluginSettings | PrefsPage::Plugins => t!("prefs.nav_plugins"),
         }
@@ -187,6 +199,8 @@ pub struct ServerStatus {
     pub installing: std::collections::HashSet<&'static str>,
     /// Programs being removed.
     pub removing: std::collections::HashSet<&'static str>,
+    /// What the Formatting page shows.
+    pub formatting: formatting::FormattingStatus,
 }
 
 pub struct PreferencesState {
@@ -339,6 +353,27 @@ impl PreferencesState {
             PreferencesMessage::TrimTrailingToggled(v) => {
                 config.trim_trailing_whitespace = v;
             }
+            PreferencesMessage::FormatterChosen(language, tool) => {
+                config.formatters.insert(language.to_string(), tool);
+            }
+            PreferencesMessage::ProjectFormatterChosen(root, language, tool) => {
+                let chosen = config.project_formatters.entry(root.clone()).or_default();
+                match tool {
+                    Some(tool) => {
+                        chosen.insert(language.to_string(), tool);
+                    }
+                    None => {
+                        chosen.remove(language);
+                    }
+                }
+                if chosen.is_empty() {
+                    config.project_formatters.remove(&root);
+                }
+            }
+            PreferencesMessage::PrettierSingleQuote(v) => config.prettier.single_quote = v,
+            PreferencesMessage::PrettierSemicolons(v) => config.prettier.semicolons = v,
+            PreferencesMessage::PrettierTrailingCommas(v) => config.prettier.trailing_commas = v,
+            PreferencesMessage::PrettierPrintWidth(v) => config.prettier.print_width = v,
             PreferencesMessage::FinalNewlineToggled(v) => {
                 config.final_newline_on_save = v;
             }
@@ -623,6 +658,7 @@ impl PreferencesState {
                     shortcuts_list(dark, config, capturing, plugin_state, &self.shortcut_filter)
                 }
                 PrefsPage::Lint => lint_page(config, dark, plugin_state),
+                PrefsPage::Formatting => formatting::page(config, dark, &servers.formatting),
                 PrefsPage::Servers => column![
                     groups::blocks(settings, &[Group::Completion], dark, false),
                     self.servers_page(dark, servers),

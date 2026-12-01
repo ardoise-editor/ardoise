@@ -188,8 +188,7 @@ impl ArdoiseApp {
     /// Whether the keys of the clipboard are the tree's.
     pub(super) fn tree_takes_clipboard(&self) -> bool {
         self.tree_focus
-            && self.show_sidebar
-            && self.panels.projects
+            && self.panel_in_sight(&super::docks::PanelId::Projects)
             && !self.show_preferences
             && matches!(self.overlay, ActiveOverlay::None)
     }
@@ -296,7 +295,7 @@ impl ArdoiseApp {
     /// The folder picked in the tree (of a file, its own), else the first
     /// project.
     fn drop_folder(&self) -> Option<PathBuf> {
-        if !(self.show_sidebar && self.panels.projects) {
+        if !self.panel_in_sight(&super::docks::PanelId::Projects) {
             return None;
         }
         let picked = self.projects.selected.as_ref().and_then(|p| {

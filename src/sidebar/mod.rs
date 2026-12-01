@@ -173,13 +173,15 @@ impl SidebarState {
         marks: &crate::projects::Marks,
         panels: Panels,
         tree_view: (f32, f32),
-        width: f32,
         plugin_menus: std::sync::Arc<Vec<crate::plugins::MenuItem>>,
         context_sub: Option<std::sync::Arc<crate::app::context_menus::OpenSub>>,
         can_reopen: bool,
         git: bool,
+        controls: Element<'static, Message>,
     ) -> Element<'a, Message> {
         let p = theme::palette(dark);
+        // The menu and the "−" of the panel on show (one of the two).
+        let mut controls = Some(controls);
 
         let labels = crate::app::unique_labels(&self.files);
         let items: Vec<Element<Message>> = self
@@ -324,16 +326,21 @@ impl SidebarState {
                         .font(theme::UI_MEDIUM),
                     Space::new().width(Length::Fill),
                     iced::widget::tooltip(
-                        button(text("−").size(15).color(muted))
-                            .padding([0, 7])
-                            .on_press(Message::CollapseProjects)
-                            .style(
-                                (theme::GhostButton {
-                                    dark,
-                                    active: false
-                                })
-                                .style()
-                            ),
+                        button(
+                            text('\u{eac5}')
+                                .font(iced_fonts::NERD_FONT)
+                                .size(13)
+                                .color(muted)
+                        )
+                        .padding([2, 7])
+                        .on_press(Message::CollapseProjects)
+                        .style(
+                            (theme::GhostButton {
+                                dark,
+                                active: false
+                            })
+                            .style()
+                        ),
                         container(text(t!("sidebar.collapse_all").to_string()).size(12))
                             .padding([4, 8])
                             .style(theme::tooltip(dark)),
@@ -350,6 +357,7 @@ impl SidebarState {
                             .style()
                         ),
                 ]
+                .push(controls.take().unwrap_or_else(|| Space::new().into()))
                 .padding([0, 8])
                 .align_y(Alignment::Center),
             );
@@ -410,13 +418,16 @@ impl SidebarState {
             let has_files = !self.files.is_empty();
             content = content
                 .push(
-                    container(
+                    row![
                         text(t!("sidebar.files").to_uppercase())
                             .size(10.5)
                             .color(muted)
                             .font(theme::UI_MEDIUM),
-                    )
-                    .padding([0, 8]),
+                        Space::new().width(Length::Fill),
+                        controls.take().unwrap_or_else(|| Space::new().into()),
+                    ]
+                    .padding([0, 8])
+                    .align_y(Alignment::Center),
                 )
                 .push(
                     // The list, then the empty room under it: a right click
@@ -448,7 +459,7 @@ impl SidebarState {
         // The projects on top, the open files under them.
         container(content)
             .padding([14, 10])
-            .width(width)
+            .width(Length::Fill)
             .height(Length::Fill)
             .style(theme::panel(dark))
             .into()

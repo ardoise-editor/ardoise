@@ -1,5 +1,25 @@
 # Journal des modifications
 
+## [2.17.0] - 2026-12-01
+
+### Ajouté
+- Des panneaux sur les quatre côtés : à gauche, à droite, en haut et en bas. Chacun a un menu pour le déplacer (son bouton le suit) ou ne plus l’afficher, et un « − » pour le réduire. Affichage › Panneau les liste tous, cochés quand ils sont affichés.
+- Préférences › Formatage : le formateur de chaque langage, parmi tous ceux qu’Ardoise sait utiliser (Prettier, Biome, dprint, Black, Ruff, rustfmt, gofmt, shfmt, clang-format, StyLua, Taplo, ktlint, xmllint, serveur de langage ou aucun), avec leur installation quand elle est possible.
+- Le formateur est celui choisi pour le projet, sinon celui que le projet configure, sinon votre choix ; la page dit lequel et pourquoi. Le programme du projet passe avant celui de la machine et celui installé par Ardoise.
+- Un formateur absent n’est jamais remplacé en silence : le message propose de l’installer ou d’en choisir un autre.
+- Réglages de Prettier pour les projets sans configuration : guillemets, points-virgules, virgules finales, largeur de ligne.
+
+### Modifié
+- Sous les onglets, seul le chemin du dossier reste : en entier, plus petit, en italique, dans une barre moins haute.
+- Les boutons « Sombre » et « Clair » quittent la barre de menus ; le thème se règle dans les préférences ou la palette.
+- Les croix et les tirets des panneaux sont devenus un même « − ». Dans Projets, « Tout replier » a sa propre icône : l’ancien « − » ne réduisait pas le panneau.
+- Les résultats de recherche et les problèmes occupent leur emplacement comme les autres panneaux : un seul à la fois.
+- La version pour macOS est de nouveau publiée (la 2.16.0 n’en avait pas).
+
+### Corrigé
+- « Le serveur de langage s’est arrêté » : après l’approbation d’un dossier, le contrôle du code attend le redémarrage des serveurs ; un serveur qui s’arrête pendant qu’on l’interroge est relancé une fois, et le message dit désormais pourquoi il s’arrête.
+- Le `PATH` gardé d’un démarrage à l’autre ne répète plus ses dossiers à chaque lancement.
+
 ## [2.16.0] - 2026-12-01
 
 ### Ajouté

@@ -299,10 +299,13 @@ impl ArdoiseApp {
     }
 
     /// The scratch files: a form to make one, then the list.
-    pub(super) fn scratch_panel(&self, dark: bool) -> Element<'_, Message> {
+    pub(super) fn scratch_panel(
+        &self,
+        dock: crate::config::Dock,
+        dark: bool,
+    ) -> Element<'_, Message> {
         let p = se_theme::palette(dark);
         let scratch = &self.scratch;
-        let ghost = move |active: bool| (se_theme::GhostButton { dark, active }).style();
         // Left empty, the name is the next free `scratchN`, shown as a hint.
         // (Only looked up when it is shown: it stats the folder.)
         let suggestion = if scratch.name.is_empty() {
@@ -314,42 +317,51 @@ impl ArdoiseApp {
             .padding([5, 12])
             .on_press(Message::ScratchCreate)
             .style((se_theme::Primary { dark }).style());
-        let header = row![
-            text(t!("scratch.title").to_string())
-                .size(12)
-                .font(se_theme::UI_SEMIBOLD)
-                .color(p.text),
-            Space::new().width(8),
-            text_input(&suggestion, &scratch.name)
-                .on_input(Message::ScratchName)
-                .on_submit(Message::ScratchCreate)
-                .padding([5, 8])
-                .size(13)
-                .width(200)
-                .style(se_theme::Field::new(dark).style()),
-            iced::widget::pick_list(
-                crate::scratch::Ext::all(),
-                Some(scratch.ext),
-                Message::ScratchExt
-            )
-            .padding([5, 10])
-            .width(150)
-            .text_size(13)
-            .style(se_theme::Select { dark }.style())
-            .menu_style(se_theme::Select { dark }.menu_style()),
-            create,
-            Space::new().width(Length::Fill),
-            crate::theme::with_tip(
-                dark,
-                button(text("—").size(12))
-                    .padding([1, 8])
-                    .on_press(Message::ToggleScratch)
-                    .style(ghost(false)),
-                t!("panel.hide").to_string()
-            ),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center);
+        let title = text(t!("scratch.title").to_string())
+            .size(12)
+            .font(se_theme::UI_SEMIBOLD)
+            .color(p.text);
+        let name = text_input(&suggestion, &scratch.name)
+            .on_input(Message::ScratchName)
+            .on_submit(Message::ScratchCreate)
+            .padding([5, 8])
+            .size(13)
+            .style(se_theme::Field::new(dark).style());
+        let kinds = iced::widget::pick_list(
+            crate::scratch::Ext::all(),
+            Some(scratch.ext),
+            Message::ScratchExt,
+        )
+        .padding([5, 10])
+        .width(150)
+        .text_size(13)
+        .style(se_theme::Select { dark }.style())
+        .menu_style(se_theme::Select { dark }.menu_style());
+        let controls = self.panel_controls(&super::docks::PanelId::Scratch, dark);
+        // In a column the form goes under the title.
+        let header: Element<'_, Message> = if dock.is_vertical() {
+            column![
+                row![title, Space::new().width(Length::Fill), controls].align_y(Alignment::Center),
+                name.width(Length::Fill),
+                row![kinds, create].spacing(6).align_y(Alignment::Center),
+            ]
+            .spacing(6)
+            .into()
+        } else {
+            // The form wraps in a strip two columns have made narrow.
+            row![
+                container(
+                    row![title, name.width(200), kinds, create]
+                        .spacing(6)
+                        .align_y(Alignment::Center)
+                        .wrap()
+                )
+                .width(Length::Fill),
+                controls,
+            ]
+            .spacing(6)
+            .into()
+        };
 
         let current = self.current_file.as_ref();
         let mut list = column![].spacing(1);
@@ -421,12 +433,11 @@ impl ArdoiseApp {
                 .style(se_theme::Scrollbar { dark }.style())
                 .height(Length::Fill),
         );
-        column![
-            resize_edge(dark),
-            container(body).padding([8, 12]).height(Length::Fill),
-        ]
-        .height(Length::Fixed(self.panel_height))
-        .into()
+        container(body)
+            .padding([8, 12])
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
     }
 
     /// Where a name is used, as a compact list under the top edge: file and
@@ -1029,7 +1040,7 @@ impl ArdoiseApp {
 /// The height of a tab, and of their bar.
 pub(super) const TAB_HEIGHT: f32 = 34.0;
 
-pub(crate) fn resize_edge<'a>(dark: bool) -> Element<'a, Message> {
+pub(crate) fn resize_edge<'a>(dock: crate::config::Dock, dark: bool) -> Element<'a, Message> {
     iced::widget::mouse_area(
         container(Space::new().height(1))
             .width(Length::Fill)
@@ -1040,118 +1051,12 @@ pub(crate) fn resize_edge<'a>(dark: bool) -> Element<'a, Message> {
             })
             .style(se_theme::rule(dark)),
     )
-    .on_press(Message::PanelResizeStart)
+    .on_press(Message::PanelResizeStart(dock))
     .interaction(iced::mouse::Interaction::ResizingVertically)
     .into()
 }
 
 impl ArdoiseApp {
-    /// The narrow bar at the left: a button for each panel of the sidebar.
-    pub(super) fn activity_bar(&self, dark: bool) -> Element<'_, Message> {
-        let p = se_theme::palette(dark);
-        let tool = |icon: Element<'static, Message>,
-                    open: bool,
-                    tip: String,
-                    msg: Message|
-         -> Element<'_, Message> {
-            let button = button(container(icon).center_x(Length::Fill))
-                .padding([7, 0])
-                .width(Length::Fill)
-                .on_press(msg)
-                .style(move |theme: &iced::Theme, status| {
-                    if open {
-                        (se_theme::GhostButton { dark, active: true }).style()(theme, status)
-                    } else {
-                        (se_theme::Outline { dark }).style()(theme, status)
-                    }
-                });
-            iced::widget::tooltip(
-                button,
-                container(text(tip).size(12))
-                    .padding([4, 8])
-                    .style(se_theme::tooltip(dark)),
-                iced::widget::tooltip::Position::Right,
-            )
-            .gap(6)
-            .delay(std::time::Duration::from_millis(400))
-            .into()
-        };
-        let shown = |on: bool| if on { p.accent } else { p.text };
-        // The panels of the plugins: their glyph (or letter) as the icon.
-        let plugin_tools = |location| {
-            self.plugin_tools(location)
-                .into_iter()
-                .map(|(icon, open, tip, msg)| {
-                    tool(
-                        text(icon)
-                            .font(iced_fonts::NERD_FONT)
-                            .size(15)
-                            .color(shown(open))
-                            .into(),
-                        open,
-                        tip,
-                        msg,
-                    )
-                })
-                .collect::<Vec<_>>()
-        };
-        // The panels of the sidebar at the top, the tools that open under the
-        // editor at the bottom.
-        container(
-            column![
-                tool(
-                    crate::sidebar::icons::files(shown(self.panels.files)),
-                    self.panels.files,
-                    t!("sidebar.files").to_string(),
-                    Message::TogglePanel(crate::sidebar::Panel::Files),
-                ),
-                tool(
-                    crate::sidebar::icons::folder(shown(self.panels.projects)),
-                    self.panels.projects,
-                    t!("sidebar.projects").to_string(),
-                    Message::TogglePanel(crate::sidebar::Panel::Projects),
-                ),
-            ]
-            .extend(plugin_tools(ardoise_plugin::manifest::Location::Sidebar))
-            .extend(plugin_tools(ardoise_plugin::manifest::Location::Right))
-            .push(Space::new().height(Length::Fill))
-            .extend(plugin_tools(ardoise_plugin::manifest::Location::Bottom))
-            .extend([
-                tool(
-                    crate::scratch::icon(shown(self.scratch.open)),
-                    self.scratch.open,
-                    t!("scratch.title").to_string(),
-                    Message::ToggleScratch,
-                ),
-                tool(
-                    super::bookmark_panel::ribbon(shown(self.bookmark_panel.open), false),
-                    self.bookmark_panel.open,
-                    t!("bookmarks.title").to_string(),
-                    Message::ToggleBookmarkPanel,
-                ),
-            ])
-            .extend((!self.results.tabs.is_empty()).then(|| {
-                let open = self.results.open;
-                tool(
-                    text('\u{ea6d}')
-                        .font(iced_fonts::NERD_FONT)
-                        .size(15)
-                        .color(shown(open))
-                        .into(),
-                    open,
-                    t!("results.panel").to_string(),
-                    Message::Results(super::results::ResultsMsg::Hide),
-                )
-            }))
-            .spacing(6),
-        )
-        .padding([8, 6])
-        .width(Length::Fixed(super::ACTIVITY_WIDTH))
-        .height(Length::Fill)
-        .style(se_theme::panel(dark))
-        .into()
-    }
-
     /// In place of the editor when no tab is open: a card with what opens
     /// one.
     pub(super) fn empty_view(&self, dark: bool) -> Element<'_, Message> {

@@ -110,16 +110,21 @@ fn used_keys() -> Vec<(String, String)> {
             } else if path.extension().is_some_and(|e| e == "rs") {
                 let source = std::fs::read_to_string(&path).unwrap();
                 let mut rest = source.as_str();
-                while let Some(at) = rest.find("t!(\"") {
+                while let Some(at) = rest.find("t!(") {
                     // `format!("…")` ends in `t!(` too: only a bare macro counts.
                     let bare = !rest[..at]
                         .chars()
                         .next_back()
                         .is_some_and(|c| c.is_alphanumeric() || c == '_');
-                    rest = &rest[at + 4..];
+                    rest = &rest[at + 3..];
+                    // The key may be on the next line of a long call.
+                    let Some(quoted) = rest.trim_start().strip_prefix('"') else {
+                        continue;
+                    };
                     if !bare {
                         continue;
                     }
+                    rest = quoted;
                     if let Some(end) = rest.find('"') {
                         // Only literal keys: `t!("a.b"` or `t!("a.b", x = …`.
                         let key = &rest[..end];

@@ -115,6 +115,20 @@ fn marked_path(output: &str) -> Option<&str> {
     (!path.is_empty()).then_some(path)
 }
 
+/// Each folder of a `PATH` once, where it first comes. The shell is asked
+/// with the `PATH` the editor already completed, so what its startup files
+/// add would pile up from one start to the next.
+fn once_each(path: &str) -> String {
+    let mut seen = std::collections::HashSet::new();
+    let folders: Vec<_> = std::env::split_paths(path)
+        .filter(|folder| !folder.as_os_str().is_empty() && seen.insert(folder.clone()))
+        .collect();
+    std::env::join_paths(folders)
+        .ok()
+        .and_then(|joined| joined.into_string().ok())
+        .unwrap_or_else(|| path.to_string())
+}
+
 /// The `PATH` of the user's shell (nvm and other version managers set it up
 /// in its startup files, `.zshrc` and `.bashrc` included: the shell is asked
 /// as a login and interactive one), or `None` if the shell is slow or fails:
@@ -141,7 +155,7 @@ fn login_shell_path() -> Option<String> {
     match rx.recv_timeout(std::time::Duration::from_secs(3)) {
         Ok(out) => {
             let _ = child.wait();
-            marked_path(&String::from_utf8_lossy(&out)).map(str::to_string)
+            marked_path(&String::from_utf8_lossy(&out)).map(once_each)
         }
         Err(_) => {
             let _ = child.kill();
@@ -222,7 +236,9 @@ fn complete_path() {
     // The shell's own folders (nvm, ...) come first.
     let (shell, kept) = shell_path();
     if let Some(shell) = shell {
-        let mut first: Vec<std::path::PathBuf> = std::env::split_paths(&shell).collect();
+        // (What was kept before may repeat folders.)
+        let mut first: Vec<std::path::PathBuf> =
+            std::env::split_paths(&once_each(&shell)).collect();
         first.retain(|d| !d.as_os_str().is_empty());
         dirs.retain(|d| !first.contains(d));
         first.extend(dirs);
@@ -347,6 +363,16 @@ mod tests {
         assert!(said(&["a.txt"]).is_none());
         // After `--`, a file of that name.
         assert!(said(&["--", "--help"]).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_keeps_each_folder_once_in_its_first_place() {
+        assert_eq!(
+            super::once_each("/b:/a:/b::/c:/a:/b"),
+            "/b:/a:/c".to_string()
+        );
+        assert_eq!(super::once_each(""), "");
     }
 
     #[test]

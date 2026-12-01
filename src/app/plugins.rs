@@ -2,6 +2,8 @@
 //! panels, commands and items of the status bar, the files and settings
 //! they follow, and the installs of the Plugins page.
 
+use super::docks::PanelId;
+use crate::config::Dock;
 use std::sync::Arc;
 
 use super::*;
@@ -68,6 +70,11 @@ async fn newest_versions(list: Vec<(String, String)>) -> Vec<(String, Result<Str
 }
 
 /// The terminal screen of a panel, if it shows one.
+/// Whether a panel holds a screen, which takes any shape.
+pub(super) fn has_screen(node: &ardoise_plugin::ui::Node) -> bool {
+    screen_of(node).is_some()
+}
+
 fn screen_of(node: &ardoise_plugin::ui::Node) -> Option<&ardoise_plugin::ui::Screen> {
     use ardoise_plugin::ui::Node;
     match node {
@@ -936,7 +943,7 @@ impl ArdoiseApp {
         }
     }
 
-    fn open_plugin_panel(&mut self, key: &PanelKey) {
+    pub(super) fn open_plugin_panel(&mut self, key: &PanelKey) {
         if self.plugin_ensure(&key.0) {
             host::notify(
                 &key.0,
@@ -948,7 +955,7 @@ impl ArdoiseApp {
         }
     }
 
-    fn close_plugin_panel(&mut self, key: &PanelKey) {
+    pub(super) fn close_plugin_panel(&mut self, key: &PanelKey) {
         if self.plugins.git_group().contains(key) {
             self.plugins.git_tab = Some(key.clone());
         }
@@ -969,67 +976,30 @@ impl ArdoiseApp {
             .and_then(|p| p.manifest.contributes.panels.iter().find(|x| x.id == key.1))
             .map(|p| p.location);
         match location {
-            Some(Location::Sidebar) => {
-                if let Some(old) = self.plugins.sidebar.take() {
-                    self.close_plugin_panel(&old);
-                    if old == key {
-                        return;
-                    }
-                }
-                // It takes the place of the panels of the app.
-                self.panels = crate::sidebar::Panels {
-                    files: false,
-                    projects: false,
-                };
-                self.show_sidebar = true;
-                self.open_plugin_panel(&key);
-                self.plugins.sidebar = Some(key);
-            }
-            Some(Location::Bottom) => {
-                if let Some(old) = self.plugins.bottom.take() {
-                    self.close_plugin_panel(&old);
-                    if old == key {
-                        return;
-                    }
-                }
-                self.open_plugin_panel(&key);
-                // One tool panel at the bottom: those of the app step aside.
-                self.scratch.open = false;
-                self.bookmark_panel.open = false;
-                self.plugins.bottom = Some(key);
-            }
-            Some(Location::Right) => {
-                if let Some(old) = self.plugins.right.take() {
-                    self.close_plugin_panel(&old);
-                    if old == key {
-                        return;
-                    }
-                }
-                self.open_plugin_panel(&key);
-                self.plugins.right = Some(key);
-            }
             Some(Location::Settings) => {
                 let _ = self.plugin_update(PluginMsg::ToggleSettings(key.0));
+            }
+            Some(_) => {
+                let _ = self.toggle_panel(&PanelId::Plugin(key));
             }
             None => {}
         }
     }
 
-    /// A tool panel of the app opens under the editor: the plugin's one
-    /// steps aside (one tool panel at the bottom), and its screen lets the
-    /// keyboard go.
-    pub(super) fn plugin_bottom_yield(&mut self) {
-        if let Some(old) = self.plugins.bottom.take() {
-            self.close_plugin_panel(&old);
+    /// Puts away the panels of the plugin `id` in sight. Whether there was
+    /// one.
+    pub(super) fn close_plugin_panels_of(&mut self, id: &str) -> bool {
+        let open: Vec<PanelId> = Dock::ALL
+            .into_iter()
+            .filter_map(|dock| self.plugins.slot(dock).clone())
+            .filter(|key| key.0 == id)
+            .map(PanelId::Plugin)
+            .filter(|panel| self.panel_in_sight(panel))
+            .collect();
+        for panel in &open {
+            self.close_panel(panel);
         }
-        self.plugins.screen_focus = None;
-    }
-
-    /// A panel of the app was opened in the sidebar: the plugin's one closes.
-    pub(super) fn plugin_sidebar_yield(&mut self) {
-        if let Some(old) = self.plugins.sidebar.take() {
-            self.close_plugin_panel(&old);
-        }
+        !open.is_empty()
     }
 
     /// After a panel was drawn or shown: the keyboard stays with its
@@ -1054,13 +1024,7 @@ impl ArdoiseApp {
         {
             self.plugins.screen_focus = id.clone().map(|id| (key.clone(), id));
         }
-        let shown = [
-            &self.plugins.sidebar,
-            &self.plugins.bottom,
-            &self.plugins.right,
-        ]
-        .into_iter()
-        .any(|k| k.as_ref() == Some(key));
+        let shown = self.plugins.dock_showing(key).is_some();
         let free = self.overlay == ActiveOverlay::None && !self.show_preferences;
         if let Some(id) = id.filter(|_| shown && free && wanted != 0) {
             if self.plugins.screen_grants.get(key) != Some(&wanted) {
@@ -1169,11 +1133,11 @@ impl ArdoiseApp {
                 Task::none()
             }
             PluginMsg::ToggleGitGroup => {
-                let open = self
-                    .plugins
-                    .bottom
-                    .clone()
-                    .filter(|k| self.plugins.git_group().contains(k));
+                let group = self.plugins.git_group();
+                let open = Dock::ALL
+                    .into_iter()
+                    .filter_map(|dock| self.plugins.slot(dock).clone())
+                    .find(|k| group.contains(k));
                 if let Some(key) = open.or_else(|| self.plugins.git_group_front()) {
                     // The one open closes; another opens.
                     self.toggle_plugin_panel(key);
@@ -1183,16 +1147,9 @@ impl ArdoiseApp {
             PluginMsg::GroupTab(plugin, panel) => {
                 let key = (plugin, panel);
                 // A click on the tab on show leaves it there.
-                if self.plugins.bottom.as_ref() != Some(&key) {
+                if self.plugins.dock_showing(&key).is_none() {
                     self.toggle_plugin_panel(key);
                 }
-                Task::none()
-            }
-            PluginMsg::CloseRight => {
-                if let Some(old) = self.plugins.right.take() {
-                    self.close_plugin_panel(&old);
-                }
-                self.plugins.screen_focus = None;
                 Task::none()
             }
             PluginMsg::RightResizeStart => {
@@ -1202,7 +1159,10 @@ impl ArdoiseApp {
             PluginMsg::RightResize(x) => {
                 let most =
                     (self.config.window_width * 0.6).clamp(super::RIGHT_MIN, super::RIGHT_MAX);
-                self.right_width = (self.config.window_width - x).clamp(super::RIGHT_MIN, most);
+                // The bar of the panels of the right is past it.
+                let bar = super::ACTIVITY_WIDTH + 1.0;
+                self.right_width =
+                    (self.config.window_width - bar - x).clamp(super::RIGHT_MIN, most);
                 Task::none()
             }
             PluginMsg::RightResizeEnd => {
@@ -1230,10 +1190,6 @@ impl ArdoiseApp {
                         value: Some(Value::String(text)),
                     },
                 );
-                Task::none()
-            }
-            PluginMsg::CloseBottom => {
-                self.plugin_bottom_yield();
                 Task::none()
             }
             PluginMsg::Ui(plugin, panel, action, value) => {
@@ -1528,16 +1484,13 @@ impl ArdoiseApp {
             }
             PluginMsg::Restart(id) => {
                 if self.plugin_ensure(&id) {
-                    let open: Vec<PanelKey> = [
-                        self.plugins.sidebar.clone(),
-                        self.plugins.bottom.clone(),
-                        self.plugins.right.clone(),
-                        self.plugins.settings_open.clone(),
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .filter(|k| k.0 == id)
-                    .collect();
+                    let open: Vec<PanelKey> = self
+                        .plugins
+                        .open_slots_mut()
+                        .into_iter()
+                        .filter_map(|slot| slot.clone())
+                        .filter(|k| k.0 == id)
+                        .collect();
                     for key in open {
                         host::notify(&key.0, methods::PANEL_OPENED, PanelParams { panel: key.1 });
                     }
@@ -1637,12 +1590,7 @@ impl ArdoiseApp {
                                 .iter()
                                 .any(|p| p.id == k.1)
                         };
-                        for slot in [
-                            &mut self.plugins.sidebar,
-                            &mut self.plugins.bottom,
-                            &mut self.plugins.right,
-                            &mut self.plugins.settings_open,
-                        ] {
+                        for slot in self.plugins.open_slots_mut() {
                             if slot.as_ref().is_some_and(|k| k.0 == id && !has(k)) {
                                 *slot = None;
                             }
@@ -1723,12 +1671,7 @@ impl ArdoiseApp {
                         self.plugins.crashed.remove(&id);
                         self.plugins.updates.remove(&id);
                         self.plugins.errors.remove(&id);
-                        for slot in [
-                            &mut self.plugins.sidebar,
-                            &mut self.plugins.bottom,
-                            &mut self.plugins.right,
-                            &mut self.plugins.settings_open,
-                        ] {
+                        for slot in self.plugins.open_slots_mut() {
                             if slot.as_ref().is_some_and(|k| k.0 == id) {
                                 *slot = None;
                             }
@@ -2037,14 +1980,7 @@ impl ArdoiseApp {
                     methods::SHOW_PANEL => {
                         if let Ok(p) = serde_json::from_value::<PanelParams>(params) {
                             let key = (id, p.panel);
-                            let open = [
-                                &self.plugins.sidebar,
-                                &self.plugins.bottom,
-                                &self.plugins.right,
-                            ]
-                            .into_iter()
-                            .any(|k| k.as_ref() == Some(&key));
-                            if !open {
+                            if !self.panel_in_sight(&PanelId::Plugin(key.clone())) {
                                 self.toggle_plugin_panel(key.clone());
                             }
                             follow = self.screen_follows(&key);
@@ -2371,87 +2307,22 @@ impl ArdoiseApp {
         self.plugin_update(PluginMsg::ToggleSettings(id.to_string()))
     }
 
-    /// The panels of the installed plugins, for the View › Panel menu:
-    /// (title, what shows it). Git and the terminal have entries of their own
-    /// (with their shortcut), so they are not here twice.
-    pub(super) fn menu_panels(&self) -> Vec<(String, Message)> {
-        let locale = rust_i18n::locale();
-        [Location::Sidebar, Location::Bottom, Location::Right]
-            .into_iter()
-            .flat_map(|location| self.plugins.panels(location))
-            .filter(|(plugin, _)| {
-                ![
-                    crate::plugins::migrate::GIT,
-                    crate::plugins::migrate::TERMINAL,
-                ]
-                .contains(&plugin.id())
-            })
-            .map(|(plugin, panel)| {
-                (
-                    panel.title.get(&locale).to_string(),
-                    plugin_msg(PluginMsg::TogglePanel(
-                        plugin.id().to_string(),
-                        panel.id.clone(),
-                    )),
-                )
-            })
-            .collect()
-    }
-
-    pub(super) fn plugin_tools(&self, location: Location) -> Vec<(String, bool, String, Message)> {
-        let open = match location {
-            Location::Sidebar => self.plugins.sidebar.as_ref().filter(|_| self.show_sidebar),
-            Location::Bottom => self.plugins.bottom.as_ref(),
-            Location::Right => self.plugins.right.as_ref(),
-            // No button: the settings are in the preferences.
-            Location::Settings => return Vec::new(),
-        };
-        let locale = rust_i18n::locale();
-        // With a plugin that goes with Git, the panels of the group share one
-        // button, which stands where the first of them would.
-        let members = match location {
-            Location::Bottom => self.plugins.git_group(),
-            _ => Vec::new(),
-        };
-        let grouped = members.iter().any(|k| k.0 != crate::plugins::migrate::GIT);
-        let mut group_placed = false;
-        self.plugins
-            .panels(location)
-            .into_iter()
-            .filter_map(|(plugin, panel)| {
-                let member = grouped
-                    && members
-                        .iter()
-                        .any(|k| k.0 == plugin.id() && k.1 == panel.id);
-                if member {
-                    return (!std::mem::replace(&mut group_placed, true)).then(|| {
-                        (
-                            // The picto of Git, whoever is in the group.
-                            "\u{e725}".to_string(),
-                            open.is_some_and(|k| members.contains(k)),
-                            "Git".to_string(),
-                            plugin_msg(PluginMsg::ToggleGitGroup),
-                        )
-                    });
-                }
-                let title = panel.title.get(&locale).to_string();
-                let icon = panel_icon(panel.icon.as_deref(), &title);
-                let is_open = open.is_some_and(|k| k.0 == plugin.id() && k.1 == panel.id);
-                Some((
-                    icon,
-                    is_open,
-                    title,
-                    plugin_msg(PluginMsg::TogglePanel(
-                        plugin.id().to_string(),
-                        panel.id.clone(),
-                    )),
-                ))
-            })
-            .collect()
+    /// The picto of a panel of a plugin: its glyph, or its first letter.
+    pub(super) fn plugin_icon(&self, key: &PanelKey) -> String {
+        let panel = self
+            .plugins
+            .get(&key.0)
+            .and_then(|p| p.manifest.contributes.panels.iter().find(|x| x.id == key.1));
+        let title = self.plugins.panel_title(key);
+        panel_icon(panel.and_then(|p| p.icon.as_deref()), &title)
     }
 
     /// The content of a panel: what the plugin sent, or why there is nothing.
-    fn plugin_panel_body<'a>(&'a self, key: &PanelKey, dark: bool) -> Element<'a, Message> {
+    pub(super) fn plugin_panel_body<'a>(
+        &'a self,
+        key: &PanelKey,
+        dark: bool,
+    ) -> Element<'a, Message> {
         let p = se_theme::palette(dark);
         if let Some(node) = self.plugins.views.get(key) {
             return crate::plugins::render::view(&self.plugins, key, node, dark);
@@ -2479,14 +2350,14 @@ impl ArdoiseApp {
             .into()
     }
 
-    fn plugin_panel_header<'a>(
+    pub(super) fn plugin_panel_header<'a>(
         &'a self,
         key: &PanelKey,
         dark: bool,
-        close: Option<Message>,
+        controls: Element<'static, Message>,
     ) -> Element<'a, Message> {
         let p = se_theme::palette(dark);
-        let mut header = match self.plugins.group_tabs(key) {
+        let header = match self.plugins.group_tabs(key) {
             // The panels of the group, one tab each.
             Some(tabs) => tabs
                 .into_iter()
@@ -2511,89 +2382,10 @@ impl ArdoiseApp {
                 .color(p.muted)]
             .align_y(Alignment::Center),
         };
-        if let Some(close) = close {
-            header = header
-                .push(Space::new().width(Length::Fill))
-                .push(crate::theme::with_tip(
-                    dark,
-                    button(text("×").size(16).color(p.muted))
-                        .padding([2, 6])
-                        .on_press(close)
-                        .style(
-                            (se_theme::GhostButton {
-                                dark,
-                                active: false,
-                            })
-                            .style(),
-                        ),
-                    t!("popin.close").to_string(),
-                ));
-        }
-        header.into()
-    }
-
-    /// The panel of a plugin in the sidebar, if one is open.
-    pub(super) fn plugin_sidebar(&self, dark: bool) -> Option<Element<'_, Message>> {
-        let key = self.plugins.sidebar.as_ref()?;
-        Some(
-            container(
-                iced::widget::column![
-                    self.plugin_panel_header(key, dark, None),
-                    self.plugin_panel_body(key, dark)
-                ]
-                .spacing(10),
-            )
-            .padding([10, 12])
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .style(se_theme::panel(dark))
-            .into(),
-        )
-    }
-
-    /// The panel of a plugin at the right of the editor, if one is open.
-    pub(super) fn plugin_right(&self, dark: bool, width: f32) -> Option<Element<'_, Message>> {
-        let key = self.plugins.right.as_ref()?;
-        Some(
-            container(
-                iced::widget::column![
-                    self.plugin_panel_header(key, dark, Some(plugin_msg(PluginMsg::CloseRight))),
-                    self.plugin_panel_body(key, dark)
-                ]
-                .spacing(8),
-            )
-            .padding([8, 12])
-            .width(Length::Fixed(width))
-            .height(Length::Fill)
-            .style(se_theme::panel(dark))
-            .into(),
-        )
-    }
-
-    /// The panel of a plugin under the editor, if one is open.
-    pub(super) fn plugin_bottom(&self, dark: bool) -> Option<Element<'_, Message>> {
-        let key = self.plugins.bottom.as_ref()?;
-        Some(
-            container(iced::widget::column![
-                super::resize_edge(dark),
-                container(
-                    iced::widget::column![
-                        self.plugin_panel_header(
-                            key,
-                            dark,
-                            Some(plugin_msg(PluginMsg::CloseBottom))
-                        ),
-                        self.plugin_panel_body(key, dark)
-                    ]
-                    .spacing(6)
-                )
-                .padding([6, 14])
-                .height(Length::Fill)
-            ])
-            .height(Length::Fixed(self.panel_height))
-            .width(Length::Fill)
-            .into(),
-        )
+        header
+            .push(Space::new().width(Length::Fill))
+            .push(controls)
+            .into()
     }
 
     /// The items of the status bar the plugins set: text, tooltip, click.
@@ -2768,6 +2560,16 @@ fn panel_icon(icon: Option<&str>, title: &str) -> String {
     }
 }
 
+/// The buttons of the panels of the plugins at a place: lit, name.
+#[cfg(test)]
+fn plugin_buttons(app: &ArdoiseApp, dock: Dock) -> Vec<(bool, String)> {
+    app.tools_at(dock, true)
+        .into_iter()
+        .filter(|tool| matches!(tool.message, Message::Plugin(_)))
+        .map(|tool| (tool.open, tool.tip))
+        .collect()
+}
+
 #[cfg(test)]
 mod icon_tests {
     use super::panel_icon;
@@ -2784,6 +2586,7 @@ mod icon_tests {
 
 #[cfg(all(test, unix))]
 mod tests {
+    use super::plugin_buttons;
     use super::*;
     use std::time::{Duration, Instant};
 
@@ -2876,7 +2679,7 @@ while True:
             .plugin_commands()
             .iter()
             .any(|(p, c, label)| p == &id && c == "e2e.ask" && label == "E2E: Ask"));
-        assert_eq!(app.plugin_tools(Location::Sidebar).len(), 1);
+        assert_eq!(plugin_buttons(&app, Dock::Left).len(), 1);
 
         // The panel opens: the plugin starts and draws it.
         let _ = app.update(Message::Plugin(PluginMsg::TogglePanel(
@@ -2996,6 +2799,7 @@ pub(super) async fn merge_written(
 
 #[cfg(test)]
 mod tab_tests {
+    use super::plugin_buttons;
     use super::*;
     use ardoise_plugin::ui::{column, editor, text};
 
@@ -3051,10 +2855,7 @@ mod tab_tests {
     }
 
     fn buttons(app: &ArdoiseApp) -> Vec<(bool, String)> {
-        app.plugin_tools(Location::Bottom)
-            .into_iter()
-            .map(|(_, open, title, _)| (open, title))
-            .collect()
+        plugin_buttons(app, Dock::Bottom)
     }
 
     #[test]
@@ -3106,8 +2907,12 @@ mod tab_tests {
     #[test]
     fn the_panel_menu_lists_the_panels_of_every_plugin_installed_and_only_those() {
         let mut app = app_with_plugin();
-        // The plugin of the tests has no panel: nothing for it.
-        assert!(app.menu_panels().is_empty());
+        let names = |app: &ArdoiseApp| -> Vec<String> {
+            app.all_panels().into_iter().map(|(_, name)| name).collect()
+        };
+        // The plugin of the tests has no panel: the editor's alone.
+        let own = names(&app);
+        assert_eq!(own.len(), 6, "{own:?}");
         install(
             &mut app,
             r#"{"id": "acme.api", "name": "API", "version": "1.0.0", "api": 1, "command": ["bin/none"],
@@ -3117,28 +2922,31 @@ mod tab_tests {
                     {"id": "prefs", "title": "Settings", "location": "settings"}
                 ]}}"#,
         );
-        let titles: Vec<String> = app.menu_panels().into_iter().map(|(t, _)| t).collect();
-        assert_eq!(titles, vec!["API".to_string(), "Log".to_string()]);
-        // Git and the terminal have entries of their own: not twice.
-        install(
-            &mut app,
-            r#"{"id": "ardoise.git", "name": "Git", "version": "1.0.0", "api": 1, "command": ["bin/none"],
-                "contributes": {"panels": [{"id": "git", "title": "Git", "location": "sidebar"}]}}"#,
+        let with = names(&app);
+        assert_eq!(with.len(), 8);
+        assert!(with.contains(&"API".to_string()) && with.contains(&"Log".to_string()));
+        assert!(
+            !with.contains(&"Settings".to_string()),
+            "no panel of its own"
         );
-        assert_eq!(app.menu_panels().len(), 2);
         // Another plugin comes: its panel shows at once.
         install(
             &mut app,
             r#"{"id": "acme.db", "name": "DB", "version": "1.0.0", "api": 1, "command": ["bin/none"],
                 "contributes": {"panels": [{"id": "db", "title": "Database", "location": "sidebar"}]}}"#,
         );
-        let titles: Vec<String> = app.menu_panels().into_iter().map(|(t, _)| t).collect();
-        assert!(titles.contains(&"Database".to_string()));
-        // What an entry does: shows its panel.
-        let (_, message) = &app.menu_panels()[0];
+        assert!(names(&app).contains(&"Database".to_string()));
+        // What an entry does: hides its panel, ticked as it is shown.
+        let (label, message) = app
+            .menu_panels()
+            .into_iter()
+            .find(|(label, _)| label.ends_with("API"))
+            .expect("listed");
+        assert_eq!(label, crate::menus::ticked(true, "API"));
         assert!(matches!(
             message,
-            Message::Plugin(PluginMsg::TogglePanel(plugin, panel)) if plugin == "acme.api" && panel == "api"
+            Message::PanelShown(PanelId::Plugin(key), false)
+                if key.0 == "acme.api" && key.1 == "api"
         ));
     }
 
@@ -3349,7 +3157,7 @@ mod tab_tests {
         assert_eq!(app.plugins.sent_workspace, Some(Vec::new()));
         app.projects.roots = vec![PathBuf::from("/repo")];
         // Looked at after each message.
-        let _ = app.update(Message::Plugin(PluginMsg::CloseRight));
+        let _ = app.update(Message::Plugin(PluginMsg::RightResizeEnd));
         assert_eq!(
             app.plugins.sent_workspace,
             Some(vec![PathBuf::from("/repo")])
@@ -3373,22 +3181,70 @@ mod tab_tests {
         assert_eq!(app.plugins.right.as_ref(), Some(&chat));
         assert_eq!(app.plugins.bottom.as_ref(), Some(&out), "both stay");
         assert!(app.plugins.has_open_panel("test.chat"));
-        assert!(app.plugin_right(true, 440.0).is_some());
-        assert_eq!(app.plugin_tools(Location::Right).len(), 1);
-        assert!(app.plugin_tools(Location::Right)[0].1, "its button is lit");
+        assert!(app.dock_content(Dock::Right, 440.0, true).is_some());
+        assert_eq!(
+            plugin_buttons(&app, Dock::Right),
+            [(true, "Chat".to_string())],
+            "its button is lit"
+        );
         // Dragged by its left edge, within limits, and remembered.
         app.config.window_width = 1600.0;
-        let _ = app.plugin_update(PluginMsg::RightResize(1000.0));
+        // (Left of the bar of the panels of the right.)
+        let _ = app.plugin_update(PluginMsg::RightResize(955.0));
         assert_eq!(app.right_width, 600.0);
         let _ = app.plugin_update(PluginMsg::RightResize(1590.0));
         assert_eq!(app.right_width, crate::app::RIGHT_MIN);
         let _ = app.plugin_update(PluginMsg::RightResizeEnd);
         assert_eq!(app.config.right_panel_width, crate::app::RIGHT_MIN);
-        let _ = app.plugin_update(PluginMsg::CloseRight);
+        let _ = app.update(Message::PanelMinimize(PanelId::Plugin(chat.clone())));
         assert!(app.plugins.right.is_none());
         app.toggle_plugin_panel(chat.clone());
         app.toggle_plugin_panel(chat);
         assert!(app.plugins.right.is_none(), "its button closes it too");
+    }
+
+    #[test]
+    fn a_panel_of_a_plugin_is_drawn_in_every_place_whatever_its_shape() {
+        use ardoise_plugin::ui::{button, column, input, row, text};
+        let mut app = ArdoiseApp::blank(Config::default());
+        app.config.panel_docks.clear();
+        app.config.hidden_panels.clear();
+        app.config.window_width = 900.0;
+        app.config.window_height = 600.0;
+        install(
+            &mut app,
+            r#"{"id": "test.shapes", "name": "Shapes", "version": "1.0.0", "api": 1,
+                "command": ["bin/none"], "contributes": {"panels": [
+                    {"id": "wide", "title": "Wide", "location": "bottom"},
+                    {"id": "tall", "title": "Tall", "location": "sidebar"}]}}"#,
+        );
+        for name in ["wide", "tall"] {
+            let key: PanelKey = ("test.shapes".into(), name.into());
+            // A row and a list long enough to need all the room.
+            let mut lines = vec![row([
+                button("Run", "run"),
+                input("filter", "", "Filter"),
+                text("a rather long line that says what the panel is about"),
+            ])];
+            lines.extend((0..60).map(|i| text(format!("line {i}"))));
+            app.plugins.set_view(key.clone(), column(lines));
+            let panel = PanelId::Plugin(key.clone());
+            let _ = app.open_panel(&panel);
+            for dock in Dock::ALL {
+                let _ = app.update(Message::PanelDock(panel.clone(), dock));
+                assert_eq!(app.plugins.slot(dock).as_ref(), Some(&key));
+                // Laid out and searched: a widget that can't take its shape
+                // would panic here.
+                let mut ui = iced_test::Simulator::with_size(
+                    iced::Settings::default(),
+                    (900.0, 600.0),
+                    app.view(),
+                );
+                assert!(ui.find("line 0").is_ok(), "{name} {dock:?}");
+            }
+            let _ = app.update(Message::PanelMinimize(panel));
+            assert!(Dock::ALL.iter().all(|d| app.plugins.slot(*d).is_none()));
+        }
     }
 
     #[test]
