@@ -86,6 +86,7 @@
   "prefs.language": "Langue",
   "ctx.select_all": "Sélectionner tout",
   "ctx.cut": "Couper",
+  "ctx.send_to_terminal": "Envoyer au terminal",
   "ctx.copy": "Copier",
   "ctx.paste": "Coller",
   "ctx.delete": "Supprimer",

@@ -67,6 +67,29 @@ async fn newest_versions(list: Vec<(String, String)>) -> Vec<(String, Result<Str
     out
 }
 
+/// The terminal screen of a panel, if it shows one.
+fn screen_of(node: &ardoise_plugin::ui::Node) -> Option<&ardoise_plugin::ui::Screen> {
+    use ardoise_plugin::ui::Node;
+    match node {
+        Node::Screen(screen) => Some(screen),
+        Node::Column { children, .. } | Node::Row { children, .. } => {
+            children.iter().find_map(screen_of)
+        }
+        Node::Scroll { child, .. } => screen_of(child),
+        _ => None,
+    }
+}
+
+/// What is selected, offered to the middle button (Linux has it apart from
+/// the clipboard).
+fn write_selection(text: String) -> Task<Message> {
+    if cfg!(target_os = "linux") {
+        iced::clipboard::write_primary(text)
+    } else {
+        Task::none()
+    }
+}
+
 pub(super) fn open_url(url: &str) {
     let program = if cfg!(target_os = "macos") {
         "open"
@@ -1009,6 +1032,120 @@ impl ArdoiseApp {
         }
     }
 
+    /// After a panel was drawn or shown: the keyboard stays with its
+    /// screen as terminals change, goes to it when the plugin asks, and what
+    /// it newly selected can be pasted with the middle button.
+    pub(super) fn screen_follows(&mut self, key: &PanelKey) -> Task<Message> {
+        let screen = self.plugins.views.get(key).and_then(screen_of);
+        let (id, wanted, selected) = match screen {
+            Some(s) => (
+                Some(s.id.clone()),
+                s.focus,
+                s.selection.as_ref().map(|sel| sel.text.clone()),
+            ),
+            None => (None, 0, None),
+        };
+        // Another terminal in the place of the one that had the keyboard.
+        if self
+            .plugins
+            .screen_focus
+            .as_ref()
+            .is_some_and(|(of, _)| of == key)
+        {
+            self.plugins.screen_focus = id.clone().map(|id| (key.clone(), id));
+        }
+        let shown = [
+            &self.plugins.sidebar,
+            &self.plugins.bottom,
+            &self.plugins.right,
+        ]
+        .into_iter()
+        .any(|k| k.as_ref() == Some(key));
+        let free = self.overlay == ActiveOverlay::None && !self.show_preferences;
+        if let Some(id) = id.filter(|_| shown && free && wanted != 0) {
+            if self.plugins.screen_grants.get(key) != Some(&wanted) {
+                self.plugins.screen_grants.insert(key.clone(), wanted);
+                self.plugins.screen_focus = Some((key.clone(), id));
+                self.plugins.panel_focus = None;
+            }
+        }
+        let Some(selected) = selected.filter(|t| !t.is_empty()) else {
+            self.plugins.screen_primary.remove(key);
+            return Task::none();
+        };
+        if self.plugins.screen_primary.get(key) == Some(&selected) {
+            return Task::none();
+        }
+        self.plugins
+            .screen_primary
+            .insert(key.clone(), selected.clone());
+        write_selection(selected)
+    }
+
+    fn screen_picked(&mut self, picked: crate::plugins::screen::Picked) -> Task<Message> {
+        let key = (picked.plugin.clone(), picked.panel.clone());
+        self.plugins.screen_focus = Some((key.clone(), picked.screen.clone()));
+        self.plugins.panel_focus = None;
+        if picked.kept_by_plugin {
+            // The plugin keeps it, and shows it back with its whole text.
+            let input = match picked.range {
+                Some((from, to)) => ardoise_plugin::ui::ScreenInput::Select { from, to },
+                None => ardoise_plugin::ui::ScreenInput::Deselect,
+            };
+            host::notify(
+                &picked.plugin,
+                methods::UI_EVENT,
+                UiEvent {
+                    panel: picked.panel,
+                    action: picked.screen,
+                    value: serde_json::to_value(input).ok(),
+                },
+            );
+            return Task::none();
+        }
+        match picked.text {
+            Some(text) => {
+                self.plugins
+                    .screen_selections
+                    .insert(key, (picked.screen, text.clone()));
+                write_selection(text)
+            }
+            None => {
+                self.plugins.screen_selections.remove(&key);
+                Task::none()
+            }
+        }
+    }
+
+    /// Puts the text selected in the editor on the command line of the
+    /// terminal.
+    pub(super) fn send_to_terminal(&mut self) -> Task<Message> {
+        let id = crate::plugins::migrate::TERMINAL;
+        let Some(text) = self
+            .editor
+            .content
+            .selection()
+            .filter(|text| !text.is_empty())
+        else {
+            return Task::none();
+        };
+        if self.plugins.get(id).is_none() {
+            self.set_status(t!("terminal.plugin_missing"), true);
+            return Task::none();
+        }
+        let open = self.plugin_update(PluginMsg::Run(id.to_string(), "terminal.toggle".into()));
+        host::notify(
+            id,
+            methods::UI_EVENT,
+            UiEvent {
+                panel: "terminal".into(),
+                action: "send_text".into(),
+                value: Some(Value::String(text)),
+            },
+        );
+        open
+    }
+
     pub(super) fn plugin_update(&mut self, msg: PluginMsg) -> Task<Message> {
         match msg {
             PluginMsg::Incoming(Incoming::Rpc(id, message)) => self.plugin_incoming(id, message),
@@ -1101,6 +1238,18 @@ impl ArdoiseApp {
             }
             PluginMsg::Ui(plugin, panel, action, value) => {
                 self.plugin_settings_touched(&plugin, &panel);
+                // Typing in a terminal, or going through its history,
+                // leaves nothing selected there (the editor only keeps it
+                // for the screens whose plugin doesn't).
+                if value
+                    .as_ref()
+                    .and_then(|v| v.get("kind"))
+                    .is_some_and(|kind| kind == "input" || kind == "scroll")
+                {
+                    self.plugins
+                        .screen_selections
+                        .remove(&(plugin.clone(), panel.clone()));
+                }
                 // The panel clicked in: its keys work now.
                 self.plugins.panel_focus = Some((plugin.clone(), panel.clone()));
                 host::notify(
@@ -1235,6 +1384,66 @@ impl ArdoiseApp {
                 Task::none()
             }
             PluginMsg::ScreenCopy(text) => iced::clipboard::write(text),
+            PluginMsg::ScreenSelected(picked) => self.screen_picked(*picked),
+            PluginMsg::ScreenPastePrimary(plugin, panel, id, bracketed) => {
+                self.plugins.screen_focus = Some(((plugin.clone(), panel.clone()), id.clone()));
+                self.plugins.panel_focus = None;
+                iced::clipboard::read_primary().map(move |text| {
+                    plugin_msg(PluginMsg::ScreenPasted(
+                        plugin.clone(),
+                        panel.clone(),
+                        id.clone(),
+                        bracketed,
+                        text,
+                    ))
+                })
+            }
+            PluginMsg::ScreenAction(plugin, panel, id, action) => {
+                let key = (plugin.clone(), panel.clone());
+                // The screen keeps the keyboard, unless what comes next (a
+                // search field, even one already open) asks for it.
+                self.plugins.screen_focus = Some((key.clone(), id));
+                self.plugins.panel_focus = None;
+                self.plugins.autofocused.retain(|(of, _)| *of != key);
+                host::notify(
+                    &plugin,
+                    methods::UI_EVENT,
+                    UiEvent {
+                        panel,
+                        action,
+                        value: None,
+                    },
+                );
+                Task::none()
+            }
+            PluginMsg::FieldFocused(plugin, panel, field) => {
+                self.plugins.autofocused.insert(((plugin, panel), field));
+                self.plugins.screen_focus = None;
+                self.plugins.panel_focus = None;
+                Task::none()
+            }
+            PluginMsg::FieldCancel(plugin, panel, action) => {
+                // The terminal of the panel takes the keyboard back.
+                let key = (plugin.clone(), panel.clone());
+                let screen = self
+                    .plugins
+                    .views
+                    .get(&key)
+                    .and_then(screen_of)
+                    .map(|s| s.id.clone());
+                self.plugins.screen_focus = screen.map(|id| (key, id));
+                self.plugins.panel_focus = None;
+                host::notify(
+                    &plugin,
+                    methods::UI_EVENT,
+                    UiEvent {
+                        panel,
+                        action,
+                        value: None,
+                    },
+                );
+                Task::none()
+            }
             PluginMsg::ScreenPaste(plugin, panel, id, bracketed) => {
                 iced::clipboard::read().map(move |text| {
                     plugin_msg(PluginMsg::ScreenPasted(
@@ -1290,7 +1499,14 @@ impl ArdoiseApp {
                 } else {
                     dir
                 };
-                match crate::places::location_with(&word, &dir, &mut |p| p.is_file()) {
+                let web = ["http://", "https://"]
+                    .iter()
+                    .any(|scheme| word.starts_with(scheme));
+                if web {
+                    open_url(&word);
+                    return Task::none();
+                }
+                match crate::plugins::screen::file_named(&word, &dir) {
                     Some(at) => self.open_place(at),
                     None => Task::none(),
                 }
@@ -1692,7 +1908,10 @@ impl ArdoiseApp {
                             if known {
                                 let key = (id, p.panel);
                                 self.plugins.set_view(key.clone(), p.root);
-                                follow = self.plugin_grids_follow(&key);
+                                follow = Task::batch([
+                                    self.plugin_grids_follow(&key),
+                                    self.screen_follows(&key),
+                                ]);
                             }
                         }
                     }
@@ -1826,8 +2045,9 @@ impl ArdoiseApp {
                             .into_iter()
                             .any(|k| k.as_ref() == Some(&key));
                             if !open {
-                                self.toggle_plugin_panel(key);
+                                self.toggle_plugin_panel(key.clone());
                             }
+                            follow = self.screen_follows(&key);
                         }
                     }
                     methods::PUBLISH_DIAGNOSTICS => {
@@ -3472,5 +3692,114 @@ mod tab_tests {
         // Worked out once: a second start installs what is left only.
         let _ = app.plugins_carry();
         assert_eq!(app.config.plugins_to_carry.len(), 3);
+    }
+
+    fn screen_panel(id: &str, focus: u64, selected: Option<&str>) -> ardoise_plugin::ui::Node {
+        use ardoise_plugin::ui::Node;
+        Node::Screen(Box::new(ardoise_plugin::ui::Screen {
+            id: id.into(),
+            size: (2, 10),
+            focus,
+            top: Some(0),
+            selection: selected.map(|text| ardoise_plugin::ui::ScreenSelection {
+                from: (0, 0),
+                to: (0, 3),
+                text: text.into(),
+            }),
+            ..Default::default()
+        }))
+    }
+
+    #[test]
+    fn the_keyboard_goes_to_a_terminal_that_asks_and_stays_as_they_change() {
+        let mut app = ArdoiseApp::blank(Config::default());
+        app.start_untitled();
+        let key: PanelKey = ("ardoise.terminal".into(), "terminal".into());
+        let draw = |app: &mut ArdoiseApp, id: &str, focus: u64| {
+            app.plugins
+                .set_view(key.clone(), screen_panel(id, focus, None));
+            let _ = app.screen_follows(&key);
+        };
+        let focused = |app: &ArdoiseApp| app.plugins.screen_focus.clone().map(|(_, id)| id);
+        // Not on show: nothing takes the keyboard.
+        draw(&mut app, "screen:1", 1);
+        assert_eq!(focused(&app), None);
+        app.plugins.bottom = Some(key.clone());
+        draw(&mut app, "screen:1", 1);
+        assert_eq!(focused(&app), Some("screen:1".into()));
+        // Another terminal in its place (a shell that ended) keeps it.
+        draw(&mut app, "screen:2", 1);
+        assert_eq!(focused(&app), Some("screen:2".into()));
+        // Left for the editor: drawing again takes nothing back.
+        app.plugins.screen_focus = None;
+        draw(&mut app, "screen:2", 1);
+        assert_eq!(focused(&app), None);
+        // Asked again (a tab chosen, a new terminal), it comes.
+        draw(&mut app, "screen:3", 2);
+        assert_eq!(focused(&app), Some("screen:3".into()));
+        // Not from under a window over the editor.
+        app.plugins.screen_focus = None;
+        app.show_preferences = true;
+        draw(&mut app, "screen:3", 3);
+        assert_eq!(focused(&app), None);
+        // What a plugin shows as selected is offered to the middle button.
+        app.plugins
+            .set_view(key.clone(), screen_panel("screen:3", 3, Some("text")));
+        let _ = app.screen_follows(&key);
+        assert_eq!(
+            app.plugins.screen_primary.get(&key).map(String::as_str),
+            Some("text")
+        );
+        app.plugins.forget("ardoise.terminal");
+        assert!(app.plugins.screen_primary.is_empty() && app.plugins.screen_grants.is_empty());
+    }
+
+    #[test]
+    fn with_the_keyboard_in_a_terminal_escape_shift_and_typing_stay_there() {
+        let mut app = ArdoiseApp::blank(Config::default());
+        app.start_untitled();
+        let _ = app.update(Message::ToggleSearch);
+        assert!(app.show_search);
+        app.plugins.screen_focus = Some((
+            ("ardoise.terminal".into(), "terminal".into()),
+            "screen:1".into(),
+        ));
+        let _ = app.update(Message::EscapePressed);
+        assert!(app.show_search, "Escape is the terminal's");
+        let _ = app.update(Message::DoubleShift);
+        assert_eq!(app.overlay, ActiveOverlay::None);
+        let _ = app.update(Message::AltTapped);
+        let _ = app.view();
+        app.plugins.screen_focus = None;
+        let _ = app.update(Message::EscapePressed);
+        assert!(!app.show_search);
+    }
+
+    #[test]
+    fn the_selection_of_the_editor_is_sent_to_the_terminal_once_installed() {
+        let mut app = ArdoiseApp::blank(Config::default());
+        app.start_untitled();
+        let entry = |app: &ArdoiseApp| {
+            let state = app.menu_state();
+            crate::menus::entries(crate::app::TopMenu::Edit, &state, false)
+                .iter()
+                .any(|e| {
+                    matches!(
+                        e,
+                        crate::menus::Entry::Item {
+                            message: Message::SendToTerminal,
+                            ..
+                        }
+                    )
+                })
+        };
+        assert!(!entry(&app), "no terminal, no entry");
+        // Nothing selected: nothing happens.
+        let _ = app.update(Message::SendToTerminal);
+        assert!(!app.status_is_error);
+        app.editor.content = crate::code_editor::Content::with_text("ls -la\n");
+        app.editor.content.select_bytes(0, 0, 6);
+        let _ = app.update(Message::SendToTerminal);
+        assert!(app.status_is_error, "the plugin is missing");
     }
 }

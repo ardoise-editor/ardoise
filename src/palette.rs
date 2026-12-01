@@ -38,6 +38,7 @@ pub enum PaletteCommand {
     SplitDown,
     CloseSplit,
     ToggleTerminal,
+    SendToTerminal,
     ToggleGit,
     ToggleTheme,
     Preferences,
@@ -110,6 +111,7 @@ impl PaletteCommand {
             ToggleSidebar => &["panel", "files", "panneau", "toggle", "basculer"],
             SplitRight | SplitDown => &["divide", "pane", "diviser", "vertical", "horizontal"],
             ToggleTerminal => &["console", "shell", "toggle", "basculer"],
+            SendToTerminal => &["console", "shell", "run", "exécuter"],
             ToggleGit => &["vcs", "commit", "version control", "toggle", "basculer"],
             ToggleTheme => &[
                 "dark", "light", "sombre", "clair", "mode", "toggle", "basculer",
@@ -206,6 +208,7 @@ impl PaletteCommand {
             PaletteCommand::SplitDown => Message::Split(false),
             PaletteCommand::CloseSplit => Message::CloseSplit,
             PaletteCommand::ToggleTerminal => Message::ToggleTerminal,
+            PaletteCommand::SendToTerminal => Message::SendToTerminal,
             PaletteCommand::ToggleGit => Message::ToggleGit,
             PaletteCommand::SaveFile => Message::SaveFile,
             PaletteCommand::SaveAll => Message::SaveAll,
@@ -375,6 +378,12 @@ pub fn entries(
             PaletteCommand::ToggleTerminal,
             t!("terminal.title").to_string(),
             Some(sh.toggle_terminal.display()),
+            true,
+        ),
+        entry(
+            PaletteCommand::SendToTerminal,
+            t!("ctx.send_to_terminal").to_string(),
+            None,
             true,
         ),
         entry(
@@ -784,7 +793,7 @@ pub fn entries(
     all.into_iter()
         .filter(|e| match e.command {
             PaletteCommand::ToggleGit => tools.git,
-            PaletteCommand::ToggleTerminal => tools.terminal,
+            PaletteCommand::ToggleTerminal | PaletteCommand::SendToTerminal => tools.terminal,
             PaletteCommand::RunSqlFile => tools.database,
             PaletteCommand::OpenRemote => tools.remote,
             PaletteCommand::RunTask => tools.tasks,
@@ -810,6 +819,7 @@ fn available(command: PaletteCommand, ed: &crate::menus::EditorState) -> bool {
         | PaletteCommand::GotoLine
         | PaletteCommand::ToggleBookmark => ed.has_file,
         PaletteCommand::SaveAll => ed.any_modified,
+        PaletteCommand::SendToTerminal => ed.has_selection,
         PaletteCommand::CloseAllTabs => ed.has_tabs,
         PaletteCommand::SplitRight | PaletteCommand::SplitDown => ed.can_split,
         PaletteCommand::Line(_) | PaletteCommand::Case(_) | PaletteCommand::ConvertIndent(_) => {
@@ -955,6 +965,7 @@ mod tests {
         let of_plugins = [
             ToggleGit,
             ToggleTerminal,
+            SendToTerminal,
             RunSqlFile,
             OpenRemote,
             RunTask,

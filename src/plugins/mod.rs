@@ -4,6 +4,7 @@
 //! processes that speak JSON-RPC ([`host`]); what their panels show is
 //! drawn by [`render`].
 
+mod field;
 pub mod grid;
 pub mod host;
 pub mod migrate;
@@ -167,6 +168,16 @@ pub enum PluginMsg {
     ScreenFocus(String, String, String, bool),
     /// The text selected on a screen, for the clipboard.
     ScreenCopy(String),
+    /// What was just picked on a screen.
+    ScreenSelected(Box<screen::Picked>),
+    /// The middle button: paste what was selected last, anywhere.
+    ScreenPastePrimary(String, String, String, bool),
+    /// An entry of the menu of a screen, chosen or typed.
+    ScreenAction(String, String, String, String),
+    /// A field that had to take the keyboard has it.
+    FieldFocused(String, String, String),
+    /// Escape in a field that closes: what to send.
+    FieldCancel(String, String, String),
     /// A paste on a screen (wrapped as a bracketed paste or not).
     ScreenPaste(String, String, String, bool),
     ScreenPasted(String, String, String, bool, Option<String>),
@@ -313,6 +324,17 @@ pub struct Plugins {
     pub settings_open: Option<PanelKey>,
     /// The screen that has the keyboard: its panel and its id.
     pub screen_focus: Option<(PanelKey, String)>,
+    /// What is selected on the screen of a panel, for the menu, when its
+    /// plugin doesn't keep it: (screen, text).
+    pub screen_selections: HashMap<PanelKey, (String, String)>,
+    /// The last request of each panel's screen for the keyboard that was
+    /// granted.
+    pub screen_grants: HashMap<PanelKey, u64>,
+    /// The selection a plugin showed last, offered to the middle button.
+    pub screen_primary: HashMap<PanelKey, String>,
+    /// The fields that took the keyboard when they appeared, not to take it
+    /// again.
+    pub autofocused: std::collections::HashSet<(PanelKey, String)>,
     /// What is only seen of the grids of the panels, and the one that has
     /// the keyboard.
     pub grids: HashMap<grid::GridKey, grid::GridView>,
@@ -467,6 +489,9 @@ impl Plugins {
                 self.inputs.insert((key.clone(), id.clone()), value.clone());
             }
         }
+        // A field that went takes the keyboard again when it comes back.
+        self.autofocused
+            .retain(|(panel, id)| *panel != key || now.contains_key(id));
         self.rendered_inputs.insert(key.clone(), now);
         // The editors: their text follows the plugin's when it changes it.
         let mut editors = Vec::new();
@@ -504,6 +529,10 @@ impl Plugins {
     /// Forgets what a plugin showed (it stopped or was removed).
     pub fn forget(&mut self, id: &str) {
         self.views.retain(|k, _| k.0 != id);
+        self.screen_selections.retain(|k, _| k.0 != id);
+        self.screen_grants.retain(|k, _| k.0 != id);
+        self.screen_primary.retain(|k, _| k.0 != id);
+        self.autofocused.retain(|(k, _)| k.0 != id);
         self.dialogs.retain(|(k, _)| k.0 != id);
         self.dialog_heads.retain(|k, _| k.0 != id);
         self.revealed.retain(|(k, _)| k.0 != id);
@@ -723,6 +752,28 @@ fn collect_inputs(node: &Node, out: &mut HashMap<String, String>) {
 mod tests {
     use super::*;
     use ardoise_plugin::ui::{column, input};
+
+    #[test]
+    fn a_field_typed_in_is_emptied_by_a_reset_the_plugin_draws() {
+        let mut plugins = Plugins::default();
+        let key: PanelKey = ("acme.a".into(), "settings".into());
+        let slot = (key.clone(), "shell".to_string());
+        let page = |value: &str| input("shell", value, "");
+        let shown =
+            |plugins: &Plugins, value: &str| plugins.input_text(&key, "shell", value).to_string();
+        plugins.set_view(key.clone(), page(""));
+        // Typed, each letter drawn back by the plugin, the first one late.
+        for text in ["/", "/b"] {
+            plugins.has_typed(slot.clone(), text.into());
+            plugins.inputs.insert(slot.clone(), text.into());
+        }
+        plugins.set_view(key.clone(), page("/"));
+        assert_eq!(shown(&plugins, "/"), "/b", "a late echo changes nothing");
+        plugins.set_view(key.clone(), page("/b"));
+        // Reset: the plugin draws the field empty, and it is.
+        plugins.set_view(key.clone(), page(""));
+        assert_eq!(shown(&plugins, ""), "");
+    }
 
     #[test]
     fn what_was_typed_drawn_back_late_leaves_the_editor_and_its_cursor() {

@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.16.0] - 2026-12-01
+
+### Added
+- For the Terminal plugin (version 1.2.0): a search field that takes the keyboard, with Shift+Enter and Escape; double and triple clicks; a right-click menu and shortcuts; selections longer than the screen; links to the web and to files under the pointer; the middle button on Linux; its own font, picked in a list of the fixed-width fonts, and text size.
+- “Send to Terminal” puts the text selected in the editor on the command line of the terminal.
+
+### Fixed
+- A terminal that opens or is chosen takes the keyboard, and what is typed there no longer reaches the file; Escape, Shift twice and Alt stay with it.
+- Each terminal gets the size of the panel, the touchpad scrolls it, a selection stays on its text, and Ctrl+Backspace takes a word back.
+
 ## [2.15.1] - 2026-12-01
 
 ### Fixed

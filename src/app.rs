@@ -777,6 +777,8 @@ pub enum Message {
     ShortcutChecked(Box<Message>, bool),
     /// The user confirmed closing a tab that has unsaved changes.
     ConfirmDiscard(PathBuf),
+    /// The text selected in the editor goes to the terminal.
+    SendToTerminal,
     /// Alt was pressed and released alone.
     AltTapped,
     /// The user chose to overwrite a file that changed on disk.
@@ -1815,6 +1817,8 @@ impl ArdoiseApp {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
+        // While a terminal has the keyboard, the text editors don't hear it.
+        crate::code_editor::set_keys_taken(self.plugins.screen_focus.is_some());
         let dark = self.config.dark_mode;
         se_theme::set_high_contrast(self.config.high_contrast);
 
@@ -3097,6 +3101,7 @@ impl ArdoiseApp {
                 self.git_command("git.show")
             }
             // The terminal is the Terminal plugin's: its panel opens or closes.
+            Message::SendToTerminal => self.send_to_terminal(),
             Message::ToggleTerminal => {
                 let open = self
                     .plugins
@@ -4946,7 +4951,8 @@ impl ArdoiseApp {
             Message::OpenPalette => self.open_everywhere(crate::everywhere::Tab::Actions),
             Message::OpenEverywhere(tab) => self.open_everywhere(tab),
             Message::DoubleShift => {
-                if self.capturing.is_some() {
+                // Nor does Shift twice open anything over a terminal.
+                if self.capturing.is_some() || self.plugins.screen_focus.is_some() {
                     return Task::none();
                 }
                 if self.overlay == ActiveOverlay::Everywhere {
@@ -5729,6 +5735,11 @@ impl ArdoiseApp {
                 }
             }
             Message::EscapePressed => {
+                // With the keyboard in a terminal, Escape is its program's:
+                // nothing closes under it.
+                if self.plugins.screen_focus.is_some() && self.overlay == ActiveOverlay::None {
+                    return Task::none();
+                }
                 // A dialog of a plugin is over everything but the overlays
                 // of the editor: it goes first.
                 if self.overlay == ActiveOverlay::None {
@@ -9107,6 +9118,7 @@ impl ArdoiseApp {
             .is_some_and(|p| !is_untitled(p));
         let open = self.context_menu_sub.clone();
         let plugin_menus = self.plugin_menus();
+        let terminal = self.plugins.tools().terminal;
         let entries = move || {
             use crate::menus::SubMenu;
             use context_menus::{grouped, item, item_if, keyed, platform_key, submenu_of};
@@ -9185,6 +9197,16 @@ impl ArdoiseApp {
                         Message::SelectAll,
                     ),
                 ],
+                terminal
+                    .then(|| {
+                        item_if(
+                            ed.has_selection,
+                            t!("ctx.send_to_terminal"),
+                            Message::SendToTerminal,
+                        )
+                    })
+                    .into_iter()
+                    .collect(),
                 vec![keyed(
                     can_rename,
                     t!("ctx.rename"),

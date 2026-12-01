@@ -229,6 +229,9 @@ fn draw<'a>(
             submit,
             secret,
             width,
+            focus,
+            submit_back,
+            cancel,
         } => {
             let shown = plugins.input_text(key, id, value);
             let (k, field) = (key.clone(), id.clone());
@@ -244,7 +247,37 @@ fn draw<'a>(
             if let Some(action) = submit {
                 input = input.on_submit(ui(key, action, Some(json!(shown))));
             }
-            let mut field: Element<'a, Message> = input.into();
+            // A search: the keyboard at once, and its keys.
+            let grab =
+                (*focus && !plugins.autofocused.contains(&(key.clone(), id.clone()))).then(|| {
+                    Message::Plugin(PluginMsg::FieldFocused(
+                        key.0.clone(),
+                        key.1.clone(),
+                        id.clone(),
+                    ))
+                });
+            let keys = super::field::Keys {
+                next: submit_back
+                    .as_ref()
+                    .and(submit.as_ref())
+                    .map(|action| ui(key, action, Some(json!(shown)))),
+                previous: submit_back
+                    .as_ref()
+                    .map(|action| ui(key, action, Some(json!(shown)))),
+                cancel: cancel.as_ref().map(|action| {
+                    Message::Plugin(PluginMsg::FieldCancel(
+                        key.0.clone(),
+                        key.1.clone(),
+                        action.clone(),
+                    ))
+                }),
+            };
+            let mut field: Element<'a, Message> =
+                if *focus || submit_back.is_some() || cancel.is_some() {
+                    super::field::Field::new(input, grab, keys).into()
+                } else {
+                    input.into()
+                };
             if *secret {
                 // The eye shows what is typed, or hides it again.
                 let msg =
@@ -295,9 +328,16 @@ fn draw<'a>(
             options,
             selected,
             placeholder,
+            monospace_fonts,
         } => {
             let (k, id) = (key.clone(), id.clone());
-            pick_list(options.as_slice(), selected.clone(), move |v: String| {
+            let fonts: &[String] = if *monospace_fonts {
+                se_theme::installed_mono_fonts()
+            } else {
+                &[]
+            };
+            let offered = offered(options, fonts, selected.as_deref());
+            pick_list(offered, selected.clone(), move |v: String| {
                 ui(&k, &id, Some(json!(v)))
             })
             .placeholder(placeholder.as_str())
@@ -514,7 +554,12 @@ fn draw<'a>(
                 .screen_focus
                 .as_ref()
                 .is_some_and(|(k, id)| k == key && *id == grid.id);
-            super::screen::view(key, grid, dark, focused)
+            let selected = plugins
+                .screen_selections
+                .get(key)
+                .filter(|(of, _)| *of == grid.id)
+                .map(|(_, text)| text.clone());
+            super::screen::view(key, grid, dark, focused, selected)
         }
         Node::Separator => container(Space::new().height(1))
             .width(Length::Fill)
@@ -854,8 +899,42 @@ fn tree_row<'a>(
     })
 }
 
+/// What a choice offers: its options, then `more`, each once; the one
+/// chosen stays listed even when it is none of them (a font removed since).
+fn offered(options: &[String], more: &[String], selected: Option<&str>) -> Vec<String> {
+    let mut all = options.to_vec();
+    all.extend(
+        more.iter()
+            .filter(|entry| !options.contains(entry))
+            .cloned(),
+    );
+    if let Some(chosen) = selected {
+        if !more.is_empty() && !all.iter().any(|entry| entry == chosen) {
+            all.push(chosen.to_string());
+        }
+    }
+    all
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_choice_of_font_lists_the_installed_ones_after_its_own_options() {
+        let list = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let own = list(&["Default"]);
+        let installed = list(&["Fira Code", "JetBrains Mono"]);
+        assert_eq!(
+            super::offered(&own, &installed, Some("Fira Code")),
+            list(&["Default", "Fira Code", "JetBrains Mono"])
+        );
+        assert_eq!(
+            super::offered(&own, &installed, Some("Gone Mono")),
+            list(&["Default", "Fira Code", "JetBrains Mono", "Gone Mono"])
+        );
+        // An ordinary choice keeps its options.
+        assert_eq!(super::offered(&own, &[], Some("other")), own);
+    }
+
     use super::*;
     use ardoise_plugin::ui::tree_item;
 
