@@ -438,7 +438,6 @@
   "prefs.nav_servers": "Serveurs de langage",
   "prefs.servers_intro": "Par défaut, le Ctrl+clic sur un nom cherche sa définition par motifs, ce qui peut la manquer ou se tromper. Installez le serveur de langage d’un langage pour des résultats exacts (variables, classes, interfaces, imports). Les serveurs installés restent dans le dossier propre à Ardoise.",
   "prefs.server_install": "Installer",
-  "prefs.server_installed": "Installé",
   "prefs.server_uninstall": "Désinstaller",
   "prefs.server_uninstalling": "Désinstallation…",
   "prefs.server_installing": "Installation…",
@@ -1255,5 +1254,10 @@
   "fopt.xmllint.dropdtd.help": "Laisse de côté la déclaration de type de document.",
   "fopt.gofmt.simplify": "Simplifier le code",
   "fopt.gofmt.simplify.help": "Simplifie le code où c’est possible : a[1:len(a)] devient a[1:].",
-  "formatting.settings_note": "Ce que l’éditeur donne à %{tool} là où un projet n’a pas de configuration à lui. Un projet qui en a une est suivi à la place."
+  "formatting.settings_note": "Ce que l’éditeur donne à %{tool} là où un projet n’a pas de configuration à lui. Un projet qui en a une est suivi à la place.",
+  "servers.tab_servers": "Serveurs",
+  "servers.tab_settings": "Configuration",
+  "servers.configurable": "Serveurs configurables",
+  "servers.none_to_set": "Aucun serveur installé n’a de réglage ici.",
+  "servers.settings_note": "Ce que le serveur de langage de %{language} propose quand vous complétez du code."
 }

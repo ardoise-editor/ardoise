@@ -97,7 +97,7 @@ fn list<'a>(
 }
 
 /// A label with a Lucide picto before it.
-fn with_picto<'a>(icon: &str, label: String) -> Element<'a, Message> {
+pub(super) fn with_picto<'a>(icon: &str, label: String) -> Element<'a, Message> {
     let mut line = row![].spacing(6).align_y(Alignment::Center);
     if let Some(glyph) = crate::popin::glyph(icon, 13.0) {
         line = line.push(glyph);
@@ -152,7 +152,7 @@ fn state<'a>(
 
 /// What to do to get a tool by hand: a title, what Ardoise can't do, the
 /// command to type, and where to look.
-fn by_hand_bubble<'a>(dark: bool, tool: &str, hint: &str) -> Element<'a, Message> {
+pub(super) fn by_hand_bubble<'a>(dark: bool, tool: &str, hint: &str) -> Element<'a, Message> {
     let p = theme::palette(dark);
     let mut bubble = column![
         text(t!("formatting.by_hand_title", tool = tool).to_string())

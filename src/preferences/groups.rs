@@ -21,6 +21,8 @@ pub enum Group {
     Indentation,
     Typing,
     Completion,
+    /// What the server of one language proposes (on its own tab).
+    ServerCompletion,
     Files,
     Search,
     Panels,
@@ -43,7 +45,7 @@ impl Group {
             Group::Display => t!("prefs.group_display"),
             Group::Indentation => t!("prefs.group_indentation"),
             Group::Typing => t!("prefs.group_typing"),
-            Group::Completion => t!("prefs.group_completion"),
+            Group::Completion | Group::ServerCompletion => t!("prefs.group_completion"),
             Group::Files => t!("prefs.group_files"),
             Group::Search => t!("prefs.group_search"),
             Group::Panels => t!("prefs.group_panels"),
@@ -63,7 +65,7 @@ impl Group {
     /// The page the group is on (`None`: the page of a plugin).
     pub fn page(self) -> Option<PrefsPage> {
         Some(match self {
-            Group::Completion => PrefsPage::Servers,
+            Group::Completion | Group::ServerCompletion => PrefsPage::Servers,
             Group::Appearance => PrefsPage::Appearance,
             Group::Snippets => PrefsPage::Snippets,
             Group::Git | Group::Spelling => return None,
@@ -108,6 +110,33 @@ fn small_button(dark: bool, label: String, on_press: Option<Message>) -> Element
         .on_press_maybe(on_press)
         .style((theme::Outline { dark }).style())
         .into()
+}
+
+/// What the server of a language can be asked to propose: the setting
+/// (`language.name`) and its label.
+pub fn server_options() -> [(&'static str, String); 5] {
+    [
+        (
+            "typescript.auto_import",
+            t!("prefs.completion_ts_imports").to_string(),
+        ),
+        (
+            "rust.auto_import",
+            t!("prefs.completion_rust_imports").to_string(),
+        ),
+        (
+            "rust.postfix",
+            t!("prefs.completion_rust_postfix").to_string(),
+        ),
+        (
+            "rust.call_arguments",
+            t!("prefs.completion_rust_arguments").to_string(),
+        ),
+        (
+            "python.auto_import",
+            t!("prefs.completion_python_imports").to_string(),
+        ),
+    ]
 }
 
 /// Every setting of the editor, in the order the pages show them.
@@ -353,28 +382,7 @@ pub fn all<'a>(state: &'a PreferencesState, ctx: &Context<'_>) -> Vec<Setting<'a
         add(Group::Completion, label, element);
     }
     // What each language's server proposes.
-    for (key, label) in [
-        (
-            "typescript.auto_import",
-            t!("prefs.completion_ts_imports").to_string(),
-        ),
-        (
-            "rust.auto_import",
-            t!("prefs.completion_rust_imports").to_string(),
-        ),
-        (
-            "rust.postfix",
-            t!("prefs.completion_rust_postfix").to_string(),
-        ),
-        (
-            "rust.call_arguments",
-            t!("prefs.completion_rust_arguments").to_string(),
-        ),
-        (
-            "python.auto_import",
-            t!("prefs.completion_python_imports").to_string(),
-        ),
-    ] {
+    for (key, label) in server_options() {
         let installed = key
             .split_once('.')
             .is_some_and(|(language, _)| ctx.languages.contains(language));
@@ -383,7 +391,7 @@ pub fn all<'a>(state: &'a PreferencesState, ctx: &Context<'_>) -> Vec<Setting<'a
         }
         let on = config.completion_options.get(key).copied().unwrap_or(true);
         add(
-            Group::Completion,
+            Group::ServerCompletion,
             label.clone(),
             setting_row(
                 label,

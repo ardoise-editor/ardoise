@@ -16,6 +16,7 @@ pub mod draft;
 pub mod formatting;
 pub mod help;
 mod plugins;
+pub mod servers;
 
 use crate::{
     app::Message,
@@ -101,6 +102,10 @@ pub enum PreferencesMessage {
     FormatTab(FormatTab),
     /// The formatter whose settings show.
     FormatSelected(String),
+    /// The part of the Language servers page that shows.
+    ServersTab(ServersTab),
+    /// The language whose server settings show.
+    ServerSelected(String),
     /// A setting of a formatter: its tool, its name, its value.
     FormatOption(String, String, String),
     HideIgnoredToggled(bool),
@@ -156,6 +161,16 @@ pub(crate) fn tab_strip(
         .collect::<Vec<Element<Message>>>())
     .spacing(4)
     .into()
+}
+
+/// The parts of the Language servers page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ServersTab {
+    /// Installing the servers.
+    #[default]
+    Servers,
+    /// What the servers installed propose, language by language.
+    Settings,
 }
 
 /// The parts of the Formatting page.
@@ -277,6 +292,8 @@ pub struct PreferencesState {
     pub lint_tab: LintTab,
     pub format_tab: FormatTab,
     pub format_selected: String,
+    pub servers_tab: ServersTab,
+    pub server_selected: String,
     /// The plugin whose settings are the page, on `PrefsPage::PluginSettings`.
     pub plugin_page: Option<String>,
     pub scratch_draft: String,
@@ -303,6 +320,8 @@ impl PreferencesState {
             lint_tab: LintTab::default(),
             format_tab: FormatTab::default(),
             format_selected: "prettier".to_string(),
+            servers_tab: ServersTab::default(),
+            server_selected: "rust".to_string(),
             plugin_page: None,
             scratch_draft: config.scratch_dir.clone(),
             exclude_draft: config.projects_exclude.join(", "),
@@ -515,6 +534,14 @@ impl PreferencesState {
             }
             PreferencesMessage::FormatSelected(tool) => {
                 self.format_selected = tool;
+                return false;
+            }
+            PreferencesMessage::ServersTab(tab) => {
+                self.servers_tab = tab;
+                return false;
+            }
+            PreferencesMessage::ServerSelected(language) => {
+                self.server_selected = language;
                 return false;
             }
             PreferencesMessage::FormatOption(tool, id, value) => {
@@ -832,12 +859,14 @@ impl PreferencesState {
                     self.format_tab,
                     &self.format_selected,
                 ),
-                PrefsPage::Servers => column![
+                PrefsPage::Servers => servers::page(
+                    config,
+                    dark,
+                    servers,
+                    self.servers_tab,
+                    &self.server_selected,
                     groups::blocks(settings, &[Group::Completion], dark, false),
-                    self.servers_page(dark, servers),
-                ]
-                .spacing(22)
-                .into(),
+                ),
                 PrefsPage::PluginSettings => match current_plugin {
                     // What the editor keeps for the plugin, then the plugin's own.
                     Some((id, _)) => {
@@ -906,62 +935,6 @@ impl PreferencesState {
             chrome::footer(dark, pending.len() + plugin_state.pending_settings()),
         ])
         .style(theme::popin_card(dark))
-        .into()
-    }
-
-    /// The language servers: installed ones give exact answers to Ctrl+click
-    /// on a name; without one the editor searches by patterns.
-    fn servers_page(&self, dark: bool, status: &ServerStatus) -> Element<'_, Message> {
-        use crate::lsp_install::{Installer, SERVERS};
-        let p = theme::palette(dark);
-        let note = |label: String| text(label).size(12).color(p.muted);
-        let rows = SERVERS
-            .iter()
-            .map(|info| {
-                let name = format!("{} ({})", info.label, info.extensions.join(" "));
-                let control: Element<Message> = if status.removing.contains(info.binary) {
-                    note(t!("prefs.server_uninstalling").to_string()).into()
-                } else if status.ready.contains(info.binary) {
-                    let installed = note(t!("prefs.server_installed").to_string());
-                    if status.removable.contains(info.binary) {
-                        row![
-                            installed,
-                            theme::in_popin(|| button(
-                                text(t!("prefs.server_uninstall").to_string()).size(12)
-                            )
-                            .padding([6, 12])
-                            .on_press(Message::UninstallServer(info.binary))
-                            .style((theme::DangerTonal { dark }).style())),
-                        ]
-                        .spacing(12)
-                        .align_y(Alignment::Center)
-                        .into()
-                    } else {
-                        installed.into()
-                    }
-                } else if status.installing.contains(info.binary) {
-                    note(t!("prefs.server_installing").to_string()).into()
-                } else if let Installer::Manual(hint) = info.installer {
-                    note(hint.to_string()).font(theme::MONO).into()
-                } else {
-                    theme::in_popin(|| {
-                        button(text(t!("prefs.server_install").to_string()).size(12))
-                            .padding([6, 12])
-                            .on_press(Message::InstallServer(info.binary))
-                            .style((theme::Tonal { dark }).style())
-                    })
-                    .into()
-                };
-                setting_row(name, control)
-            })
-            .collect();
-        column![
-            text(t!("prefs.servers_intro").to_string())
-                .size(12)
-                .color(p.muted),
-            card_of_rows(dark, rows),
-        ]
-        .spacing(12)
         .into()
     }
 }
@@ -1873,7 +1846,7 @@ mod tests {
                 },
             )
             .into_iter()
-            .filter(|s| s.group == Group::Completion)
+            .filter(|s| matches!(s.group, Group::Completion | Group::ServerCompletion))
             .map(|s| s.label)
             .collect()
         };

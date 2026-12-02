@@ -438,7 +438,6 @@
   "prefs.nav_servers": "Language servers",
   "prefs.servers_intro": "By default, Ctrl+click on a name finds its definition by looking for patterns, which can miss or mistake it. Install the language server of a language for exact results (variables, classes, interfaces, imports). Installed servers stay in Ardoise's own folder.",
   "prefs.server_install": "Install",
-  "prefs.server_installed": "Installed",
   "prefs.server_uninstall": "Uninstall",
   "prefs.server_uninstalling": "Removing…",
   "prefs.server_installing": "Installing…",
@@ -1255,5 +1254,10 @@
   "fopt.xmllint.dropdtd.help": "Leaves out the document type declaration.",
   "fopt.gofmt.simplify": "Simplify the code",
   "fopt.gofmt.simplify.help": "Simplifies the code where it can: a[1:len(a)] becomes a[1:].",
-  "formatting.settings_note": "What the editor gives %{tool} where a project has no configuration of its own. A project that has one is followed instead."
+  "formatting.settings_note": "What the editor gives %{tool} where a project has no configuration of its own. A project that has one is followed instead.",
+  "servers.tab_servers": "Servers",
+  "servers.tab_settings": "Settings",
+  "servers.configurable": "Servers with settings",
+  "servers.none_to_set": "No server installed has settings here.",
+  "servers.settings_note": "What the language server of %{language} is asked to propose when you complete code."
 }
