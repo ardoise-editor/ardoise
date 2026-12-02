@@ -472,7 +472,8 @@ fn column_head<'a>(
         .into()
 }
 
-fn prettier_card<'a>(config: &Config, dark: bool) -> Element<'a, Message> {
+/// The rows of Prettier's settings.
+fn prettier_rows<'a>(config: &Config, dark: bool) -> Vec<Element<'a, Message>> {
     let style = config.prettier;
     let commas: Vec<Entry> = TrailingCommas::ALL
         .into_iter()
@@ -491,7 +492,7 @@ fn prettier_card<'a>(config: &Config, dark: bool) -> Element<'a, Message> {
         widths.push(style.print_width);
         widths.sort_unstable();
     }
-    let rows = vec![
+    vec![
         setting_row(
             t!("formatting.single_quote").to_string(),
             switch(
@@ -530,25 +531,98 @@ fn prettier_card<'a>(config: &Config, dark: bool) -> Element<'a, Message> {
             .menu_style(theme::Select { dark }.menu_style())
             .into(),
         ),
-    ];
-    column![
-        row![
-            text(t!("formatting.prettier_title").to_string())
-                .size(14)
-                .font(theme::UI_SEMIBOLD),
-            super::help::button_for(
-                dark,
-                t!("formatting.prettier_title").to_string(),
-                t!("formatting.prettier_note").to_string(),
-                None,
-            ),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
-        card_of_rows(dark, rows),
     ]
-    .spacing(8)
-    .into()
+}
+
+/// The formatters that have settings of the editor's own, and are there.
+fn configurable(status: &FormattingStatus) -> Vec<&'static catalog::Tool> {
+    catalog::TOOLS
+        .iter()
+        .filter(|tool| has_settings(tool.id) && status.found.contains_key(tool.id))
+        .collect()
+}
+
+/// The settings of the formatters: a list of them in a card, and in another
+/// the settings of the one chosen.
+fn settings_view<'a>(
+    config: &Config,
+    dark: bool,
+    status: &FormattingStatus,
+    selected: &str,
+) -> Element<'a, Message> {
+    let tools = configurable(status);
+    let chosen = tools
+        .iter()
+        .find(|tool| tool.id == selected)
+        .or(tools.first())
+        .copied();
+    let list = column(tools.iter().map(|tool| {
+        let on = chosen.is_some_and(|c| c.id == tool.id);
+        let line = row![
+            text(tool.label).size(13),
+            iced::widget::Space::new().width(Length::Fill),
+            container(text(t!("formatting.installed").to_string()).size(11.5))
+                .padding([3, 10])
+                .style(theme::pill(dark, theme::Tone::Good)),
+        ]
+        .align_y(Alignment::Center);
+        button(line)
+            .padding([7, 10])
+            .width(Length::Fill)
+            .on_press(Message::Preferences(PreferencesMessage::FormatSelected(
+                tool.id.to_string(),
+            )))
+            .style((theme::SidebarRow { dark, selected: on }).style())
+            .into()
+    }))
+    .spacing(2);
+    let left = container(
+        column![
+            text(t!("formatting.configurable").to_string())
+                .size(12)
+                .font(theme::UI_SEMIBOLD)
+                .color(theme::muted_strong(dark)),
+            list,
+        ]
+        .spacing(8),
+    )
+    .padding([12, 12])
+    .width(240)
+    .style(theme::plugin_card(dark));
+    let detail: Element<Message> = match chosen {
+        Some(tool) => {
+            let rows = match tool.id {
+                "prettier" => prettier_rows(config, dark),
+                _ => Vec::new(),
+            };
+            let mut body = column![row![
+                text(tool.label).size(15).font(theme::UI_BOLD),
+                super::help::button_for(
+                    dark,
+                    tool.label.to_string(),
+                    t!("formatting.prettier_note").to_string(),
+                    None,
+                ),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)]
+            .spacing(12);
+            body = body.push(card_of_rows(dark, rows));
+            body.into()
+        }
+        None => text(t!("formatting.none_to_set").to_string())
+            .size(12.5)
+            .color(theme::muted_strong(dark))
+            .into(),
+    };
+    let detail = container(detail)
+        .padding([14, 16])
+        .width(Length::Fill)
+        .style(theme::plugin_card(dark));
+    row![left, detail]
+        .spacing(14)
+        .align_y(Alignment::Start)
+        .into()
 }
 
 /// Whether a formatter has settings of the editor's own once it is there.
@@ -569,6 +643,7 @@ pub(super) fn page<'a>(
     dark: bool,
     status: &FormattingStatus,
     tab: FormatTab,
+    selected: &str,
 ) -> Element<'a, Message> {
     let settings_tab = has_settings_tab(status);
     // The settings are only there once something to set is installed.
@@ -601,11 +676,13 @@ pub(super) fn page<'a>(
         FormatTab::Settings => {
             // Prettier's, the only one the editor sets (the others follow
             // the project).
-            page = page.push(prettier_card(config, dark)).push(
-                text(t!("formatting.others_follow_project").to_string())
-                    .size(12)
-                    .color(theme::muted_strong(dark)),
-            );
+            page = page
+                .push(settings_view(config, dark, status, selected))
+                .push(
+                    text(t!("formatting.others_follow_project").to_string())
+                        .size(12)
+                        .color(theme::muted_strong(dark)),
+                );
         }
     }
     page.into()
@@ -626,8 +703,8 @@ mod tests {
         // Both tabs draw, and the settings one falls back when nothing is there.
         let config = Config::default();
         for tab in [FormatTab::Tools, FormatTab::Settings] {
-            let _ = page(&config, true, &status, tab);
-            let _ = page(&config, true, &FormattingStatus::default(), tab);
+            let _ = page(&config, true, &status, tab, "prettier");
+            let _ = page(&config, true, &FormattingStatus::default(), tab, "prettier");
         }
     }
 }

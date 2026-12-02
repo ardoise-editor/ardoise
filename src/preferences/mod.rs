@@ -99,6 +99,8 @@ pub enum PreferencesMessage {
     LintTab(LintTab),
     /// The part of the Formatting page that shows.
     FormatTab(FormatTab),
+    /// The formatter whose settings show.
+    FormatSelected(String),
     HideIgnoredToggled(bool),
     SpellLanguageSet(String),
     /// An abbreviation of an action removed: the action, the abbreviation.
@@ -272,6 +274,7 @@ pub struct PreferencesState {
     pub page: PrefsPage,
     pub lint_tab: LintTab,
     pub format_tab: FormatTab,
+    pub format_selected: String,
     /// The plugin whose settings are the page, on `PrefsPage::PluginSettings`.
     pub plugin_page: Option<String>,
     pub scratch_draft: String,
@@ -297,6 +300,7 @@ impl PreferencesState {
             page: PrefsPage::Editor,
             lint_tab: LintTab::default(),
             format_tab: FormatTab::default(),
+            format_selected: "prettier".to_string(),
             plugin_page: None,
             scratch_draft: config.scratch_dir.clone(),
             exclude_draft: config.projects_exclude.join(", "),
@@ -505,6 +509,10 @@ impl PreferencesState {
             }
             PreferencesMessage::FormatTab(tab) => {
                 self.format_tab = tab;
+                return false;
+            }
+            PreferencesMessage::FormatSelected(tool) => {
+                self.format_selected = tool;
                 return false;
             }
             PreferencesMessage::ThemeSet(dark) => config.dark_mode = dark,
@@ -800,9 +808,13 @@ impl PreferencesState {
                     shortcuts_list(dark, config, capturing, plugin_state, &self.shortcut_filter)
                 }
                 PrefsPage::Lint => lint_page(config, dark, plugin_state, self.lint_tab),
-                PrefsPage::Formatting => {
-                    formatting::page(config, dark, &servers.formatting, self.format_tab)
-                }
+                PrefsPage::Formatting => formatting::page(
+                    config,
+                    dark,
+                    &servers.formatting,
+                    self.format_tab,
+                    &self.format_selected,
+                ),
                 PrefsPage::Servers => column![
                     groups::blocks(settings, &[Group::Completion], dark, false),
                     self.servers_page(dark, servers),

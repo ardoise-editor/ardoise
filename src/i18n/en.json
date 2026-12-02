@@ -266,7 +266,6 @@
   "formatting.install_named": "Install %{tool}",
   "formatting.choose_other": "Choose another formatter",
   "formatting.done": "%{tool}: done.",
-  "formatting.prettier_title": "Prettier",
   "formatting.prettier_note": "Used only in projects without a Prettier configuration. Indentation follows .editorconfig, else the editor.",
   "formatting.single_quote": "Single quotes",
   "formatting.semicolons": "Semicolons",
@@ -1023,5 +1022,7 @@
   "formatting.by_hand_body": "Ardoise cannot install it for you. In a terminal:",
   "formatting.col_tool_help": "The program that formats the language. Choose None to leave it alone, or the language server where there is one.",
   "formatting.col_state_help": "Whether the program is there: installed, not installed, or to install by hand.",
-  "formatting.by_language_help": "One formatter per language. A project that sets its own formatter is followed first."
+  "formatting.by_language_help": "One formatter per language. A project that sets its own formatter is followed first.",
+  "formatting.configurable": "Formatters with settings",
+  "formatting.none_to_set": "No formatter installed has settings here."
 }
