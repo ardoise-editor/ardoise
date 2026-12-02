@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Spelling: right-click on a misspelled word offers “Spelling: suggestions…” (the shortcut still works).
+
+### Changed
+- Preferences: what the editor says while the window is open (an install done, an error) shows in its footer, not behind it.
+
 ## [2.18.1] - 2026-12-02
 
 ### Fixed

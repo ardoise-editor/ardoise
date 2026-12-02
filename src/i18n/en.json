@@ -1386,5 +1386,6 @@
   "prefs.export_failed": "Preferences not exported: %{error}",
   "prefs.imported": "%{n} settings brought in: Apply keeps them",
   "prefs.imported_none": "Nothing differs from the settings you have",
-  "prefs.import_failed": "Preferences not imported: %{error}"
+  "prefs.import_failed": "Preferences not imported: %{error}",
+  "ctx.spell_suggest": "Spelling: suggestions…"
 }

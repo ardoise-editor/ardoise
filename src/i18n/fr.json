@@ -1386,5 +1386,6 @@
   "prefs.export_failed": "Préférences non exportées : %{error}",
   "prefs.imported": "%{n} réglages importés : Appliquer les garde",
   "prefs.imported_none": "Rien ne diffère de vos réglages",
-  "prefs.import_failed": "Préférences non importées : %{error}"
+  "prefs.import_failed": "Préférences non importées : %{error}",
+  "ctx.spell_suggest": "Orthographe : suggestions…"
 }

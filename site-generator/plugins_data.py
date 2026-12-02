@@ -168,7 +168,7 @@ PLUGINS = [
   groups=[
    (("Fonctionnement", "How it works"), [
      ("Souligne les mots inconnus des dictionnaires Hunspell, dans la prose et dans les commentaires du code.", "Underlines the words the Hunspell dictionaries do not know, in prose and in code comments."),
-     ("<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd> propose des suggestions pour le mot sous le curseur, l'ajoute au dictionnaire personnel ou l'ignore.", "<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd> shows suggestions for the word at the cursor, adds it to the personal dictionary or ignores it.")]),
+     ("Un clic droit sur un mot souligné (ou <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd>) propose des suggestions pour ce mot, l'ajoute au dictionnaire personnel ou l'ignore.", "Right-click an underlined word (or press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd>) to see suggestions for it, add it to the personal dictionary or ignore it.")]),
    (("Dictionnaires", "Dictionaries"), [
      ("Cherchés dans le dossier de données du plugin (<code>dictionaries/</code>), <code>~/.local/share/hunspell</code>, <code>/usr/share/hunspell</code>, <code>/usr/share/myspell</code>, ceux de Homebrew et <code>~/Library/Spelling</code> sur macOS.", "Looked for in the plugin's data folder (<code>dictionaries/</code>), <code>~/.local/share/hunspell</code>, <code>/usr/share/hunspell</code>, <code>/usr/share/myspell</code>, Homebrew's and <code>~/Library/Spelling</code> on macOS."),
      ("Un <code>.dic</code> avec son <code>.aff</code> : <code>apt install hunspell-fr</code> ou <code>brew install hunspell</code> les installent.", "A <code>.dic</code> with its <code>.aff</code>: <code>apt install hunspell-fr</code> or <code>brew install hunspell</code> leave them.")]),

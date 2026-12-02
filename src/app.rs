@@ -9162,6 +9162,8 @@ impl ArdoiseApp {
         let sh_select_all = shortcuts.select_all.display();
         let sh_format_all = shortcuts.format_code.display();
         let sh_bookmark = shortcuts.toggle_bookmark.display();
+        let sh_spell = shortcuts.spell_fix.display();
+        let on_misspelled = self.on_misspelled_word();
         let minimap_width = if self.config.show_minimap {
             crate::code_editor::MINIMAP_WIDTH
         } else {
@@ -9224,6 +9226,18 @@ impl ArdoiseApp {
                 })
                 .collect();
             grouped(vec![
+                // On a misspelled word: its suggestions come first.
+                on_misspelled
+                    .then(|| {
+                        keyed(
+                            true,
+                            t!("ctx.spell_suggest"),
+                            sh_spell.clone(),
+                            Message::SpellFix,
+                        )
+                    })
+                    .into_iter()
+                    .collect(),
                 vec![
                     keyed(
                         ed.can_edit && ed.has_selection,
