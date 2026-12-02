@@ -257,11 +257,40 @@ pub fn align(
 
 /// Returns the attributes of the given [`Font`].
 pub fn to_attributes(font: Font) -> cosmic_text::Attrs<'static> {
-    cosmic_text::Attrs::new()
+    let attributes = cosmic_text::Attrs::new()
         .family(to_family(font.family))
         .weight(to_weight(font.weight))
         .stretch(to_stretch(font.stretch))
-        .style(to_style(font.style))
+        .style(to_style(font.style));
+    // Ardoise patch: the ligatures of one family (the editor's font) can be
+    // turned off.
+    if let font::Family::Name(name) = font.family {
+        if no_ligatures_for(name) {
+            let mut features = cosmic_text::FontFeatures::new();
+            let _ = features.disable(cosmic_text::FeatureTag::STANDARD_LIGATURES);
+            let _ = features.disable(cosmic_text::FeatureTag::CONTEXTUAL_ALTERNATES);
+            return attributes.font_features(features);
+        }
+    }
+    attributes
+}
+
+static NO_LIGATURES: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+/// Ardoise patch: the family whose ligatures are turned off (none: all keep
+/// them). The text laid out from now on follows it.
+pub fn set_no_ligatures(family: Option<&str>) {
+    if let Ok(mut now) = NO_LIGATURES.write() {
+        if now.as_deref() != family {
+            *now = family.map(str::to_string);
+        }
+    }
+}
+
+fn no_ligatures_for(name: &str) -> bool {
+    NO_LIGATURES
+        .read()
+        .is_ok_and(|now| now.as_deref() == Some(name))
 }
 
 fn to_family(family: font::Family) -> cosmic_text::Family<'static> {

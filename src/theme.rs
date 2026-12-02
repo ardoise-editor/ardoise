@@ -1118,6 +1118,218 @@ impl Primary {
     }
 }
 
+/// The action that matters without ending anything (Apply, Install):
+/// a wash of the accent, a line of it.
+pub struct Tonal {
+    pub dark: bool,
+}
+
+impl Tonal {
+    pub fn style(self) -> impl Fn(&Theme, button::Status) -> button::Style {
+        let r = r_control();
+        move |_theme, status| {
+            let p = palette(self.dark);
+            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            let wash = Color {
+                a: if hovered { 0.28 } else { 0.16 },
+                ..p.accent
+            };
+            let look = rounded(
+                button_appearance(Some(wash), p.accent, border(p.accent, 1.0, R_ROW)),
+                r,
+            );
+            if status == button::Status::Disabled {
+                dimmed(look)
+            } else {
+                look
+            }
+        }
+    }
+}
+
+/// A button style, boxed: to choose one at run time.
+pub type ButtonLook = Box<dyn Fn(&Theme, button::Status) -> button::Style>;
+
+/// What a state pill says by its color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    /// Installed, found, on.
+    Good,
+    /// Not installed.
+    Warn,
+    /// Manual.
+    Accent,
+    /// Automatic, absent, off.
+    Quiet,
+}
+
+/// A small pill that tells a state: the ink of the tone on a wash of it.
+pub fn pill(dark: bool, tone: Tone) -> impl Fn(&Theme) -> container::Style {
+    let p = palette(dark);
+    let ink = pill_ink(dark, tone);
+    let wash = match tone {
+        Tone::Accent => p.accent,
+        Tone::Quiet => p.muted,
+        _ => ink,
+    };
+    move |_theme: &Theme| container::Style {
+        text_color: Some(ink),
+        background: Some(Background::Color(Color { a: 0.14, ..wash })),
+        border: border(Color::TRANSPARENT, 0.0, 10.0),
+        ..container::Style::default()
+    }
+}
+
+/// The ink of a pill.
+pub fn pill_ink(dark: bool, tone: Tone) -> Color {
+    let p = palette(dark);
+    match (tone, dark) {
+        (Tone::Good, true) => rgb(0x9B, 0xE3, 0xA4),
+        (Tone::Good, false) => rgb(0x1E, 0x7B, 0x34),
+        (Tone::Warn, true) => rgb(0xF5, 0xC2, 0x6B),
+        (Tone::Warn, false) => rgb(0x8A, 0x5A, 0x00),
+        (Tone::Accent, true) => rgb(0xFF, 0xB7, 0x94),
+        (Tone::Accent, false) => p.accent,
+        (Tone::Quiet, _) => muted_strong(dark),
+    }
+}
+
+/// A note across a panel: a wash of its tone and a line of it.
+pub fn notice(dark: bool, tone: Tone) -> impl Fn(&Theme) -> container::Style {
+    let ink = pill_ink(dark, tone);
+    let p = palette(dark);
+    let (wash, line) = match tone {
+        Tone::Quiet => (p.bg, p.border_strong),
+        _ => (Color { a: 0.10, ..ink }, Color { a: 0.45, ..ink }),
+    };
+    move |_theme: &Theme| container::Style {
+        text_color: Some(p.text),
+        background: Some(Background::Color(wash)),
+        border: border(line, 1.0, 8.0),
+        ..container::Style::default()
+    }
+}
+
+/// A block of a panel of a plugin: a card on the dark ground of the rows.
+pub fn plugin_card(dark: bool) -> impl Fn(&Theme) -> container::Style {
+    let p = palette(dark);
+    move |_theme: &Theme| container::Style {
+        text_color: Some(p.text),
+        background: Some(Background::Color(if dark { p.bg } else { p.surface })),
+        border: border(p.border_strong, 1.0, 8.0),
+        ..container::Style::default()
+    }
+}
+
+/// A card to choose, in a row of them: a line, the accent on the one chosen.
+pub struct RadioCard {
+    pub dark: bool,
+    pub selected: bool,
+}
+
+impl RadioCard {
+    pub fn style(self) -> impl Fn(&Theme, button::Status) -> button::Style {
+        move |_theme, status| {
+            let p = palette(self.dark);
+            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            let (fill, line) = if self.selected {
+                (
+                    Some(Color {
+                        a: 0.12,
+                        ..p.accent
+                    }),
+                    p.accent,
+                )
+            } else {
+                (hovered.then_some(p.hover), p.border_strong)
+            };
+            rounded(button_appearance(fill, p.text, border(line, 1.0, 8.0)), 8.0)
+        }
+    }
+}
+
+/// A destructive action that is not the end of a popin (Uninstall, Remove):
+/// red ink on a wash of red, a line of it.
+pub struct DangerTonal {
+    pub dark: bool,
+}
+
+impl DangerTonal {
+    pub fn style(self) -> impl Fn(&Theme, button::Status) -> button::Style {
+        let r = r_control();
+        move |_theme, status| {
+            let red = error_color(self.dark);
+            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            let look = rounded(
+                button_appearance(
+                    Some(Color {
+                        a: if hovered { 0.24 } else { 0.14 },
+                        ..red
+                    }),
+                    red,
+                    border(Color { a: 0.55, ..red }, 1.0, R_ROW),
+                ),
+                r,
+            );
+            if status == button::Status::Disabled {
+                dimmed(look)
+            } else {
+                look
+            }
+        }
+    }
+}
+
+/// The round “?” of the help: a hairline circle, the accent when the pointer
+/// is over it.
+pub struct HelpMark {
+    pub dark: bool,
+}
+
+impl HelpMark {
+    pub fn style(self) -> impl Fn(&Theme, button::Status) -> button::Style {
+        move |_theme, status| {
+            let p = palette(self.dark);
+            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            let (ink, line) = if hovered {
+                (p.accent, p.accent)
+            } else {
+                (muted_strong(self.dark), p.border_strong)
+            };
+            button_appearance(
+                hovered.then_some(Color {
+                    a: 0.14,
+                    ..p.accent
+                }),
+                ink,
+                border(line, 1.0, 9.0),
+            )
+        }
+    }
+}
+
+/// The bubble of a help: darker than the popin, its own hairline.
+pub fn help_bubble(dark: bool) -> impl Fn(&Theme) -> container::Style {
+    let p = palette(dark);
+    let fill = if dark { rgb(0x1E, 0x1F, 0x23) } else { p.panel };
+    let line = if dark {
+        rgb(0x4A, 0x4D, 0x54)
+    } else {
+        p.border_strong
+    };
+    move |_theme: &Theme| container::Style {
+        text_color: Some(p.text),
+        background: Some(Background::Color(fill)),
+        border: border(line, 1.0, 8.0),
+        shadow: Shadow {
+            color: rgba(0, 0, 0, 0.35),
+            offset: Vector::new(0.0, 6.0),
+            blur_radius: 16.0,
+        },
+        ..container::Style::default()
+    }
+}
+
 /// A tab of a popin: muted text, the open one lit (its line is drawn under
 /// it by the caller).
 pub struct PopinTab {

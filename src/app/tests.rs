@@ -625,8 +625,8 @@ mod behavior_tests {
     fn the_preferences_window_is_moved_by_its_title_and_resized_by_its_edges() {
         use crate::preferences::PrefsGrab;
         let mut app = app();
-        app.config.window_width = 1200.0;
-        app.config.window_height = 800.0;
+        app.config.window_width = 2000.0;
+        app.config.window_height = 1400.0;
         app.show_preferences = true;
         let drag = |app: &mut ArdoiseApp, grab: PrefsGrab, by: (f32, f32)| {
             let _ = app.handle(Message::PrefsDragStart(grab));
@@ -640,28 +640,28 @@ mod behavior_tests {
             assert!(app.prefs_drag.is_none());
         };
         // At first: its first size, in the middle.
-        assert_eq!(app.prefs_rect(), (150.0, 80.0, 900.0, 640.0));
+        assert_eq!(app.prefs_rect(), (420.0, 260.0, 1160.0, 880.0));
         // Moved by the title bar.
         drag(&mut app, PrefsGrab::Move, (-100.0, 40.0));
-        assert_eq!(app.prefs_rect(), (50.0, 120.0, 900.0, 640.0));
+        assert_eq!(app.prefs_rect(), (320.0, 300.0, 1160.0, 880.0));
         // It stays inside the window.
         drag(&mut app, PrefsGrab::Move, (-900.0, 900.0));
-        assert_eq!(app.prefs_rect(), (0.0, 160.0, 900.0, 640.0));
+        assert_eq!(app.prefs_rect(), (0.0, 520.0, 1160.0, 880.0));
         drag(&mut app, PrefsGrab::Move, (2000.0, -2000.0));
-        assert_eq!(app.prefs_rect(), (300.0, 0.0, 900.0, 640.0));
+        assert_eq!(app.prefs_rect(), (840.0, 0.0, 1160.0, 880.0));
         // The edges resize one way, the corner both; the top left stays.
         drag(&mut app, PrefsGrab::Bottom, (50.0, -100.0));
-        assert_eq!(app.prefs_rect(), (300.0, 0.0, 900.0, 540.0));
+        assert_eq!(app.prefs_rect(), (840.0, 0.0, 1160.0, 780.0));
         drag(&mut app, PrefsGrab::Right, (-300.0, 70.0));
-        assert_eq!(app.prefs_rect(), (300.0, 0.0, 600.0, 540.0));
+        assert_eq!(app.prefs_rect(), (840.0, 0.0, 860.0, 780.0));
         drag(&mut app, PrefsGrab::Corner, (100.0, 100.0));
-        assert_eq!(app.prefs_rect(), (300.0, 0.0, 700.0, 640.0));
+        assert_eq!(app.prefs_rect(), (840.0, 0.0, 960.0, 880.0));
         // Neither smaller than it can be, nor bigger than the window.
         drag(&mut app, PrefsGrab::Corner, (-5000.0, -5000.0));
-        assert_eq!(app.prefs_rect(), (300.0, 0.0, 520.0, 360.0));
+        assert_eq!(app.prefs_rect(), (840.0, 0.0, 520.0, 360.0));
         drag(&mut app, PrefsGrab::Corner, (5000.0, 5000.0));
         let (x, y, w, h) = app.prefs_rect();
-        assert_eq!((w, h), (1200.0, 800.0));
+        assert_eq!((w, h), (2000.0, 1400.0));
         assert_eq!((x, y), (0.0, 0.0));
         // A window of the app that became small keeps it inside.
         app.config.window_width = 700.0;
@@ -678,8 +678,8 @@ mod behavior_tests {
         let mut app = app();
         app.config.window_width = 700.0;
         app.config.window_height = 500.0;
-        // The margin of 40 px around it, but never under its least size.
-        assert_eq!(app.prefs_rect(), (40.0, 40.0, 620.0, 420.0));
+        // The margin of 12 px around it, but never under its least size.
+        assert_eq!(app.prefs_rect(), (12.0, 12.0, 676.0, 476.0));
         app.config.window_width = 400.0;
         app.config.window_height = 300.0;
         assert_eq!(app.prefs_rect(), (0.0, 0.0, 400.0, 300.0));
@@ -2339,6 +2339,7 @@ mod look_tests {
             ..Config::default()
         };
         let mut app = ArdoiseApp::blank(config);
+        app.config.high_contrast = std::env::var("HIGH_CONTRAST").is_ok();
         app.start_untitled();
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let _ = app.update(Message::ProjectPicked(Some(root.clone())));
@@ -2404,7 +2405,35 @@ mod look_tests {
                 app.plugins.dialogs.push((key, "Drop public.items?".into()));
             }
             "about" => app.overlay = ActiveOverlay::About,
-            "prefs" => app.show_preferences = true,
+            "prefs" => {
+                app.open_preferences();
+                // Something waits, to see the dots and the footer.
+                if std::env::var("PENDING").is_ok() {
+                    let draft = &mut app.preferences.draft;
+                    draft.font_size = 15.0;
+                    draft.show_minimap = !draft.show_minimap;
+                }
+            }
+            "prefs_page" => {
+                use crate::preferences::PrefsPage as P;
+                app.open_preferences();
+                app.preferences.page = match std::env::var("PAGE").as_deref() {
+                    Ok("appearance") => P::Appearance,
+                    Ok("snippets") => P::Snippets,
+                    Ok("servers") => P::Servers,
+                    Ok("plugins") => P::Plugins,
+                    _ => P::Editor,
+                };
+                if std::env::var("SERVER_SETTINGS").is_ok() {
+                    for name in ["rust-analyzer", "gopls", "clangd"] {
+                        app.servers.ready.insert(name);
+                    }
+                    app.preferences.servers_tab = crate::preferences::ServersTab::Settings;
+                    if let Ok(s) = std::env::var("SERVER") {
+                        app.preferences.server_selected = s;
+                    }
+                }
+            }
             "prefs_shortcuts" => {
                 for id in ["ardoise.git", "ardoise.terminal"] {
                     let manifest = ardoise_plugin::manifest::Manifest::parse(&format!(
@@ -2423,6 +2452,92 @@ mod look_tests {
                 if let Ok(q) = std::env::var("SHORTCUT_FILTER") {
                     app.preferences.shortcut_filter = q;
                 }
+            }
+            "prefs_format" => {
+                app.open_preferences();
+                app.preferences.page = crate::preferences::PrefsPage::Formatting;
+                app.servers
+                    .formatting
+                    .found
+                    .insert("rustfmt", crate::formatter::install::Place::Machine);
+                app.servers
+                    .formatting
+                    .found
+                    .insert("prettier", crate::formatter::install::Place::Editor);
+                app.servers.formatting.removable.insert("prettier");
+                for tool in [
+                    "black",
+                    "ruff",
+                    "biome",
+                    "clang-format",
+                    "stylua",
+                    "taplo",
+                    "shfmt",
+                ] {
+                    app.servers
+                        .formatting
+                        .found
+                        .insert(tool, crate::formatter::install::Place::Machine);
+                }
+                if let Ok(tool) = std::env::var("FORMAT_TOOL") {
+                    app.preferences.format_selected = tool;
+                }
+                app.servers.formatting.current =
+                    Some(crate::preferences::formatting::CurrentFile {
+                        language: "rust",
+                        project: PathBuf::from("/home/me/ardoise"),
+                        choice: crate::formatter::choose::Choice::Use {
+                            tool: "rustfmt",
+                            why: crate::formatter::choose::Why::Preference,
+                        },
+                        project_choice: None,
+                    });
+                if std::env::var("FORMAT_SETTINGS").is_ok() {
+                    app.preferences.format_tab = crate::preferences::FormatTab::Settings;
+                }
+            }
+            "prefs_lint" => {
+                let manifest = ardoise_plugin::manifest::Manifest::parse(
+                    r#"{"id": "ardoise.lint", "name": "Lint", "version": "1.0.0", "api": 1, "command": ["bin/none"], "contributes": {"linter": {"extensions": ["rs"]}}}"#,
+                )
+                .unwrap();
+                app.plugins.installed.push(crate::plugins::Installed {
+                    manifest,
+                    dir: PathBuf::from("/nowhere"),
+                    origin: Default::default(),
+                });
+                app.open_preferences();
+                app.preferences.page = crate::preferences::PrefsPage::Lint;
+                if std::env::var("COLORS").is_ok() {
+                    app.preferences.lint_tab = crate::preferences::LintTab::Colors;
+                }
+            }
+            "prefs_linters" => {
+                let manifest = ardoise_plugin::manifest::Manifest::parse(
+                    r#"{"id": "ardoise.lint", "name": "Lint", "version": "1.0.0", "api": 1, "command": ["bin/none"],
+                        "contributes": {"linter": {"extensions": ["rs"]},
+                          "panels": [{"id": "settings", "title": {"en": "Linters"}, "location": "settings"}]}}"#,
+                )
+                .unwrap();
+                app.plugins.installed.push(crate::plugins::Installed {
+                    manifest,
+                    dir: PathBuf::from("/nowhere"),
+                    origin: Default::default(),
+                });
+                app.plugins.set_view(
+                    ("ardoise.lint".to_string(), "settings".to_string()),
+                    node(if std::env::var("MANUAL").is_ok() {
+                        "linters_manual.json"
+                    } else {
+                        "linters.json"
+                    }),
+                );
+                app.plugins
+                    .settings_pending
+                    .insert("ardoise.lint".to_string(), 2);
+                app.open_preferences();
+                app.preferences.page = crate::preferences::PrefsPage::Lint;
+                app.preferences.lint_tab = crate::preferences::LintTab::Linters;
             }
             "prefs_git" => {
                 for id in ["ardoise.git", "ardoise.spell"] {

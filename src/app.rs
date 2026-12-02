@@ -581,6 +581,21 @@ pub enum Message {
     /// The Preferences window is taken hold of (moved, resized), followed
     /// to where the pointer goes, and let go.
     PrefsDragStart(crate::preferences::PrefsGrab),
+    /// A setting changed from a menu or from Search everywhere: it acts at
+    /// once.
+    SettingNow(PreferencesMessage),
+    /// A program for a language server, to choose in a dialog.
+    PickServerPath(String),
+    ServerPathPicked(String, Option<PathBuf>),
+    /// The Preferences: what waits is applied (the window stays).
+    PrefsApply,
+    /// The Preferences: what waits is given up.
+    PrefsCancel,
+    /// The preferences to a file / from a file (they come into the draft).
+    PrefsExport,
+    PrefsImport,
+    PrefsExported(Result<PathBuf, String>),
+    PrefsImported(Result<String, String>),
     PrefsDragMove(iced::Point),
     PrefsDragEnd,
     SidebarResizeStart,
@@ -841,12 +856,12 @@ pub struct Flags {
 
 /// The Preferences window: its size at first, the least it can be made, and
 /// the width of the edges and the corner that resize it.
-const PREFS_SIZE: (f32, f32) = (900.0, 640.0);
+const PREFS_SIZE: (f32, f32) = (1160.0, 880.0);
 const PREFS_MIN: (f32, f32) = (520.0, 360.0);
 const PREFS_EDGE: f32 = 6.0;
 const PREFS_CORNER: f32 = 16.0;
 /// What is left around it in the window at the first size.
-const PREFS_MARGIN: f32 = 40.0;
+const PREFS_MARGIN: f32 = 12.0;
 
 /// The grip of the Preferences window being dragged: what it took hold of,
 /// where the pointer was at the first move, and the window as it was.
@@ -1135,7 +1150,20 @@ const UNDO_MAX_BYTES: usize = 64 * 1024 * 1024;
 const UNDO_TOTAL_BYTES: usize = 256 * 1024 * 1024;
 const UNDO_MAX_STEPS: usize = 100;
 /// Files larger than this are refused instead of freezing the editor.
-const MAX_OPEN_BYTES: u64 = 64 * 1024 * 1024;
+static MAX_OPEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(64 * 1024 * 1024);
+
+/// The biggest file the editor opens, as the settings say.
+pub(crate) fn max_open_bytes() -> u64 {
+    MAX_OPEN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Tells the limit the settings give.
+pub(crate) fn set_max_open_mb(mb: u32) {
+    MAX_OPEN.store(
+        u64::from(mb.clamp(1, 4096)) * 1024 * 1024,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
 /// A file larger than that is shown in parts of this size, read only.
 const LARGE_WINDOW: u64 = 8 * 1024 * 1024;
 
@@ -1366,6 +1394,8 @@ impl ArdoiseApp {
 
 impl ArdoiseApp {
     pub fn new(flags: Flags) -> (Self, Task<Message>) {
+        set_max_open_mb(flags.config.max_open_mb);
+        crate::lsp::set_server_settings(crate::lsp_options::Settings::of(&flags.config));
         // The first window owns the session; others start empty and leave it
         // alone, so closing them can't overwrite it.
         let lock = crate::session::InstanceLock::acquire();
@@ -1425,6 +1455,11 @@ impl ArdoiseApp {
         (app, Task::batch(commands))
     }
 
+    /// The zoom of the interface.
+    pub fn scale(&self) -> f32 {
+        self.config.ui_scale.clamp(0.5, 3.0)
+    }
+
     pub fn title(&self) -> String {
         let name = self
             .current_file
@@ -1438,6 +1473,9 @@ impl ArdoiseApp {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let had_preferences = self.show_preferences;
         let mut task = self.update_message(message);
+        if had_preferences {
+            self.sync_preferences();
+        }
         // The Git plugin may have come or gone.
         self.projects
             .set_hide_ignored(self.config.projects_hide_ignored && self.git_installed());
@@ -1843,6 +1881,12 @@ impl ArdoiseApp {
         crate::code_editor::set_keys_taken(self.plugins.screen_focus.is_some());
         let dark = self.config.dark_mode;
         se_theme::set_high_contrast(self.config.high_contrast);
+        // The ligatures of the font of the editor, on or off.
+        let editor_font = se_theme::editor_font(&self.config.font_family);
+        iced::advanced::graphics::text::set_no_ligatures(match editor_font.family {
+            iced::font::Family::Name(name) if !self.config.ligatures => Some(name),
+            _ => None,
+        });
 
         let title_bar = crate::menu_bar::view(&self.config, self.open_menu, self.top_buttons(dark));
 
@@ -2180,11 +2224,12 @@ impl ArdoiseApp {
             let (x, y, w, h) = self.prefs_rect();
             let window = container(se_theme::in_popin(|| {
                 self.preferences.view(
-                    &self.config,
+                    dark,
                     self.capturing,
                     &self.servers,
                     &self.plugins,
                     &self.spell.choices,
+                    w,
                 )
             }))
             .width(Length::Fixed(w))
@@ -2809,7 +2854,7 @@ impl ArdoiseApp {
                 }
                 // Format first, when asked to: the save follows the formatting.
                 let skip_format = std::mem::take(&mut self.skip_format_once);
-                if self.config.format_on_save
+                if self.format_on_save_here()
                     && !skip_format
                     && !self.is_formatting
                     && self.format_target().is_some()
@@ -3151,7 +3196,12 @@ impl ArdoiseApp {
                 Message::ScratchDirChosen,
             ),
             Message::ScratchDirChosen(Some(dir)) => {
-                self.set_scratch_dir(dir.to_string_lossy().into_owned())
+                let dir = dir.to_string_lossy().into_owned();
+                // In the Preferences the folder waits for Apply.
+                if self.show_preferences {
+                    return self.prefs_update(PreferencesMessage::ScratchDirTyped(dir));
+                }
+                self.set_scratch_dir(dir)
             }
             Message::ScratchDirChosen(None) => Task::none(),
             Message::SetScratchDir(dir) => self.set_scratch_dir(dir),
@@ -3177,11 +3227,7 @@ impl ArdoiseApp {
                     Task::none()
                 }
             }
-            Message::Lint(setting) => {
-                crate::lint::apply_setting(&mut self.config, setting);
-                self.config_dirty = true;
-                Task::none()
-            }
+            Message::Lint(setting) => self.prefs_update(PreferencesMessage::Lint(setting)),
             Message::LintDone(generation, key, outcome) => {
                 self.lint_done(generation, key, outcome);
                 Task::none()
@@ -3513,7 +3559,7 @@ impl ArdoiseApp {
                 Task::none()
             }
             Message::OpenLintSettings => {
-                self.show_preferences = true;
+                self.open_preferences();
                 // Without the Lint plugin there is no Lint page: the plugins.
                 let page = if self.plugins.linter().is_some() {
                     crate::preferences::PrefsPage::Lint
@@ -4018,7 +4064,7 @@ impl ArdoiseApp {
                     return Task::none();
                 };
                 let too_large =
-                    std::fs::metadata(&path).is_ok_and(|meta| meta.len() > MAX_OPEN_BYTES);
+                    std::fs::metadata(&path).is_ok_and(|meta| meta.len() > max_open_bytes());
                 if self.large_view().is_some() || too_large {
                     self.set_status(t!("large.read_only"), true);
                     return Task::none();
@@ -4038,7 +4084,7 @@ impl ArdoiseApp {
                 // A large file is shown in parts: reading it whole here would
                 // freeze the window and could run out of memory.
                 let too_large =
-                    std::fs::metadata(&path).is_ok_and(|meta| meta.len() > MAX_OPEN_BYTES);
+                    std::fs::metadata(&path).is_ok_and(|meta| meta.len() > max_open_bytes());
                 if self.large_view().is_some() || too_large {
                     self.set_status(t!("large.read_only"), true);
                     return Task::none();
@@ -4338,7 +4384,98 @@ impl ArdoiseApp {
                 Task::none()
             }
             Message::TogglePreferences => {
-                self.show_preferences = !self.show_preferences;
+                if self.show_preferences {
+                    self.close_preferences()
+                } else {
+                    self.open_preferences();
+                    Task::none()
+                }
+            }
+            Message::SettingNow(msg) => self.setting_now(msg),
+            Message::PickServerPath(binary) => Task::perform(
+                async move {
+                    let picked = rfd::AsyncFileDialog::new()
+                        .set_title(t!("servers.program").to_string())
+                        .pick_file()
+                        .await
+                        .map(|h| h.path().to_path_buf());
+                    (binary, picked)
+                },
+                |(binary, picked)| Message::ServerPathPicked(binary, picked),
+            ),
+            Message::ServerPathPicked(binary, Some(path)) => self.prefs_update(
+                PreferencesMessage::ServerPath(binary, path.to_string_lossy().into_owned()),
+            ),
+            Message::ServerPathPicked(_, None) => Task::none(),
+            Message::PrefsApply => self.apply_preferences(),
+            Message::PrefsCancel => {
+                self.cancel_preferences();
+                Task::none()
+            }
+            Message::PrefsExport => {
+                // What is shown, waiting or not.
+                let text = crate::preferences::draft::export(&self.preferences.draft);
+                Task::perform(
+                    async move {
+                        let Some(handle) = rfd::AsyncFileDialog::new()
+                            .set_title(t!("prefs.export").to_string())
+                            .set_file_name("ardoise-preferences.json")
+                            .save_file()
+                            .await
+                        else {
+                            return Err(String::new());
+                        };
+                        let path = handle.path().to_path_buf();
+                        std::fs::write(&path, text)
+                            .map(|_| path.clone())
+                            .map_err(|e| format!("{}: {e}", path.display()))
+                    },
+                    Message::PrefsExported,
+                )
+            }
+            Message::PrefsExported(Ok(path)) => {
+                self.set_status(
+                    t!("prefs.exported", path = path.display().to_string()),
+                    false,
+                );
+                Task::none()
+            }
+            // The dialog was closed without a choice.
+            Message::PrefsExported(Err(e)) | Message::PrefsImported(Err(e)) if e.is_empty() => {
+                Task::none()
+            }
+            Message::PrefsExported(Err(e)) => {
+                self.set_status(t!("prefs.export_failed", error = e), true);
+                Task::none()
+            }
+            Message::PrefsImport => Task::perform(
+                async {
+                    let Some(handle) = rfd::AsyncFileDialog::new()
+                        .set_title(t!("prefs.import").to_string())
+                        .add_filter("JSON", &["json"])
+                        .pick_file()
+                        .await
+                    else {
+                        return Err(String::new());
+                    };
+                    let path = handle.path().to_path_buf();
+                    std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+                },
+                Message::PrefsImported,
+            ),
+            Message::PrefsImported(Ok(text)) => {
+                let mut draft = std::mem::take(&mut self.preferences.draft);
+                let done = crate::preferences::draft::import(&mut draft, &text);
+                self.preferences.draft = draft;
+                match done {
+                    Ok(0) => self.set_status(t!("prefs.imported_none"), false),
+                    Ok(n) => self.set_status(t!("prefs.imported", n = n), false),
+                    Err(e) => self.set_status(t!("prefs.import_failed", error = e), true),
+                }
+                Task::none()
+            }
+            Message::PrefsImported(Err(e)) => {
+                self.set_status(t!("prefs.import_failed", error = e), true);
                 Task::none()
             }
             Message::ToggleTheme => {
@@ -4406,18 +4543,16 @@ impl ArdoiseApp {
                 command
             }
             Message::Preferences(msg) => {
-                // A language's completion setting: its servers start again
-                // with it.
+                // Clearing a history, no longer trusting a folder: these act
+                // at once, they are not settings waiting for Apply.
                 if matches!(
-                    &msg,
-                    PreferencesMessage::CompletionOption(..)
-                        | PreferencesMessage::ResetGroup(crate::preferences::Group::Completion)
+                    msg,
+                    PreferencesMessage::UntrustFolder(_) | PreferencesMessage::ClearHistory(_)
                 ) {
-                    let _ = self.preferences.update(msg, &mut self.config);
-                    self.config_dirty = true;
-                    crate::lsp::set_completion_options(&self.config.completion_options);
-                    self.completion_servers_restarted();
-                    return Task::future(crate::lsp::restart_servers()).discard();
+                    if self.preferences.update(msg, &mut self.config) {
+                        self.config_dirty = true;
+                    }
+                    return Task::none();
                 }
                 // The Lint page shows the settings of the Lint plugin, the page
                 // of a plugin its own.
@@ -4425,12 +4560,12 @@ impl ArdoiseApp {
                     msg,
                     PreferencesMessage::PageSelected(crate::preferences::PrefsPage::Lint)
                 ) {
-                    let _ = self.preferences.update(msg, &mut self.config);
-                    return self.plugin_lint_settings_open();
+                    let moved = self.prefs_update(msg);
+                    return Task::batch([moved, self.plugin_lint_settings_open()]);
                 }
                 if let PreferencesMessage::PluginPageSelected(id) = &msg {
                     let id = id.clone();
-                    let _ = self.preferences.update(msg, &mut self.config);
+                    let moved = self.prefs_update(msg);
                     let spelling = self
                         .plugins
                         .get(&id)
@@ -4440,19 +4575,22 @@ impl ArdoiseApp {
                     } else {
                         Task::none()
                     };
-                    return Task::batch([self.plugin_settings_show(&id), dictionaries]);
+                    return Task::batch([moved, self.plugin_settings_show(&id), dictionaries]);
                 }
                 let servers_page = matches!(
                     msg,
                     PreferencesMessage::PageSelected(crate::preferences::PrefsPage::Servers)
                 );
+                if let PreferencesMessage::ResetPage(page) = &msg {
+                    self.reset_plugin_settings(*page);
+                }
                 // The Plugins page: the list of the official ones and the
                 // updates are looked up when it is shown.
                 if matches!(
                     msg,
                     PreferencesMessage::PageSelected(crate::preferences::PrefsPage::Plugins)
                 ) {
-                    let _ = self.preferences.update(msg, &mut self.config);
+                    let moved = self.prefs_update(msg);
                     let list =
                         if matches!(self.plugins.registry, crate::plugins::Registry::Loaded(_)) {
                             Task::none()
@@ -4460,18 +4598,16 @@ impl ArdoiseApp {
                             self.plugin_update(crate::plugins::PluginMsg::LoadRegistry)
                         };
                     let updates = self.plugin_update(crate::plugins::PluginMsg::CheckUpdates);
-                    return Task::batch([list, updates]);
+                    return Task::batch([moved, list, updates]);
                 }
-                if self.preferences.update(msg, &mut self.config) {
-                    self.config_dirty = true;
-                }
+                let moved = self.prefs_update(msg);
                 if self.preferences.page == crate::preferences::PrefsPage::Formatting {
                     self.refresh_formatting();
                 }
                 if servers_page {
-                    return check_servers();
+                    return Task::batch([moved, check_servers()]);
                 }
-                Task::none()
+                moved
             }
             Message::About => {
                 self.overlay = ActiveOverlay::About;
@@ -4493,6 +4629,11 @@ impl ArdoiseApp {
                     || self.merge_tabs.values().any(|t| t.is_modified()) =>
             {
                 self.overlay = ActiveOverlay::ConfirmQuit(t!("quit.unsaved").to_string());
+                Task::none()
+            }
+            // Asked for: quitting asks first.
+            Message::Quit if self.config.confirm_quit => {
+                self.overlay = ActiveOverlay::ConfirmQuit(t!("quit.confirm").to_string());
                 Task::none()
             }
             Message::Quit => match self.save_session_now() {
@@ -4595,6 +4736,14 @@ impl ArdoiseApp {
                 self.format_on_save_pending = false;
                 self.set_status(t!("large.read_only"), true);
                 Task::none()
+            }
+            // With a selection, and the setting asking for it, only it is formatted.
+            Message::FormatFile
+                if self.config.format_selection_only
+                    && !self.format_on_save_pending
+                    && self.editor.content.selection().is_some() =>
+            {
+                self.format_selection()
             }
             Message::FormatFile => self.format_file(),
             Message::FormatSelection => self.format_selection(),
@@ -4807,7 +4956,7 @@ impl ArdoiseApp {
             Message::OpenShortcuts => {
                 self.capturing = None;
                 self.overlay = ActiveOverlay::None;
-                self.show_preferences = true;
+                self.open_preferences();
                 self.handle(Message::Preferences(PreferencesMessage::PageSelected(
                     crate::preferences::PrefsPage::Shortcuts,
                 )))
@@ -4895,12 +5044,21 @@ impl ArdoiseApp {
                         self.set_status(t!("shortcuts.reserved"), true);
                         return Task::none();
                     }
-                    if self.config.shortcuts.conflicts(target, &sc) {
+                    // In the Preferences the new key waits for Apply.
+                    let shown = self.show_preferences;
+                    let config = if shown {
+                        &mut self.preferences.draft
+                    } else {
+                        &mut self.config
+                    };
+                    if config.shortcuts.conflicts(target, &sc) {
                         self.set_status(t!("shortcuts.conflict"), true);
                         return Task::none();
                     }
-                    *self.config.shortcuts.slot_mut(target) = sc;
-                    self.config.save();
+                    *config.shortcuts.slot_mut(target) = sc;
+                    if !shown {
+                        self.config.save();
+                    }
                     self.capturing = None;
                     return Task::none();
                 }
@@ -5649,7 +5807,7 @@ impl ArdoiseApp {
                         self.overlay = ActiveOverlay::None;
                     }
                 } else if self.show_preferences {
-                    self.show_preferences = false;
+                    return self.close_preferences();
                 } else if self.show_search {
                     self.show_search = false;
                 }
@@ -7312,7 +7470,10 @@ impl ArdoiseApp {
     fn auto_save_files(&mut self) -> Task<Message> {
         if !self.config.auto_save
             || self.autosaving > 0
-            || self.last_edit.elapsed() < std::time::Duration::from_millis(700)
+            || self.last_edit.elapsed()
+                < std::time::Duration::from_millis(u64::from(
+                    self.config.auto_save_delay_ms.max(100),
+                ))
         {
             return Task::none();
         }
@@ -8188,7 +8349,7 @@ impl ArdoiseApp {
         // A file too large to open whole came as its first part.
         self.large.remove(&path);
         if let Ok(meta) = std::fs::metadata(&path) {
-            if meta.is_file() && meta.len() > MAX_OPEN_BYTES {
+            if meta.is_file() && meta.len() > max_open_bytes() {
                 let len = buffer
                     .content
                     .as_ref()
@@ -8339,6 +8500,21 @@ impl ArdoiseApp {
         if Some(now) == self.disk_stamp {
             return Task::none();
         }
+        // The user may want neither a reading again nor a warning.
+        match self.config.external_changes.as_str() {
+            "ignore" => {
+                self.disk_stamp = Some(now);
+                return Task::none();
+            }
+            // Only a warning, edited or not.
+            "warn" if !self.external_warned => {
+                self.external_warned = true;
+                self.set_status(t!("status.changed_on_disk"), true);
+                return Task::none();
+            }
+            "warn" => return Task::none(),
+            _ => {}
+        }
         if self.is_dirty {
             if !self.external_warned {
                 self.external_warned = true;
@@ -8347,7 +8523,7 @@ impl ArdoiseApp {
             return Task::none();
         }
         if let Some(view) = self.large.get(&path).copied() {
-            if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_OPEN_BYTES) {
+            if std::fs::metadata(&path).is_ok_and(|m| m.len() > max_open_bytes()) {
                 // A big part is read: not more than once in a while.
                 let waited = self.large_refreshed.map(|t| t.elapsed());
                 if waited.is_some_and(|w| w < std::time::Duration::from_secs(5)) {
@@ -9260,6 +9436,8 @@ mod lint;
 mod plugin_grid;
 #[path = "app/plugins.rs"]
 mod plugins;
+#[path = "app/prefs.rs"]
+mod prefs;
 #[path = "app/project_ops.rs"]
 mod project_ops;
 #[path = "app/results.rs"]

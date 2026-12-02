@@ -686,6 +686,45 @@ pub struct Config {
     pub project_formatters:
         std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
     pub prettier: PrettierStyle,
+    /// The zoom of the whole interface (1.0 is 100 %).
+    pub ui_scale: f32,
+    /// The height of a line of text, in times the size of the text.
+    pub line_height: f32,
+    /// The font's ligatures (`->`, `!=`…) are drawn as one sign.
+    pub ligatures: bool,
+    /// The caret: `bar`, `block` or `underline`.
+    pub cursor_shape: String,
+    /// The caret blinks.
+    pub cursor_blink: bool,
+    /// How long after the last key, in milliseconds, auto-save writes.
+    pub auto_save_delay_ms: u32,
+    /// What a file changed on the disk does: `reload` (when it was not
+    /// edited), `warn` or `ignore`.
+    pub external_changes: String,
+    /// Quitting asks first.
+    pub confirm_quit: bool,
+    /// How many files File › Open recent remembers.
+    pub recent_files_max: usize,
+    /// Files bigger than this, in megabytes, are not opened.
+    pub max_open_mb: u32,
+    /// Format on save, language by language, where it differs from
+    /// `format_on_save`.
+    pub format_on_save_languages: std::collections::BTreeMap<String, bool>,
+    /// Formatting a selection formats only it (else the whole file).
+    pub format_selection_only: bool,
+    /// The programs of the language servers not to use.
+    pub servers_off: std::collections::BTreeSet<String>,
+    /// A program of the user's for a language server, by program.
+    pub server_paths: std::collections::BTreeMap<String, String>,
+    /// More arguments for a language server, typed in one line.
+    pub server_args: std::collections::BTreeMap<String, String>,
+    /// What the user set for each server (the value as written), by program.
+    pub server_options:
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    /// What the editor sets for the other formatters where a project has no
+    /// settings of its own: by tool, then by setting (the value as written).
+    pub formatter_options:
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
     /// How `pull` and `merge` were made (`rebase`, `no-fast-forward`…) and
     /// the minutes between two fetches, before Git became the Git plugin:
     /// carried over to its settings, no longer used.
@@ -832,6 +871,23 @@ impl Default for Config {
             formatters: Default::default(),
             project_formatters: Default::default(),
             prettier: Default::default(),
+            formatter_options: std::collections::BTreeMap::new(),
+            servers_off: std::collections::BTreeSet::new(),
+            server_paths: std::collections::BTreeMap::new(),
+            server_args: std::collections::BTreeMap::new(),
+            server_options: std::collections::BTreeMap::new(),
+            ui_scale: 1.0,
+            line_height: 1.7,
+            ligatures: true,
+            cursor_shape: "bar".into(),
+            cursor_blink: false,
+            auto_save_delay_ms: 700,
+            external_changes: "reload".into(),
+            confirm_quit: false,
+            recent_files_max: 10,
+            max_open_mb: 64,
+            format_on_save_languages: std::collections::BTreeMap::new(),
+            format_selection_only: false,
             git_pull_mode: "merge".into(),
             git_merge_mode: "default".into(),
             git_auto_fetch_minutes: 5,
@@ -1135,7 +1191,8 @@ impl Config {
         let s = path.to_string_lossy().to_string();
         self.recent_files.retain(|f| f != &s);
         self.recent_files.insert(0, s);
-        self.recent_files.truncate(10);
+        self.recent_files
+            .truncate(self.recent_files_max.clamp(1, 100));
     }
 }
 

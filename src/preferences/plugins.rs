@@ -14,20 +14,47 @@ fn msg(m: PluginMsg) -> Message {
     Message::Plugin(m)
 }
 
+/// How a button of the page looks: what it does, in a word.
+#[derive(Clone, Copy)]
+enum Kind {
+    /// Important, and it ends nothing (Install, Update).
+    Tonal(&'static str),
+    /// A loss (Uninstall).
+    Danger(&'static str),
+    /// The rest.
+    Outline(&'static str),
+}
+
+/// A small green pill: what is installed.
+fn pill(dark: bool, label: String) -> Element<'static, Message> {
+    container(text(label).size(11.5))
+        .padding([3, 10])
+        .style(theme::pill(dark, theme::Tone::Good))
+        .into()
+}
+
 fn small_button(
     label: String,
     on: Option<Message>,
     dark: bool,
-    primary: bool,
+    kind: Kind,
 ) -> Element<'static, Message> {
-    let b = button(text(label).size(12))
-        .padding([6, 12])
-        .on_press_maybe(on);
-    if primary {
-        b.style((theme::Primary { dark }).style()).into()
-    } else {
-        b.style((theme::Outline { dark }).style()).into()
+    let (icon, style): (&str, theme::ButtonLook) = match kind {
+        Kind::Tonal(i) => (i, Box::new(theme::Tonal { dark }.style())),
+        Kind::Danger(i) => (i, Box::new(theme::DangerTonal { dark }.style())),
+        Kind::Outline(i) => (i, Box::new(theme::Outline { dark }.style())),
+    };
+    let mut line = row![].spacing(6).align_y(Alignment::Center);
+    if let Some(glyph) = crate::popin::glyph(icon, 13.0).filter(|_| !icon.is_empty()) {
+        line = line.push(glyph);
     }
+    theme::in_popin(|| {
+        button(line.push(text(label).size(12)))
+            .padding([6, 12])
+            .on_press_maybe(on)
+            .style(style)
+    })
+    .into()
 }
 
 /// A plugin of a list: its label and its controls. Its settings are a page of
@@ -75,7 +102,7 @@ pub(super) fn page<'a>(plugins: &'a Plugins, dark: bool, filter: &str) -> Elemen
                     t!("plugins.retry").to_string(),
                     Some(msg(PluginMsg::LoadRegistry)),
                     dark,
-                    false
+                    Kind::Outline("rotate-ccw")
                 ),
             ]
             .align_y(Alignment::Center)
@@ -95,7 +122,8 @@ pub(super) fn page<'a>(plugins: &'a Plugins, dark: bool, filter: &str) -> Elemen
                         note(t!("plugins.working").to_string()).into()
                     } else if let Some(installed) = installed {
                         let v = installed.manifest.version.as_str();
-                        let mut r = row![note(
+                        let mut r = row![pill(
+                            dark,
                             t!("plugins.installed_version", version = v).to_string()
                         )]
                         .spacing(10)
@@ -105,14 +133,14 @@ pub(super) fn page<'a>(plugins: &'a Plugins, dark: bool, filter: &str) -> Elemen
                                 t!("plugins.update_to", version = newer.as_str()).to_string(),
                                 Some(msg(PluginMsg::InstallOfficial(listed.id.clone()))),
                                 dark,
-                                true,
+                                Kind::Tonal("refresh-cw"),
                             ));
                         }
                         r.push(small_button(
                             t!("plugins.uninstall").to_string(),
                             Some(msg(PluginMsg::AskUninstall(listed.id.clone()))),
                             dark,
-                            false,
+                            Kind::Danger("trash-2"),
                         ))
                         .into()
                     } else {
@@ -120,7 +148,7 @@ pub(super) fn page<'a>(plugins: &'a Plugins, dark: bool, filter: &str) -> Elemen
                             t!("plugins.install").to_string(),
                             Some(msg(PluginMsg::InstallOfficial(listed.id.clone()))),
                             dark,
-                            false,
+                            Kind::Tonal("download"),
                         )
                     };
                     let mut label =
@@ -189,14 +217,14 @@ pub(super) fn page<'a>(plugins: &'a Plugins, dark: bool, filter: &str) -> Elemen
                         t!("plugins.update_to", version = newer.as_str()).to_string(),
                         Some(msg(PluginMsg::Update(id.clone()))),
                         dark,
-                        true,
+                        Kind::Tonal("refresh-cw"),
                     ));
                 }
                 control = control.push(small_button(
                     t!("plugins.uninstall").to_string(),
                     Some(msg(PluginMsg::AskUninstall(id.clone()))),
                     dark,
-                    false,
+                    Kind::Danger("trash-2"),
                 ));
             }
             entry(label, control.into())
@@ -230,7 +258,7 @@ pub(super) fn page<'a>(plugins: &'a Plugins, dark: bool, filter: &str) -> Elemen
             t!("plugins.fetch").to_string(),
             (!fetching).then(|| msg(PluginMsg::FetchRepo)),
             dark,
-            false
+            Kind::Outline("refresh-cw")
         ),
     ]
     .spacing(10)
@@ -286,14 +314,14 @@ pub(super) fn page<'a>(plugins: &'a Plugins, dark: bool, filter: &str) -> Elemen
                     t!("confirm.cancel").to_string(),
                     Some(msg(PluginMsg::CancelReview)),
                     dark,
-                    false
+                    Kind::Outline("")
                 ),
                 Space::new().width(Length::Fill),
                 small_button(
                     t!("plugins.install_anyway").to_string(),
                     Some(msg(PluginMsg::AcceptReview)),
                     dark,
-                    true
+                    Kind::Tonal("download")
                 ),
             ]
             .align_y(Alignment::Center),
@@ -314,13 +342,13 @@ pub(super) fn page<'a>(plugins: &'a Plugins, dark: bool, filter: &str) -> Elemen
             },
             (!plugins.checking_updates).then(|| msg(PluginMsg::CheckUpdates)),
             dark,
-            false,
+            Kind::Outline(""),
         ),
         small_button(
             t!("plugins.guide").to_string(),
             Some(msg(PluginMsg::OpenGuide)),
             dark,
-            false
+            Kind::Outline("book-open")
         ),
     ]
     .spacing(10)
@@ -330,7 +358,7 @@ pub(super) fn page<'a>(plugins: &'a Plugins, dark: bool, filter: &str) -> Elemen
             t!("plugins.link").to_string(),
             Some(msg(PluginMsg::LinkFolder)),
             dark,
-            false,
+            Kind::Outline("folder-open"),
         ));
     }
 

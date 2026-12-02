@@ -105,7 +105,16 @@ pub fn for_path(path: &Path) -> Settings {
             &relative.to_string_lossy().replace('\\', "/"),
         );
     }
-    Settings::from_raw(raw)
+    let mut said = Settings::from_raw(raw);
+    // What the project file leaves to `.editorconfig` is its to say.
+    if let Some(project) = crate::project_file::of(path) {
+        said.spaces = said.spaces.or(project.spaces());
+        if said.indent_size.is_none() && said.tab_width.is_none() {
+            said.indent_size = project.size();
+            said.tab_width = project.size();
+        }
+    }
+    said
 }
 
 fn lines(text: &str) -> impl Iterator<Item = &str> {
@@ -286,5 +295,24 @@ mod tests {
         assert_eq!(sub.ending, None);
         assert_eq!(at("p/main.go").indent((true, 4)), Some((false, 8)));
         assert_eq!(at("other.rs").indent((true, 4)), None);
+    }
+
+    #[test]
+    fn the_project_file_fills_what_editorconfig_leaves_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            ".ardoise/project.json",
+            r#"{"indent_style":"space","indent_size":2}"#,
+        );
+        let file = dir.path().join("a.rs");
+        assert_eq!(for_path(&file).indent((false, 4)), Some((true, 2)));
+        // `.editorconfig` says it first.
+        write(".editorconfig", "[*]\nindent_style = tab\ntab_width = 8\n");
+        assert_eq!(for_path(&file).indent((true, 4)), Some((false, 8)));
     }
 }

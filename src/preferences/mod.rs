@@ -3,15 +3,21 @@
 
 use iced::{
     widget::{
-        button, column, container, pick_list, row, scrollable, slider, text, text_input, Space,
+        button, column, container, pick_list, row, scrollable, slider, stack, text, text_input,
+        Space,
     },
     Alignment, Element, Length, Padding,
 };
 
 mod groups;
 pub use groups::{Group, HistoryKind};
+pub mod choices;
+pub mod chrome;
+pub mod draft;
 pub mod formatting;
+pub mod help;
 mod plugins;
+pub mod servers;
 
 use crate::{
     app::Message,
@@ -84,8 +90,39 @@ pub enum PreferencesMessage {
     FinalNewlineToggled(bool),
     DefaultEncodingChanged(String),
     DefaultLineEndingChanged(String),
-    /// A block of settings put back to its defaults.
-    ResetGroup(Group),
+    /// The settings of a page put back to their defaults.
+    ResetPage(PrefsPage),
+    ThemeSet(bool),
+    /// The “?” was pressed: its bubble is the answer, nothing else happens.
+    Help,
+    /// A setting of the Lint page.
+    Lint(crate::lint::Setting),
+    /// The part of the Lint page that shows.
+    LintTab(LintTab),
+    /// The part of the Formatting page that shows.
+    FormatTab(FormatTab),
+    /// The formatter whose settings show.
+    FormatSelected(String),
+    /// Format on save for one language: its id, and whether.
+    FormatOnSaveLanguage(String, bool),
+    /// A choice or a switch of the table of [`choices`]: its key, its value.
+    Set(&'static str, String),
+    /// One shortcut put back to its default.
+    ShortcutReset(ShortcutTarget),
+    /// The part of the Language servers page that shows.
+    ServersTab(ServersTab),
+    /// The language whose server settings show.
+    ServerSelected(String),
+    /// A language server used or not (its program), and the program the user
+    /// gave, the arguments, a setting.
+    ServerEnabled(String, bool),
+    ServerPath(String, String),
+    ServerArgs(String, String),
+    ServerOption(String, String, String),
+    /// A setting of a formatter: its tool, its name, its value.
+    FormatOption(String, String, String),
+    HideIgnoredToggled(bool),
+    SpellLanguageSet(String),
     /// An abbreviation of an action removed: the action, the abbreviation.
     AbbreviationRemove(String, String),
     SnippetTrigger(String),
@@ -102,6 +139,61 @@ pub enum PreferencesMessage {
     SettingsSearch(String),
     /// What the search of the plugins looks for.
     PluginFilter(String),
+}
+
+/// The parts of the Lint page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LintTab {
+    #[default]
+    General,
+    Colors,
+    Linters,
+}
+
+/// A strip of tabs inside a page: the open one lit, with a line of the
+/// accent under it.
+pub(crate) fn tab_strip(
+    dark: bool,
+    tabs: Vec<(String, bool, PreferencesMessage)>,
+) -> Element<'static, Message> {
+    row(tabs
+        .into_iter()
+        .map(|(label, on, message)| {
+            column![
+                button(text(label).size(13))
+                    .padding([7, 14])
+                    .on_press(Message::Preferences(message))
+                    .style(theme::PopinTab { dark, open: on }.style()),
+                container(Space::new().height(2))
+                    .width(Length::Fill)
+                    .style(theme::popin_tab_line(dark, on)),
+            ]
+            .width(Length::Shrink)
+            .into()
+        })
+        .collect::<Vec<Element<Message>>>())
+    .spacing(4)
+    .into()
+}
+
+/// The parts of the Language servers page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ServersTab {
+    /// Installing the servers.
+    #[default]
+    Servers,
+    /// What the servers installed propose, language by language.
+    Settings,
+}
+
+/// The parts of the Formatting page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FormatTab {
+    /// The formatter of each language, and installing them.
+    #[default]
+    Tools,
+    /// What the formatters that can be set are set to (once one is there).
+    Settings,
 }
 
 /// The pages of the navigation column.
@@ -204,7 +296,17 @@ pub struct ServerStatus {
 }
 
 pub struct PreferencesState {
+    /// What the pages show and change: nothing reaches the editor until it
+    /// is applied.
+    pub draft: Config,
+    /// The settings as they were when the window opened (or last applied).
+    pub baseline: Config,
     pub page: PrefsPage,
+    pub lint_tab: LintTab,
+    pub format_tab: FormatTab,
+    pub format_selected: String,
+    pub servers_tab: ServersTab,
+    pub server_selected: String,
     /// The plugin whose settings are the page, on `PrefsPage::PluginSettings`.
     pub plugin_page: Option<String>,
     pub scratch_draft: String,
@@ -225,7 +327,14 @@ pub struct PreferencesState {
 impl PreferencesState {
     pub fn from_config(config: &Config) -> Self {
         Self {
+            draft: config.clone(),
+            baseline: config.clone(),
             page: PrefsPage::Editor,
+            lint_tab: LintTab::default(),
+            format_tab: FormatTab::default(),
+            format_selected: "prettier".to_string(),
+            servers_tab: ServersTab::default(),
+            server_selected: "rust-analyzer".to_string(),
             plugin_page: None,
             scratch_draft: config.scratch_dir.clone(),
             exclude_draft: config.projects_exclude.join(", "),
@@ -238,13 +347,44 @@ impl PreferencesState {
         }
     }
 
+    /// The window opens: the draft is the settings as they are.
+    pub fn begin(&mut self, config: &Config) {
+        self.draft = config.clone();
+        self.baseline = config.clone();
+        self.scratch_draft = config.scratch_dir.clone();
+        self.exclude_draft = config.projects_exclude.join(", ");
+    }
+
+    /// The fields changed and not applied.
+    pub fn pending(&self) -> Vec<String> {
+        draft::changed(&self.baseline, &self.draft)
+    }
+
+    /// Whether a page has something waiting.
+    pub fn page_pending(&self, page: PrefsPage) -> bool {
+        let pending = self.pending();
+        draft::fields(page)
+            .iter()
+            .any(|f| pending.iter().any(|p| p == f))
+    }
+
+    /// Abandons what was changed: the draft is what the window opened with.
+    pub fn cancel(&mut self) {
+        let baseline = self.baseline.clone();
+        self.begin(&baseline);
+    }
+
     /// Applies a change. Returns whether the config changed (page
     /// navigation doesn't touch it).
     pub fn update(&mut self, msg: PreferencesMessage, config: &mut Config) -> bool {
         match msg {
             PreferencesMessage::ExcludeTyped(v) => {
+                config.projects_exclude = v
+                    .split(',')
+                    .map(|p| p.trim().to_string())
+                    .filter(|p| !p.is_empty())
+                    .collect();
                 self.exclude_draft = v;
-                return false;
             }
             PreferencesMessage::ShortcutFilter(v) => {
                 self.shortcut_filter = v;
@@ -344,8 +484,8 @@ impl PreferencesState {
                 config.word_wrap = v;
             }
             PreferencesMessage::ScratchDirTyped(v) => {
+                config.scratch_dir = v.trim().to_string();
                 self.scratch_draft = v;
-                return false;
             }
             PreferencesMessage::FontFamilySet(v) => {
                 config.font_family = v.trim().to_string();
@@ -387,55 +527,105 @@ impl PreferencesState {
             PreferencesMessage::DefaultLineEndingChanged(v) => {
                 config.default_line_ending = if v == "LF" { String::new() } else { v };
             }
-            PreferencesMessage::ResetGroup(group) => {
-                let d = Config::default();
-                match group {
-                    Group::Display => {
-                        config.font_size = d.font_size;
-                        config.font_family = d.font_family;
-                        config.show_line_numbers = d.show_line_numbers;
-                        config.highlight_current_line = d.highlight_current_line;
-                        config.show_minimap = d.show_minimap;
-                        config.show_page_guide = d.show_page_guide;
-                        config.page_guide_column = d.page_guide_column;
-                        config.show_indent_guides = d.show_indent_guides;
-                        config.show_whitespace = d.show_whitespace;
-                        config.word_wrap = d.word_wrap;
-                    }
-                    Group::Indentation => {
-                        config.tab_width = d.tab_width;
-                        config.use_spaces = d.use_spaces;
-                        config.auto_indent = d.auto_indent;
-                        config.detect_indent = d.detect_indent;
-                    }
-                    Group::Typing => {
-                        config.autocomplete_brackets = d.autocomplete_brackets;
-                        config.autocomplete_quotes = d.autocomplete_quotes;
-                        config.match_brackets = d.match_brackets;
-                        config.highlight_word = d.highlight_word;
-                        config.camel_double_click = d.camel_double_click;
-                        config.camel_keyboard = d.camel_keyboard;
-                    }
-                    Group::Completion => {
-                        config.completion_enabled = d.completion_enabled;
-                        config.completion_auto = d.completion_auto;
-                        config.completion_options = d.completion_options;
-                    }
-                    Group::Files => {
-                        config.auto_save = d.auto_save;
-                        config.format_on_save = d.format_on_save;
-                        config.trim_trailing_whitespace = d.trim_trailing_whitespace;
-                        config.final_newline_on_save = d.final_newline_on_save;
-                        config.default_encoding = d.default_encoding;
-                        config.default_line_ending = d.default_line_ending;
-                    }
-                    Group::Search => {
-                        config.everywhere_text = d.everywhere_text;
-                    }
-                    // The lists the user wrote have nothing to go back to.
-                    _ => return false,
+            PreferencesMessage::ResetPage(page) => {
+                if !draft::resettable(page) {
+                    return false;
+                }
+                match (page, self.plugin_page.as_deref()) {
+                    (PrefsPage::PluginSettings, Some(id)) => draft::reset_plugin(config, id),
+                    _ => draft::reset(config, page),
+                }
+                self.exclude_draft = config.projects_exclude.join(", ");
+                self.scratch_draft = config.scratch_dir.clone();
+            }
+            PreferencesMessage::Help => return false,
+            PreferencesMessage::Lint(setting) => crate::lint::apply_setting(config, setting),
+            PreferencesMessage::LintTab(tab) => {
+                self.lint_tab = tab;
+                return false;
+            }
+            PreferencesMessage::FormatTab(tab) => {
+                self.format_tab = tab;
+                return false;
+            }
+            PreferencesMessage::FormatOnSaveLanguage(language, on) => {
+                // What is the general setting is not kept as a setting of its own.
+                if on == config.format_on_save {
+                    config.format_on_save_languages.remove(&language);
+                } else {
+                    config.format_on_save_languages.insert(language, on);
                 }
             }
+            PreferencesMessage::Set(key, value) => choices::set(config, key, &value),
+            PreferencesMessage::ShortcutReset(target) => {
+                *config.shortcuts.slot_mut(target) =
+                    Config::default().shortcuts.slot(target).clone();
+            }
+            PreferencesMessage::FormatSelected(tool) => {
+                self.format_selected = tool;
+                return false;
+            }
+            PreferencesMessage::ServersTab(tab) => {
+                self.servers_tab = tab;
+                return false;
+            }
+            PreferencesMessage::ServerSelected(language) => {
+                self.server_selected = language;
+                return false;
+            }
+            PreferencesMessage::ServerEnabled(binary, on) => {
+                if on {
+                    config.servers_off.remove(&binary);
+                } else {
+                    config.servers_off.insert(binary);
+                }
+            }
+            PreferencesMessage::ServerPath(binary, path) => {
+                if path.trim().is_empty() {
+                    config.server_paths.remove(&binary);
+                } else {
+                    config.server_paths.insert(binary, path);
+                }
+            }
+            PreferencesMessage::ServerArgs(binary, args) => {
+                if args.trim().is_empty() {
+                    config.server_args.remove(&binary);
+                } else {
+                    config.server_args.insert(binary, args);
+                }
+            }
+            PreferencesMessage::ServerOption(binary, id, value) => {
+                let default = crate::lsp_options::of(&binary)
+                    .find(|opt| opt.id == id)
+                    .map(|opt| opt.default);
+                let chosen = config.server_options.entry(binary.clone()).or_default();
+                if default == Some(value.as_str()) {
+                    chosen.remove(&id);
+                } else {
+                    chosen.insert(id, value);
+                }
+                if chosen.is_empty() {
+                    config.server_options.remove(&binary);
+                }
+            }
+            PreferencesMessage::FormatOption(tool, id, value) => {
+                let default = crate::formatter::options::of(&tool)
+                    .find(|opt| opt.id == id)
+                    .map(|opt| opt.default);
+                let chosen = config.formatter_options.entry(tool.clone()).or_default();
+                // What is the default is not kept: the program's own is used.
+                if default == Some(value.as_str()) {
+                    chosen.remove(&id);
+                } else {
+                    chosen.insert(id, value);
+                }
+                if chosen.is_empty() {
+                    config.formatter_options.remove(&tool);
+                }
+            }
+            PreferencesMessage::ThemeSet(dark) => config.dark_mode = dark,
+            PreferencesMessage::HideIgnoredToggled(on) => config.projects_hide_ignored = on,
+            PreferencesMessage::SpellLanguageSet(code) => config.spell_language = code,
             PreferencesMessage::AbbreviationRemove(command, abbreviation) => {
                 if let Some(list) = config.action_abbreviations.get_mut(&command) {
                     list.retain(|a| *a != abbreviation);
@@ -507,8 +697,7 @@ impl PreferencesState {
                 return false;
             }
             PreferencesMessage::LocaleChanged(v) => {
-                config.locale = v.clone();
-                rust_i18n::set_locale(&v);
+                config.locale = v;
             }
         }
         true
@@ -517,13 +706,35 @@ impl PreferencesState {
     /// The whole window: title row, navigation column, page.
     pub fn view<'a>(
         &'a self,
-        config: &Config,
+        dark: bool,
+        capturing: Option<ShortcutTarget>,
+        servers: &ServerStatus,
+        plugin_state: &'a crate::plugins::Plugins,
+        spell_choices: &[String],
+        width: f32,
+    ) -> Element<'a, Message> {
+        // The rows know which of their settings wait for Apply, and how
+        // much room the page has.
+        let (nav, side) = if self.draft.window_width < NARROW_WINDOW {
+            (176.0, 16.0)
+        } else {
+            (210.0, 40.0)
+        };
+        let room = width - nav - 2.0 * side;
+        help::with_pending(dark, self.pending(), room, || {
+            self.window(dark, capturing, servers, plugin_state, spell_choices)
+        })
+    }
+
+    fn window<'a>(
+        &'a self,
+        dark: bool,
         capturing: Option<ShortcutTarget>,
         servers: &ServerStatus,
         plugin_state: &'a crate::plugins::Plugins,
         spell_choices: &[String],
     ) -> Element<'a, Message> {
-        let dark = config.dark_mode;
+        let config = &self.draft;
         let p = theme::palette(dark);
 
         let title_row = crate::popin::header(
@@ -550,13 +761,37 @@ impl PreferencesState {
             other if other.shown(plugin_state) => other,
             _ => PrefsPage::Editor,
         };
-        let nav_entry = |label: String, msg: PreferencesMessage, selected: bool| {
-            button(text(label).size(13))
+        let pending = self.pending();
+        let linter_waits = plugin_state.linter().is_some_and(|p| {
+            plugin_state
+                .settings_pending
+                .get(p.id())
+                .is_some_and(|n| *n > 0)
+        });
+        let waits =
+            |page: PrefsPage| self.page_pending(page) || (page == PrefsPage::Lint && linter_waits);
+        let nav_entry = |label: String, msg: PreferencesMessage, selected: bool, waiting: bool| {
+            let entry: Element<Message> = button(text(label).size(13))
                 .padding([8, 12])
                 .width(Length::Fill)
                 .on_press(Message::Preferences(msg))
                 .style((theme::SidebarRow { dark, selected }).style())
+                .into();
+            // The dot of a page with something waiting, at its right.
+            if waiting {
+                stack![
+                    entry,
+                    container(chrome::dot(dark))
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .padding([0, 12])
+                        .align_x(iced::alignment::Horizontal::Right)
+                        .align_y(Alignment::Center),
+                ]
                 .into()
+            } else {
+                entry
+            }
         };
         let mut nav_items: Vec<Element<Message>> = Vec::new();
         for page in PrefsPage::ALL
@@ -568,10 +803,23 @@ impl PreferencesState {
                 for (id, name) in &plugin_pages {
                     let selected = shown == PrefsPage::PluginSettings
                         && current_plugin.is_some_and(|(page_id, _)| page_id == id);
+                    let waiting = plugin_state
+                        .settings_pending
+                        .get(id)
+                        .is_some_and(|n| *n > 0)
+                        || (id == crate::plugins::migrate::GIT
+                            && ["everywhere_git", "projects_hide_ignored"]
+                                .iter()
+                                .any(|f| pending.iter().any(|p| p == f)))
+                        || (id == crate::plugins::migrate::SPELL
+                            && ["spell_check", "spell_language"]
+                                .iter()
+                                .any(|f| pending.iter().any(|p| p == f)));
                     nav_items.push(nav_entry(
                         name.clone(),
                         PreferencesMessage::PluginPageSelected(id.clone()),
                         selected,
+                        waiting,
                     ));
                 }
             }
@@ -579,14 +827,32 @@ impl PreferencesState {
                 page.label(),
                 PreferencesMessage::PageSelected(*page),
                 shown == *page,
+                waits(*page) && *page != PrefsPage::PluginSettings,
             ));
         }
 
-        let search = text_input(&t!("prefs.search_placeholder"), &self.settings_filter)
+        let field = text_input(&t!("prefs.search_placeholder"), &self.settings_filter)
             .on_input(|v| Message::Preferences(PreferencesMessage::SettingsSearch(v)))
-            .padding([7, 10])
+            .padding(Padding {
+                top: 7.0,
+                right: 10.0,
+                bottom: 7.0,
+                left: 32.0,
+            })
             .size(13)
             .style(theme::Field::new(dark).style());
+        // A magnifier at the left of the field.
+        let search: Element<Message> = match crate::popin::glyph("search", 14.0) {
+            Some(glyph) => stack![
+                field,
+                container(glyph.color(theme::muted_strong(dark)))
+                    .height(Length::Fill)
+                    .padding([0, 11])
+                    .align_y(Alignment::Center),
+            ]
+            .into(),
+            None => field.into(),
+        };
         // In a small window the list of pages and the margins give their
         // room to the settings, whose labels would otherwise have none.
         let (nav_width, side) = if config.window_width < NARROW_WINDOW {
@@ -604,7 +870,7 @@ impl PreferencesState {
                 border: iced::Border {
                     color: iced::Color::TRANSPARENT,
                     width: 0.0,
-                    radius: iced::border::Radius::default().bottom_left(theme::R_POPIN - 1.0),
+                    radius: iced::border::Radius::default(),
                 },
                 shadow: iced::Shadow::default(),
                 ..container::Style::default()
@@ -657,14 +923,22 @@ impl PreferencesState {
                 PrefsPage::Shortcuts => {
                     shortcuts_list(dark, config, capturing, plugin_state, &self.shortcut_filter)
                 }
-                PrefsPage::Lint => lint_page(config, dark, plugin_state),
-                PrefsPage::Formatting => formatting::page(config, dark, &servers.formatting),
-                PrefsPage::Servers => column![
+                PrefsPage::Lint => lint_page(config, dark, plugin_state, self.lint_tab),
+                PrefsPage::Formatting => formatting::page(
+                    config,
+                    dark,
+                    &servers.formatting,
+                    self.format_tab,
+                    &self.format_selected,
+                ),
+                PrefsPage::Servers => servers::page(
+                    config,
+                    dark,
+                    servers,
+                    self.servers_tab,
+                    &self.server_selected,
                     groups::blocks(settings, &[Group::Completion], dark, false),
-                    self.servers_page(dark, servers),
-                ]
-                .spacing(22)
-                .into(),
+                ),
                 PrefsPage::PluginSettings => match current_plugin {
                     // What the editor keeps for the plugin, then the plugin's own.
                     Some((id, _)) => {
@@ -696,8 +970,21 @@ impl PreferencesState {
                 _ => shown.title(),
             }
         };
+        let mut head = row![text(page_title.clone()).size(22).font(theme::UI_BOLD)]
+            .spacing(10)
+            .align_y(Alignment::Center);
+        if let (false, Some(body)) = (searching, help::page_body(shown)) {
+            head = head.push(help::button_for(dark, page_title, body, None));
+        }
+        head = head.push(Space::new().width(Length::Fill));
+        let can_reset = draft::resettable(shown)
+            || (shown == PrefsPage::PluginSettings
+                && current_plugin.is_some_and(|(id, _)| plugin_state.keeps_settings_waiting(id)));
+        if !searching && can_reset {
+            head = head.push(chrome::reset_button(dark, shown));
+        }
         let content = scrollable(
-            column![text(page_title).size(22).font(theme::UI_BOLD), page,]
+            column![head, page,]
                 .spacing(18)
                 .padding(Padding {
                     top: 26.0,
@@ -717,60 +1004,9 @@ impl PreferencesState {
                 .width(Length::Fill)
                 .style(theme::popin_rule(dark)),
             row![nav, content].height(Length::Fill),
+            chrome::footer(dark, pending.len() + plugin_state.pending_settings()),
         ])
         .style(theme::popin_card(dark))
-        .into()
-    }
-
-    /// The language servers: installed ones give exact answers to Ctrl+click
-    /// on a name; without one the editor searches by patterns.
-    fn servers_page(&self, dark: bool, status: &ServerStatus) -> Element<'_, Message> {
-        use crate::lsp_install::{Installer, SERVERS};
-        let p = theme::palette(dark);
-        let note = |label: String| text(label).size(12).color(p.muted);
-        let rows = SERVERS
-            .iter()
-            .map(|info| {
-                let name = format!("{} ({})", info.label, info.extensions.join(" "));
-                let control: Element<Message> = if status.removing.contains(info.binary) {
-                    note(t!("prefs.server_uninstalling").to_string()).into()
-                } else if status.ready.contains(info.binary) {
-                    let installed = note(t!("prefs.server_installed").to_string());
-                    if status.removable.contains(info.binary) {
-                        row![
-                            installed,
-                            button(text(t!("prefs.server_uninstall").to_string()).size(12))
-                                .padding([6, 12])
-                                .on_press(Message::UninstallServer(info.binary))
-                                .style((theme::Outline { dark }).style()),
-                        ]
-                        .spacing(12)
-                        .align_y(Alignment::Center)
-                        .into()
-                    } else {
-                        installed.into()
-                    }
-                } else if status.installing.contains(info.binary) {
-                    note(t!("prefs.server_installing").to_string()).into()
-                } else if let Installer::Manual(hint) = info.installer {
-                    note(hint.to_string()).font(theme::MONO).into()
-                } else {
-                    button(text(t!("prefs.server_install").to_string()).size(12))
-                        .padding([6, 12])
-                        .on_press(Message::InstallServer(info.binary))
-                        .style((theme::Outline { dark }).style())
-                        .into()
-                };
-                setting_row(name, control)
-            })
-            .collect();
-        column![
-            text(t!("prefs.servers_intro").to_string())
-                .size(12)
-                .color(p.muted),
-            card_of_rows(dark, rows),
-        ]
-        .spacing(12)
         .into()
     }
 }
@@ -870,11 +1106,17 @@ const NARROW_WINDOW: f32 = 760.0;
 
 /// A label on the left, its control on the right.
 fn setting_row<'a>(label: String, control: Element<'a, Message>) -> Element<'a, Message> {
-    row![text(label).size(13).width(Length::Fill), control]
-        .spacing(16)
-        .padding([12, 16])
-        .align_y(Alignment::Center)
-        .into()
+    let waiting = help::spec_of(&label).is_some_and(|spec| help::waiting(spec.fields));
+    let dark = help::dark();
+    let line: Element<Message> = row![
+        container(help::labelled(label)).width(Length::Fill),
+        control
+    ]
+    .spacing(16)
+    .padding([12, 16])
+    .align_y(Alignment::Center)
+    .into();
+    chrome::marked(line, dark, waiting)
 }
 
 /// Rows on a bordered card, separated by hairlines.
@@ -882,7 +1124,7 @@ pub(crate) fn card_of_rows<'a>(
     dark: bool,
     rows: Vec<Element<'a, Message>>,
 ) -> Element<'a, Message> {
-    let mut col = column![];
+    let mut col = column![].width(Length::Fill);
     let last = rows.len().saturating_sub(1);
     for (i, row_el) in rows.into_iter().enumerate() {
         col = col.push(row_el);
@@ -902,12 +1144,17 @@ pub(crate) fn card_of_rows<'a>(
 
 /// A 36×20 switch with a 14px knob.
 pub fn switch(dark: bool, on: bool, message: Message) -> Element<'static, Message> {
+    switch_with(dark, on, Some(message))
+}
+
+/// The same, that only shows its state when there is no message.
+pub fn switch_with(dark: bool, on: bool, message: Option<Message>) -> Element<'static, Message> {
     let knob = container(Space::new().width(14).height(14)).style(theme::switch_knob(dark, on));
     button(row![Space::new().width(if on { 17.0 } else { 0.0 }), knob])
         .padding(3)
         .width(36)
         .height(20)
-        .on_press(message)
+        .on_press_maybe(message)
         .style((theme::SwitchTrack { dark, on }).style())
         .into()
 }
@@ -1305,7 +1552,23 @@ pub fn shortcuts_list(
                 })
                 .style(),
             );
-            setting_row(label, key_button.into())
+            // A shortcut that is not the default can be put back alone.
+            let changed = sc.slot(target) != Config::default().shortcuts.slot(target);
+            let mut control = row![].spacing(8).align_y(Alignment::Center);
+            if changed {
+                if let Some(back) = crate::popin::icon_button(
+                    dark,
+                    "rotate-ccw",
+                    &t!("prefs.shortcut_default"),
+                    Some(Message::Preferences(PreferencesMessage::ShortcutReset(
+                        target,
+                    ))),
+                    theme::IconTone::Muted,
+                ) {
+                    control = control.push(back);
+                }
+            }
+            setting_row(label, control.push(key_button).into())
         };
 
     let search = text_input(&t!("prefs.shortcut_search"), filter)
@@ -1346,16 +1609,7 @@ pub fn shortcuts_list(
                 .color(theme::muted_strong(dark)),
         );
     }
-    page.push(
-        text(if capturing.is_some() {
-            t!("shortcuts.capturing").to_string()
-        } else {
-            t!("shortcuts.click_to_rebind").to_string()
-        })
-        .size(11.5)
-        .color(theme::muted_strong(dark)),
-    )
-    .into()
+    page.into()
 }
 
 /// The shortcuts of the plugins, by plugin: its group shows once it is
@@ -1394,9 +1648,13 @@ fn lint_page<'a>(
     config: &Config,
     dark: bool,
     plugins: &'a crate::plugins::Plugins,
+    tab: LintTab,
 ) -> Element<'a, Message> {
     use crate::lint::Setting;
-    let p = theme::palette(dark);
+    // A setting of this page waits in the draft.
+    fn lint(setting: Setting) -> Message {
+        Message::Preferences(PreferencesMessage::Lint(setting))
+    }
     let general = card_of_rows(
         dark,
         vec![
@@ -1405,7 +1663,7 @@ fn lint_page<'a>(
                 switch(
                     dark,
                     config.lint_enabled,
-                    Message::Lint(Setting::Enabled(!config.lint_enabled)),
+                    lint(Setting::Enabled(!config.lint_enabled)),
                 ),
             ),
             setting_row(
@@ -1413,7 +1671,7 @@ fn lint_page<'a>(
                 switch(
                     dark,
                     config.lint_highlight,
-                    Message::Lint(Setting::Highlight(!config.lint_highlight)),
+                    lint(Setting::Highlight(!config.lint_highlight)),
                 ),
             ),
             setting_row(
@@ -1421,13 +1679,13 @@ fn lint_page<'a>(
                 switch(
                     dark,
                     config.lint_on_open,
-                    Message::Lint(Setting::OnOpen(!config.lint_on_open)),
+                    lint(Setting::OnOpen(!config.lint_on_open)),
                 ),
             ),
             setting_row(
                 t!("lint.trigger").to_string(),
                 pick_list(crate::lint::Trigger::ALL, Some(config.lint_trigger), |t| {
-                    Message::Lint(Setting::Trigger(t))
+                    lint(Setting::Trigger(t))
                 })
                 .padding([6, 12])
                 .width(260)
@@ -1439,7 +1697,7 @@ fn lint_page<'a>(
             setting_row(
                 t!("lint.level").to_string(),
                 pick_list(crate::lint::Level::ALL, Some(config.lint_level), |l| {
-                    Message::Lint(Setting::Level(l))
+                    lint(Setting::Level(l))
                 })
                 .padding([6, 12])
                 .width(260)
@@ -1451,7 +1709,7 @@ fn lint_page<'a>(
             setting_row(
                 t!("lint.fix_level").to_string(),
                 pick_list(crate::lint::Level::ALL, Some(config.lint_fix_level), |l| {
-                    Message::Lint(Setting::FixLevel(l))
+                    lint(Setting::FixLevel(l))
                 })
                 .padding([6, 12])
                 .width(260)
@@ -1465,7 +1723,7 @@ fn lint_page<'a>(
                 switch(
                     dark,
                     config.lint_fix_on_save,
-                    Message::Lint(Setting::FixOnSave(!config.lint_fix_on_save)),
+                    lint(Setting::FixOnSave(!config.lint_fix_on_save)),
                 ),
             ),
         ],
@@ -1499,7 +1757,7 @@ fn lint_page<'a>(
                     pick_list(
                         crate::lint::Marking::ALL,
                         Some(crate::lint::marking(config, severity)),
-                        move |m| Message::Lint(Setting::Marking(severity, m)),
+                        move |m| lint(Setting::Marking(severity, m)),
                     )
                     .padding([5, 10])
                     .width(210)
@@ -1517,7 +1775,7 @@ fn lint_page<'a>(
                         }
                     }),
                     iced::widget::text_input(&placeholder, &typed)
-                        .on_input(move |t| Message::Lint(Setting::Color(severity, t)))
+                        .on_input(move |t| lint(Setting::Color(severity, t)))
                         .size(12.5)
                         .padding([5, 8])
                         .width(120)
@@ -1530,20 +1788,35 @@ fn lint_page<'a>(
         })
         .collect(),
     );
-    let mut page = column![general, colors].spacing(14);
-    // The settings of the plugin, drawn as it sends them.
-    if let Some(linter) = plugins.linter() {
-        if let (Some(panel), Some(body)) = (
-            plugins.settings_panel(linter.id()),
-            plugin_settings_body(plugins, linter.id(), dark),
-        ) {
-            page = page.push(
-                text(panel.title.get(&rust_i18n::locale()).to_string())
-                    .size(14)
-                    .font(theme::UI_SEMIBOLD)
-                    .color(p.text),
-            );
-            page = page.push(container(body).padding([4, 4]).width(Length::Fill));
+    // Three parts: the general settings, the colors, the linters (which the
+    // plugin draws as it sends them).
+    let tabs = tab_strip(
+        dark,
+        [
+            (LintTab::General, t!("lint.tab_general")),
+            (LintTab::Colors, t!("lint.tab_colors")),
+            (LintTab::Linters, t!("lint.tab_linters")),
+        ]
+        .into_iter()
+        .map(|(which, label)| {
+            (
+                label.to_string(),
+                which == tab,
+                PreferencesMessage::LintTab(which),
+            )
+        })
+        .collect(),
+    );
+    let mut page = column![tabs].spacing(14).width(Length::Fill);
+    match tab {
+        LintTab::General => page = page.push(general),
+        LintTab::Colors => page = page.push(colors),
+        LintTab::Linters => {
+            if let Some(linter) = plugins.linter() {
+                if let Some(body) = plugin_settings_body(plugins, linter.id(), dark) {
+                    page = page.push(container(body).padding([4, 4]).width(Length::Fill));
+                }
+            }
         }
     }
     page.into()
@@ -1661,7 +1934,7 @@ mod tests {
                 },
             )
             .into_iter()
-            .filter(|s| s.group == Group::Completion)
+            .filter(|s| matches!(s.group, Group::Completion | Group::ServerCompletion))
             .map(|s| s.label)
             .collect()
         };
@@ -1732,36 +2005,86 @@ mod tests {
     }
 
     #[test]
-    fn a_block_goes_back_to_its_defaults_and_a_list_has_nothing_to_go_back_to() {
+    fn a_setting_of_a_formatter_is_kept_unless_it_is_the_default() {
+        let mut config = Config::default();
+        let mut state = PreferencesState::from_config(&config);
+        let set = |state: &mut PreferencesState, config: &mut Config, value: &str| {
+            state.update(
+                PreferencesMessage::FormatOption(
+                    "rustfmt".into(),
+                    "max_width".into(),
+                    value.into(),
+                ),
+                config,
+            )
+        };
+        assert!(set(&mut state, &mut config, "120"));
+        assert_eq!(config.formatter_options["rustfmt"]["max_width"], "120");
+        // Back to the default: nothing is kept, not even the tool.
+        assert!(set(&mut state, &mut config, "100"));
+        assert!(config.formatter_options.is_empty());
+        // Reset of the page empties them all.
+        set(&mut state, &mut config, "90");
+        state.update(
+            PreferencesMessage::ResetPage(PrefsPage::Formatting),
+            &mut config,
+        );
+        assert!(config.formatter_options.is_empty());
+    }
+
+    #[test]
+    fn a_page_goes_back_to_its_defaults_and_a_list_has_nothing_to_go_back_to() {
         let defaults = Config::default();
         let mut config = Config {
             font_size: 22.0,
             show_minimap: !defaults.show_minimap,
-            word_wrap: !defaults.word_wrap,
             tab_width: 8,
             auto_save: !defaults.auto_save,
-            trim_trailing_whitespace: true,
             default_line_ending: "CRLF".into(),
+            dark_mode: !defaults.dark_mode,
             ..Config::default()
         };
         let mut state = PreferencesState::from_config(&config);
-        assert!(state.update(PreferencesMessage::ResetGroup(Group::Display), &mut config));
-        assert_eq!(config.font_size, defaults.font_size);
-        assert_eq!(config.show_minimap, defaults.show_minimap);
-        assert_eq!(config.word_wrap, defaults.word_wrap);
-        // The other blocks keep what they have.
-        assert_eq!(config.tab_width, 8);
         assert!(state.update(
-            PreferencesMessage::ResetGroup(Group::Indentation),
+            PreferencesMessage::ResetPage(PrefsPage::Editor),
             &mut config
         ));
+        assert_eq!(config.font_size, defaults.font_size);
+        assert_eq!(config.show_minimap, defaults.show_minimap);
         assert_eq!(config.tab_width, defaults.tab_width);
-        assert!(state.update(PreferencesMessage::ResetGroup(Group::Files), &mut config));
         assert_eq!(config.auto_save, defaults.auto_save);
-        assert!(!config.trim_trailing_whitespace && config.default_line_ending.is_empty());
+        assert!(config.default_line_ending.is_empty());
+        // The other pages keep what they have.
+        assert_ne!(config.dark_mode, defaults.dark_mode);
         // A list: nothing changes.
-        assert!(!state.update(PreferencesMessage::ResetGroup(Group::Snippets), &mut config));
-        assert!(Group::Display.resettable() && !Group::Trust.resettable());
+        assert!(!state.update(
+            PreferencesMessage::ResetPage(PrefsPage::Snippets),
+            &mut config
+        ));
+    }
+
+    #[test]
+    fn what_is_changed_waits_until_it_is_applied_or_given_up() {
+        let mut config = Config::default();
+        let mut state = PreferencesState::from_config(&config);
+        assert!(state.pending().is_empty());
+        // The draft is what the pages change.
+        let mut draft = std::mem::take(&mut state.draft);
+        state.update(PreferencesMessage::FontSizeChanged(20.0), &mut draft);
+        state.update(PreferencesMessage::ThemeSet(!config.dark_mode), &mut draft);
+        state.draft = draft;
+        assert_eq!(state.pending(), ["dark_mode", "font_size"]);
+        assert!(state.page_pending(PrefsPage::Editor));
+        assert!(state.page_pending(PrefsPage::Appearance));
+        assert!(!state.page_pending(PrefsPage::Formatting));
+        // The settings of the editor have not moved.
+        assert_eq!(config.font_size, Config::default().font_size);
+        state.cancel();
+        assert!(state.pending().is_empty());
+        assert_eq!(state.draft.font_size, config.font_size);
+        config.font_size = 9.0;
+        state.begin(&config);
+        assert_eq!(state.draft.font_size, 9.0);
     }
 
     #[test]
@@ -2014,7 +2337,6 @@ mod tests {
             &mut config,
         );
         assert_eq!(config.locale, "en");
-        assert_eq!(rust_i18n::locale().to_string(), "en");
     }
 
     #[test]

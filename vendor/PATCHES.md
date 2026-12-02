@@ -22,6 +22,9 @@ the macOS quit protection and break the build of code folding.
 
 ## `iced_graphics`
 
+- `src/text.rs` (marker `Ardoise patch`): `set_no_ligatures` and `to_attributes`,
+  which turns off `liga` and `calt` for one family, the editor's font.
+
 - `src/text/editor.rs` (~l. 27-60, 697-770): `Editor::set_hidden_lines`, the
   API used by `src/code_editor.rs` to hide folded lines.
 - `src/text/editor.rs` (markers `Ardoise patch`): a text is laid out as it

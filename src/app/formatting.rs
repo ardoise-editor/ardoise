@@ -38,12 +38,27 @@ pub(crate) fn choice_label(id: &str) -> String {
 }
 
 impl ArdoiseApp {
+    /// Whether saving formats the file in front: the setting of its language
+    /// when it has one, else the general one.
+    pub(super) fn format_on_save_here(&self) -> bool {
+        let language = self
+            .editor
+            .language
+            .as_deref()
+            .and_then(catalog::language_of)
+            .map(|l| l.id);
+        language
+            .and_then(|id| self.config.format_on_save_languages.get(id).copied())
+            .unwrap_or(self.config.format_on_save)
+    }
+
     fn format_style(&self) -> Style {
         let (spaces, width) = self.indent();
         Style {
             prettier: self.config.prettier,
             spaces,
             width,
+            options: self.config.formatter_options.clone(),
         }
     }
 
@@ -309,12 +324,12 @@ impl ArdoiseApp {
                 choice: choose::choose(
                     language,
                     Some(file),
-                    &self.config.formatters,
-                    &self.config.project_formatters,
+                    &self.prefs_config().formatters,
+                    &self.prefs_config().project_formatters,
                 ),
                 project_choice: project
                     .to_str()
-                    .and_then(|p| self.config.project_formatters.get(p))
+                    .and_then(|p| self.prefs_config().project_formatters.get(p))
                     .and_then(|chosen| chosen.get(language.id))
                     .cloned(),
                 project,
@@ -332,7 +347,7 @@ impl ArdoiseApp {
 
     /// The Formatting page of the preferences, from the banner.
     pub(super) fn open_formatting(&mut self) -> Task<Message> {
-        self.show_preferences = true;
+        self.open_preferences();
         self.format_offer = None;
         self.handle(Message::Preferences(
             crate::preferences::PreferencesMessage::PageSelected(

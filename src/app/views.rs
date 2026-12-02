@@ -919,7 +919,7 @@ impl ArdoiseApp {
             // A partial view of a huge file is never written back.
             let fs_dirty = fs.dirty
                 && !std::fs::metadata(&path)
-                    .is_ok_and(|m| m.is_file() && m.len() > super::MAX_OPEN_BYTES);
+                    .is_ok_and(|m| m.is_file() && m.len() > super::max_open_bytes());
             let buffer = match &fs.content {
                 Some(text) => CachedBuffer {
                     content: Some(crate::code_editor::Content::with_text(text)),

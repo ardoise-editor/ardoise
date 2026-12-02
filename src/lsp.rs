@@ -132,6 +132,7 @@ fn family(exe: &Path) -> &'static str {
     match name.as_str() {
         "typescript-language-server" | "vtsls" => "typescript",
         "rust-analyzer" => "rust",
+        "gopls" => "go",
         "pyright-langserver" | "basedpyright-langserver" | "pylsp" | "jedi-language-server" => {
             "python"
         }
@@ -141,7 +142,7 @@ fn family(exe: &Path) -> &'static str {
 
 /// rust-analyzer's completion settings.
 fn rust_settings(trusted: bool) -> Value {
-    json!({
+    let mut settings = json!({
         // Build scripts and procedural macros are programs of the project: they
         // run only in a folder that is trusted.
         "cargo": { "buildScripts": { "enable": trusted } },
@@ -154,7 +155,16 @@ fn rust_settings(trusted: bool) -> Value {
         } else {
             "add_parentheses"
         } },
-    } })
+    } });
+    // What the user set for the server: it cannot turn on what needs trust.
+    let mut mine = user().json("rust-analyzer");
+    if !trusted {
+        if let Some(object) = mine.as_object_mut() {
+            object.remove("procMacro");
+        }
+    }
+    crate::lsp_options::merge(&mut settings, mine);
+    settings
 }
 
 /// What a server asks with `workspace/configuration`, for one section.
@@ -162,8 +172,17 @@ fn configuration(family: &str, section: &str, trusted: bool) -> Value {
     let auto_import = option("python.auto_import");
     match (family, section) {
         ("rust", "rust-analyzer") => rust_settings(trusted),
-        ("python", "python") => json!({ "analysis": { "autoImportCompletions": auto_import } }),
-        ("python", "python.analysis") => json!({ "autoImportCompletions": auto_import }),
+        ("python", "python") => {
+            let mut analysis = json!({ "autoImportCompletions": auto_import });
+            crate::lsp_options::merge(&mut analysis, user().json("pyright-langserver"));
+            json!({ "analysis": analysis })
+        }
+        ("python", "python.analysis") => {
+            let mut analysis = json!({ "autoImportCompletions": auto_import });
+            crate::lsp_options::merge(&mut analysis, user().json("pyright-langserver"));
+            analysis
+        }
+        ("go", "gopls") => user().json("gopls"),
         _ => Value::Null,
     }
 }
@@ -308,6 +327,7 @@ fn init_options(exe: &Path, root: &Path) -> Value {
     match family(exe) {
         "typescript" => typescript_options(root),
         "rust" => rust_settings(crate::trust::is_trusted(root)),
+        "go" => user().json("gopls"),
         _ => json!({}),
     }
 }
@@ -319,7 +339,7 @@ fn typescript_options(root: &Path) -> Value {
         .filter(|p| p.is_file());
     // Completion as complete as the editor of TypeScript's own makes it:
     // names of other modules (imported on accept), snippets, `?.`.
-    let preferences = json!({
+    let mut preferences = json!({
         "includeCompletionsForModuleExports": option("typescript.auto_import"),
         "includeCompletionsForImportStatements": option("typescript.auto_import"),
         "includeCompletionsWithInsertText": true,
@@ -329,6 +349,8 @@ fn typescript_options(root: &Path) -> Value {
         "includeCompletionsWithObjectLiteralMethodSnippets": true,
         "useLabelDetailsInCompletionEntries": true,
     });
+    // What the user set for the server.
+    crate::lsp_options::merge(&mut preferences, user().json("typescript-language-server"));
     match managed {
         Some(path) if !project.is_file() => {
             json!({ "tsserver": { "path": path }, "preferences": preferences })
@@ -372,10 +394,39 @@ pub(crate) fn find_executable(name: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
+/// What the user set for the servers (Preferences › Language servers), for
+/// the ones started from now on.
+static USER: OnceLock<StdMutex<crate::lsp_options::Settings>> = OnceLock::new();
+
+/// The settings of the Preferences for the servers.
+pub fn set_server_settings(settings: crate::lsp_options::Settings) {
+    let store = USER.get_or_init(Default::default);
+    if let Ok(mut current) = store.lock() {
+        *current = settings;
+    }
+}
+
+fn user() -> crate::lsp_options::Settings {
+    USER.get()
+        .and_then(|u| u.lock().ok().map(|u| u.clone()))
+        .unwrap_or_default()
+}
+
+/// The program of a server: the user's own when they gave one that is
+/// there, else the one found.
+pub(crate) fn find_program(name: &str) -> Option<PathBuf> {
+    user().program(name).or_else(|| find_executable(name))
+}
+
+/// Whether a server is used: it can run and the user did not turn it off.
+pub(crate) fn active(name: &str) -> bool {
+    user().is_on(name) && usable(name)
+}
+
 /// Whether a server program can really be run: `rustup` leaves a
 /// `rust-analyzer` proxy that fails until the component is added.
 pub(crate) fn usable(name: &str) -> bool {
-    let Some(path) = find_executable(name) else {
+    let Some(path) = find_program(name) else {
         return false;
     };
     name != "rust-analyzer" || runs(&path)
@@ -479,23 +530,25 @@ async fn ask(
     let Some((language_id, candidates)) = spec_for(&ext) else {
         return Outcome::Unsupported(ext);
     };
-    let Some((exe, args)) = candidates.iter().find_map(|(name, args)| {
-        usable(name)
-            .then(|| find_executable(name))
+    let Some((exe, args, program)) = candidates.iter().find_map(|(name, args)| {
+        active(name)
+            .then(|| find_program(name))
             .flatten()
-            .map(|exe| (exe, *args))
+            .map(|exe| (exe, *args, *name))
     }) else {
         let names: Vec<_> = candidates.iter().map(|c| c.0).collect();
         return Outcome::NoServer(ext, names.join(" / "));
     };
-    definition_with(kind, &exe, args, language_id, path, text, line, col).await
+    let mut all: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
+    all.extend(user().extra_args(program));
+    definition_with(kind, &exe, &all, language_id, path, text, line, col).await
 }
 
 #[allow(clippy::too_many_arguments)]
 async fn definition_with(
     kind: Kind,
     exe: &Path,
-    args: &[&str],
+    args: &[String],
     language_id: &str,
     path: &Path,
     text: &str,
@@ -514,7 +567,7 @@ async fn definition_with(
 async fn query(
     kind: Kind,
     exe: &Path,
-    args: &[&str],
+    args: &[String],
     language_id: &str,
     path: &Path,
     text: &str,
@@ -762,7 +815,7 @@ pub fn server_of(ext: &str) -> Option<&'static str> {
 /// Whether a server for the language of `ext` is installed.
 pub fn installed(ext: &str) -> bool {
     spec_for(&ext.to_ascii_lowercase())
-        .is_some_and(|(_, candidates)| candidates.iter().any(|(name, _)| usable(name)))
+        .is_some_and(|(_, candidates)| candidates.iter().any(|(name, _)| active(name)))
 }
 
 /// The running server for a file, with the language id and its name.
@@ -770,13 +823,13 @@ async fn connect(ext: &str, path: &Path) -> Result<(Arc<Server>, &'static str, S
     let ext = ext.to_ascii_lowercase();
     let (language_id, candidates) =
         spec_for(&ext).ok_or_else(|| t!("lsp.none_for", ext = ext.as_str()).to_string())?;
-    let (exe, args) = candidates
+    let (exe, args, program) = candidates
         .iter()
         .find_map(|(name, args)| {
-            usable(name)
-                .then(|| find_executable(name))
+            active(name)
+                .then(|| find_program(name))
                 .flatten()
-                .map(|exe| (exe, *args))
+                .map(|exe| (exe, *args, *name))
         })
         .ok_or_else(|| {
             let names: Vec<_> = candidates.iter().map(|c| c.0).collect();
@@ -791,7 +844,10 @@ async fn connect(ext: &str, path: &Path) -> Result<(Arc<Server>, &'static str, S
     let name = exe
         .file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    let server = server_for(&exe, args, &root)
+    // The arguments of the program, then those the user gave.
+    let mut all: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
+    all.extend(user().extra_args(program));
+    let server = server_for(&exe, &all, &root)
         .await
         .map_err(|e| format!("{name}: {e}"))?;
     Ok((server, language_id, name))
@@ -1968,7 +2024,7 @@ const START_WAIT: Duration = Duration::from_secs(120);
 /// The running server for this program and project, started if need be.
 /// The table is only held to find the server's place: a slow start keeps
 /// waiting only those who want that server, not the other languages.
-async fn server_for(exe: &Path, args: &[&str], root: &Path) -> Result<Arc<Server>, String> {
+async fn server_for(exe: &Path, args: &[String], root: &Path) -> Result<Arc<Server>, String> {
     let cell = {
         let mut servers = SERVERS.get_or_init(Default::default).lock().await;
         let key = (exe.to_path_buf(), root.to_path_buf());
@@ -1998,7 +2054,7 @@ impl Drop for StartGuard {
 }
 
 impl Server {
-    async fn start(exe: &Path, args: &[&str], root: &Path) -> Result<Arc<Server>, String> {
+    async fn start(exe: &Path, args: &[String], root: &Path) -> Result<Arc<Server>, String> {
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             let _ = RUNTIME.set(handle);
         }
@@ -2823,7 +2879,11 @@ while True:
             .enable_all()
             .build()
             .unwrap();
-        let started = runtime.block_on(server_for(Path::new(PYTHON), &[path.as_str()], dir.path()));
+        let started = runtime.block_on(server_for(
+            Path::new(PYTHON),
+            std::slice::from_ref(&path),
+            dir.path(),
+        ));
         assert!(started.is_err());
         let pid = std::fs::read_to_string(&pid_file).unwrap();
         // Gone, or a zombie waiting to be reaped: it no longer runs.
@@ -2884,7 +2944,8 @@ while True:
             .block_on(diagnostics_from(
                 || async {
                     let server =
-                        server_for(Path::new(PYTHON), &[script.as_str()], dir.path()).await?;
+                        server_for(Path::new(PYTHON), std::slice::from_ref(&script), dir.path())
+                            .await?;
                     Ok((server, "python", "fake".to_string()))
                 },
                 &file,
@@ -2919,7 +2980,7 @@ while True:
             .build()
             .unwrap();
         runtime.block_on(async {
-            let server = server_for(Path::new(PYTHON), &[script.as_str()], dir.path())
+            let server = server_for(Path::new(PYTHON), std::slice::from_ref(&script), dir.path())
                 .await
                 .unwrap();
             let file = dir.path().join("m.py");
@@ -2953,7 +3014,7 @@ while True:
         let file = dir.path().join("m.py");
         let text = "def target():\n    target()\n";
         let script = script.to_string_lossy().into_owned();
-        let args = [script.as_str()];
+        let args = [script.clone()];
         // One runtime: the server's reader task lives in it.
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -3219,7 +3280,7 @@ while True:
             .build()
             .unwrap();
         runtime.block_on(async {
-            let server = server_for(Path::new(PYTHON), &[script.as_str()], dir.path())
+            let server = server_for(Path::new(PYTHON), std::slice::from_ref(&script), dir.path())
                 .await
                 .unwrap();
             let info = server.completion_info();
@@ -3318,7 +3379,7 @@ while True:
             .build()
             .unwrap();
         runtime.block_on(async {
-            let server = server_for(Path::new(PYTHON), &[script.as_str()], dir.path())
+            let server = server_for(Path::new(PYTHON), std::slice::from_ref(&script), dir.path())
                 .await
                 .unwrap();
             let text = "let foo = 1\nfoo + 1\n";
@@ -3433,7 +3494,9 @@ while True:
             .build()
             .unwrap();
         runtime.block_on(async {
-            let server = server_for(&exe, &["--stdio"], &root).await.unwrap();
+            let server = server_for(&exe, &["--stdio".to_string()], &root)
+                .await
+                .unwrap();
             // After `user.`: its two fields, nothing else.
             let found = complete_when_ready(&server, "typescript", &path, text, 3, 5).await;
             let members = labels(&found, "", text, (3, 5));

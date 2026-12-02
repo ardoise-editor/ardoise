@@ -156,6 +156,12 @@ pub fn start(plugin: &Installed, init: InitializeParams) -> Result<(), String> {
         init,
     );
     process.send(&request);
+    // The Preferences keep the changes of a settings panel waiting for Apply:
+    // a plugin that can do the same says so by acting on it.
+    process.send(&Rpc::notification(
+        methods::SETTINGS_MODE,
+        protocol::SettingsMode { draft: true },
+    ));
     Ok(())
 }
 

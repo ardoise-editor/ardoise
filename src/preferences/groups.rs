@@ -21,6 +21,8 @@ pub enum Group {
     Indentation,
     Typing,
     Completion,
+    /// What the server of one language proposes (on its own tab).
+    ServerCompletion,
     Files,
     Search,
     Panels,
@@ -43,7 +45,7 @@ impl Group {
             Group::Display => t!("prefs.group_display"),
             Group::Indentation => t!("prefs.group_indentation"),
             Group::Typing => t!("prefs.group_typing"),
-            Group::Completion => t!("prefs.group_completion"),
+            Group::Completion | Group::ServerCompletion => t!("prefs.group_completion"),
             Group::Files => t!("prefs.group_files"),
             Group::Search => t!("prefs.group_search"),
             Group::Panels => t!("prefs.group_panels"),
@@ -63,7 +65,7 @@ impl Group {
     /// The page the group is on (`None`: the page of a plugin).
     pub fn page(self) -> Option<PrefsPage> {
         Some(match self {
-            Group::Completion => PrefsPage::Servers,
+            Group::Completion | Group::ServerCompletion => PrefsPage::Servers,
             Group::Appearance => PrefsPage::Appearance,
             Group::Snippets => PrefsPage::Snippets,
             Group::Git | Group::Spelling => return None,
@@ -71,18 +73,10 @@ impl Group {
         })
     }
 
-    /// Whether the group has a Reset button: the ones made of switches and
-    /// choices, not the lists the user wrote.
-    pub fn resettable(self) -> bool {
-        matches!(
-            self,
-            Group::Display
-                | Group::Indentation
-                | Group::Typing
-                | Group::Completion
-                | Group::Files
-                | Group::Search
-        )
+    /// Whether what is done in the group acts at once, without waiting for
+    /// Apply.
+    pub fn immediate(self) -> bool {
+        matches!(self, Group::Panels | Group::Trust | Group::History)
     }
 
     /// Where the group is, as the results of a search say it.
@@ -116,12 +110,68 @@ fn msg(m: PreferencesMessage) -> Message {
     Message::Preferences(m)
 }
 
-fn small_button(dark: bool, label: String, on_press: Option<Message>) -> Element<'static, Message> {
-    button(text(label).size(12))
-        .padding([6, 12])
-        .on_press_maybe(on_press)
-        .style((theme::Outline { dark }).style())
-        .into()
+/// How a button of a row looks: what it does, in a word.
+#[derive(Clone, Copy)]
+enum Look {
+    /// Important, and it ends nothing (Add).
+    Tonal,
+    /// A loss (Remove, Clear).
+    Danger,
+    /// The rest (Browse, Default).
+    Outline,
+}
+
+/// A small button with a picto before its label, in the look of its deed.
+fn small_button(
+    dark: bool,
+    icon: &str,
+    label: String,
+    look: Look,
+    on_press: Option<Message>,
+) -> Element<'static, Message> {
+    let style: theme::ButtonLook = match look {
+        Look::Tonal => Box::new(theme::Tonal { dark }.style()),
+        Look::Danger => Box::new(theme::DangerTonal { dark }.style()),
+        Look::Outline => Box::new(theme::Outline { dark }.style()),
+    };
+    let mut line = row![].spacing(6).align_y(Alignment::Center);
+    if let Some(glyph) = crate::popin::glyph(icon, 13.0) {
+        line = line.push(glyph);
+    }
+    theme::in_popin(|| {
+        button(line.push(text(label).size(12)))
+            .padding([6, 12])
+            .on_press_maybe(on_press)
+            .style(style)
+    })
+    .into()
+}
+
+/// What the server of a language can be asked to propose: the setting
+/// (`language.name`) and its label.
+pub fn server_options() -> [(&'static str, String); 5] {
+    [
+        (
+            "typescript.auto_import",
+            t!("prefs.completion_ts_imports").to_string(),
+        ),
+        (
+            "rust.auto_import",
+            t!("prefs.completion_rust_imports").to_string(),
+        ),
+        (
+            "rust.postfix",
+            t!("prefs.completion_rust_postfix").to_string(),
+        ),
+        (
+            "rust.call_arguments",
+            t!("prefs.completion_rust_arguments").to_string(),
+        ),
+        (
+            "python.auto_import",
+            t!("prefs.completion_python_imports").to_string(),
+        ),
+    ]
 }
 
 /// Every setting of the editor, in the order the pages show them.
@@ -367,28 +417,7 @@ pub fn all<'a>(state: &'a PreferencesState, ctx: &Context<'_>) -> Vec<Setting<'a
         add(Group::Completion, label, element);
     }
     // What each language's server proposes.
-    for (key, label) in [
-        (
-            "typescript.auto_import",
-            t!("prefs.completion_ts_imports").to_string(),
-        ),
-        (
-            "rust.auto_import",
-            t!("prefs.completion_rust_imports").to_string(),
-        ),
-        (
-            "rust.postfix",
-            t!("prefs.completion_rust_postfix").to_string(),
-        ),
-        (
-            "rust.call_arguments",
-            t!("prefs.completion_rust_arguments").to_string(),
-        ),
-        (
-            "python.auto_import",
-            t!("prefs.completion_python_imports").to_string(),
-        ),
-    ] {
+    for (key, label) in server_options() {
         let installed = key
             .split_once('.')
             .is_some_and(|(language, _)| ctx.languages.contains(language));
@@ -397,7 +426,7 @@ pub fn all<'a>(state: &'a PreferencesState, ctx: &Context<'_>) -> Vec<Setting<'a
         }
         let on = config.completion_options.get(key).copied().unwrap_or(true);
         add(
-            Group::Completion,
+            Group::ServerCompletion,
             label.clone(),
             setting_row(
                 label,
@@ -521,7 +550,9 @@ pub fn all<'a>(state: &'a PreferencesState, ctx: &Context<'_>) -> Vec<Setting<'a
                     format!("{} {}", t!("prefs.abbreviation"), label),
                     small_button(
                         dark,
+                        "trash-2",
                         t!("prefs.remove").to_string(),
+                        Look::Danger,
                         Some(msg(PreferencesMessage::AbbreviationRemove(
                             command.clone(),
                             abbreviation.clone(),
@@ -566,22 +597,12 @@ pub fn all<'a>(state: &'a PreferencesState, ctx: &Context<'_>) -> Vec<Setting<'a
     }
 
     // ── Projects ────────────────────────────────────────────────────────
-    let exclude = row![
-        text_input("node_modules/, *.log, dist/", &state.exclude_draft)
-            .on_input(|v| msg(PreferencesMessage::ExcludeTyped(v)))
-            .on_submit(Message::SetProjectsExclude(state.exclude_draft.clone()))
-            .padding([6, 10])
-            .size(13)
-            .width(260)
-            .style(theme::Field::new(dark).style()),
-        small_button(
-            dark,
-            t!("prefs.apply").to_string(),
-            Some(Message::SetProjectsExclude(state.exclude_draft.clone())),
-        ),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
+    let exclude = text_input("node_modules/, *.log, dist/", &state.exclude_draft)
+        .on_input(|v| msg(PreferencesMessage::ExcludeTyped(v)))
+        .padding([6, 10])
+        .size(13)
+        .width(300)
+        .style(theme::Field::new(dark).style());
     let label = t!("prefs.projects_exclude").to_string();
     add(
         Group::Projects,
@@ -600,7 +621,9 @@ pub fn all<'a>(state: &'a PreferencesState, ctx: &Context<'_>) -> Vec<Setting<'a
                 switch(
                     dark,
                     config.projects_hide_ignored,
-                    Message::ToggleHideIgnored,
+                    msg(PreferencesMessage::HideIgnoredToggled(
+                        !config.projects_hide_ignored,
+                    )),
                 ),
             ),
         );
@@ -613,20 +636,23 @@ pub fn all<'a>(state: &'a PreferencesState, ctx: &Context<'_>) -> Vec<Setting<'a
             &state.scratch_draft,
         )
         .on_input(|v| msg(PreferencesMessage::ScratchDirTyped(v)))
-        .on_submit(Message::SetScratchDir(state.scratch_draft.clone()))
         .padding([6, 10])
         .size(13)
         .width(300)
         .style(theme::Field::new(dark).style()),
         small_button(
             dark,
+            "folder-open",
             t!("prefs.scratch_browse").to_string(),
+            Look::Outline,
             Some(Message::PickScratchDir),
         ),
         small_button(
             dark,
+            "rotate-ccw",
             t!("prefs.scratch_reset").to_string(),
-            Some(Message::SetScratchDir(String::new())),
+            Look::Outline,
+            Some(msg(PreferencesMessage::ScratchDirTyped(String::new()))),
         ),
     ]
     .spacing(8)
@@ -665,7 +691,9 @@ pub fn all<'a>(state: &'a PreferencesState, ctx: &Context<'_>) -> Vec<Setting<'a
                     ),
                     small_button(
                         dark,
+                        "trash-2",
                         t!("prefs.remove").to_string(),
+                        Look::Danger,
                         Some(msg(PreferencesMessage::SnippetRemove(i))),
                     ),
                 ]
@@ -703,7 +731,9 @@ pub fn all<'a>(state: &'a PreferencesState, ctx: &Context<'_>) -> Vec<Setting<'a
             Space::new().width(Length::Fill),
             small_button(
                 dark,
+                "plus",
                 t!("prefs.snippet_add").to_string(),
+                Look::Tonal,
                 can_add.then(|| msg(PreferencesMessage::SnippetAdd)),
             ),
         ],
@@ -725,7 +755,9 @@ pub fn all<'a>(state: &'a PreferencesState, ctx: &Context<'_>) -> Vec<Setting<'a
                 folder.clone(),
                 small_button(
                     dark,
+                    "trash-2",
                     t!("prefs.trust_remove").to_string(),
+                    Look::Danger,
                     Some(msg(PreferencesMessage::UntrustFolder(folder.clone()))),
                 ),
             ),
@@ -775,7 +807,9 @@ pub fn all<'a>(state: &'a PreferencesState, ctx: &Context<'_>) -> Vec<Setting<'a
                 label,
                 small_button(
                     dark,
+                    "trash-2",
                     t!("prefs.clear").to_string(),
+                    Look::Danger,
                     filled.then(|| msg(message)),
                 ),
             ),
@@ -790,11 +824,11 @@ pub fn all<'a>(state: &'a PreferencesState, ctx: &Context<'_>) -> Vec<Setting<'a
     let seg = |label: String, is_dark: bool| {
         button(text(label).size(12))
             .padding([3, 12])
-            .on_press(Message::ThemeChanged(is_dark))
+            .on_press(msg(PreferencesMessage::ThemeSet(is_dark)))
             .style(
                 (theme::Segment {
                     dark,
-                    active: dark == is_dark,
+                    active: config.dark_mode == is_dark,
                     radius: theme::R_SM,
                 })
                 .style(),
@@ -846,11 +880,11 @@ pub fn all<'a>(state: &'a PreferencesState, ctx: &Context<'_>) -> Vec<Setting<'a
         config.spell_language.clone()
     };
     let select = pick_list(languages, Some(chosen), move |picked| {
-        Message::SpellLanguage(if picked == auto {
+        msg(PreferencesMessage::SpellLanguageSet(if picked == auto {
             String::new()
         } else {
             picked
-        })
+        }))
     })
     .padding([6, 12])
     .width(150)
@@ -884,6 +918,7 @@ pub fn all<'a>(state: &'a PreferencesState, ctx: &Context<'_>) -> Vec<Setting<'a
             .into(),
     );
 
+    out.extend(super::choices::settings(config, dark));
     out
 }
 
@@ -921,30 +956,24 @@ pub fn blocks<'a>(
         } else {
             group.title()
         };
-        let mut head = row![text(title)
+        let mut head = row![text(title.clone())
             .size(12)
             .font(theme::UI_SEMIBOLD)
             .color(theme::muted_strong(dark))]
-        .align_y(Alignment::Center)
-        .push(Space::new().width(Length::Fill));
-        if group.resettable() && !place_in_title {
-            head = head.push(
-                button(
-                    text(t!("prefs.reset").to_string())
-                        .size(11.5)
-                        .color(theme::muted_strong(dark)),
-                )
-                .padding([2, 8])
-                .on_press(msg(PreferencesMessage::ResetGroup(*group)))
-                .style(
-                    (theme::GhostButton {
-                        dark,
-                        active: false,
-                    })
-                    .style(),
-                ),
-            );
+        .spacing(8)
+        .align_y(Alignment::Center);
+        if !place_in_title {
+            head = head.push(super::help::button_for(
+                dark,
+                title,
+                super::help::group_body(*group),
+                None,
+            ));
         }
+        if group.immediate() && !place_in_title {
+            head = head.push(super::help::immediate(dark));
+        }
+        head = head.push(Space::new().width(Length::Fill));
         page = page.push(column![head, card_of_rows(dark, rows)].spacing(8));
     }
     page.into()

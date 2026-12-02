@@ -36,6 +36,7 @@ mod ipc;
 mod lint;
 mod lsp;
 mod lsp_install;
+mod lsp_options;
 mod menu_bar;
 mod menus;
 mod native_files;
@@ -48,6 +49,7 @@ mod pointer_area;
 mod popin;
 mod preferences;
 mod preview;
+mod project_file;
 mod projects;
 mod scratch;
 mod search;
@@ -324,6 +326,7 @@ fn main() -> iced::Result {
     .title(app::ArdoiseApp::title)
     .subscription(app::ArdoiseApp::subscription)
     .theme(app::ArdoiseApp::theme)
+    .scale_factor(app::ArdoiseApp::scale)
     .default_font(theme::UI)
     .window(window::Settings {
         // Closing the window goes through the app (Message::Quit) so the

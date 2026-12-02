@@ -575,7 +575,7 @@ fn toggle_entry(
     item(
         if on { when_on.into() } else { when_off.into() },
         None,
-        Message::Preferences(message),
+        Message::SettingNow(message),
     )
 }
 
@@ -636,7 +636,7 @@ fn view(state: &MenuState) -> Vec<Entry> {
         item(
             numbers,
             None,
-            Message::Preferences(PreferencesMessage::ShowLineNumbersToggled(
+            Message::SettingNow(PreferencesMessage::ShowLineNumbersToggled(
                 !config.show_line_numbers,
             )),
         ),
