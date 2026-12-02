@@ -2444,6 +2444,9 @@ mod look_tests {
                     .found
                     .insert("prettier", crate::formatter::install::Place::Editor);
                 app.servers.formatting.removable.insert("prettier");
+                if std::env::var("FORMAT_SETTINGS").is_ok() {
+                    app.preferences.format_tab = crate::preferences::FormatTab::Settings;
+                }
             }
             "prefs_lint" => {
                 let manifest = ardoise_plugin::manifest::Manifest::parse(
@@ -2475,7 +2478,11 @@ mod look_tests {
                 });
                 app.plugins.set_view(
                     ("ardoise.lint".to_string(), "settings".to_string()),
-                    node("linters.json"),
+                    node(if std::env::var("MANUAL").is_ok() {
+                        "linters_manual.json"
+                    } else {
+                        "linters.json"
+                    }),
                 );
                 app.plugins
                     .settings_pending

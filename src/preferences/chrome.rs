@@ -27,7 +27,18 @@ pub fn footer(dark: bool, pending: usize) -> Element<'static, Message> {
         .align_y(Alignment::Center)
         .into()
     } else {
-        Space::new().into()
+        // Nothing waits: a check and a word, in the green of the good.
+        let ink = theme::pill_ink(dark, theme::Tone::Good);
+        let mut line = row![].spacing(8).align_y(Alignment::Center);
+        if let Some(mark) = popin::glyph("check", 14.0) {
+            line = line.push(mark.color(ink));
+        }
+        line.push(
+            text(t!("prefs.all_applied").to_string())
+                .size(12)
+                .color(ink),
+        )
+        .into()
     };
     popin::footer(
         dark,

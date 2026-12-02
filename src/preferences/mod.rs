@@ -97,6 +97,8 @@ pub enum PreferencesMessage {
     Lint(crate::lint::Setting),
     /// The part of the Lint page that shows.
     LintTab(LintTab),
+    /// The part of the Formatting page that shows.
+    FormatTab(FormatTab),
     HideIgnoredToggled(bool),
     SpellLanguageSet(String),
     /// An abbreviation of an action removed: the action, the abbreviation.
@@ -124,6 +126,42 @@ pub enum LintTab {
     General,
     Colors,
     Linters,
+}
+
+/// A strip of tabs inside a page: the open one lit, with a line of the
+/// accent under it.
+pub(crate) fn tab_strip(
+    dark: bool,
+    tabs: Vec<(String, bool, PreferencesMessage)>,
+) -> Element<'static, Message> {
+    row(tabs
+        .into_iter()
+        .map(|(label, on, message)| {
+            column![
+                button(text(label).size(13))
+                    .padding([7, 14])
+                    .on_press(Message::Preferences(message))
+                    .style(theme::PopinTab { dark, open: on }.style()),
+                container(Space::new().height(2))
+                    .width(Length::Fill)
+                    .style(theme::popin_tab_line(dark, on)),
+            ]
+            .width(Length::Shrink)
+            .into()
+        })
+        .collect::<Vec<Element<Message>>>())
+    .spacing(4)
+    .into()
+}
+
+/// The parts of the Formatting page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FormatTab {
+    /// The formatter of each language, and installing them.
+    #[default]
+    Tools,
+    /// What the formatters that can be set are set to (once one is there).
+    Settings,
 }
 
 /// The pages of the navigation column.
@@ -233,6 +271,7 @@ pub struct PreferencesState {
     pub baseline: Config,
     pub page: PrefsPage,
     pub lint_tab: LintTab,
+    pub format_tab: FormatTab,
     /// The plugin whose settings are the page, on `PrefsPage::PluginSettings`.
     pub plugin_page: Option<String>,
     pub scratch_draft: String,
@@ -257,6 +296,7 @@ impl PreferencesState {
             baseline: config.clone(),
             page: PrefsPage::Editor,
             lint_tab: LintTab::default(),
+            format_tab: FormatTab::default(),
             plugin_page: None,
             scratch_draft: config.scratch_dir.clone(),
             exclude_draft: config.projects_exclude.join(", "),
@@ -461,6 +501,10 @@ impl PreferencesState {
             PreferencesMessage::Lint(setting) => crate::lint::apply_setting(config, setting),
             PreferencesMessage::LintTab(tab) => {
                 self.lint_tab = tab;
+                return false;
+            }
+            PreferencesMessage::FormatTab(tab) => {
+                self.format_tab = tab;
                 return false;
             }
             PreferencesMessage::ThemeSet(dark) => config.dark_mode = dark,
@@ -739,7 +783,9 @@ impl PreferencesState {
                     shortcuts_list(dark, config, capturing, plugin_state, &self.shortcut_filter)
                 }
                 PrefsPage::Lint => lint_page(config, dark, plugin_state, self.lint_tab),
-                PrefsPage::Formatting => formatting::page(config, dark, &servers.formatting),
+                PrefsPage::Formatting => {
+                    formatting::page(config, dark, &servers.formatting, self.format_tab)
+                }
                 PrefsPage::Servers => column![
                     groups::blocks(settings, &[Group::Completion], dark, false),
                     self.servers_page(dark, servers),
@@ -1007,12 +1053,17 @@ pub(crate) fn card_of_rows<'a>(
 
 /// A 36×20 switch with a 14px knob.
 pub fn switch(dark: bool, on: bool, message: Message) -> Element<'static, Message> {
+    switch_with(dark, on, Some(message))
+}
+
+/// The same, that only shows its state when there is no message.
+pub fn switch_with(dark: bool, on: bool, message: Option<Message>) -> Element<'static, Message> {
     let knob = container(Space::new().width(14).height(14)).style(theme::switch_knob(dark, on));
     button(row![Space::new().width(if on { 17.0 } else { 0.0 }), knob])
         .padding(3)
         .width(36)
         .height(20)
-        .on_press(message)
+        .on_press_maybe(message)
         .style((theme::SwitchTrack { dark, on }).style())
         .into()
 }
@@ -1497,7 +1548,6 @@ fn lint_page<'a>(
     fn lint(setting: Setting) -> Message {
         Message::Preferences(PreferencesMessage::Lint(setting))
     }
-    let p = theme::palette(dark);
     let general = card_of_rows(
         dark,
         vec![
@@ -1633,44 +1683,30 @@ fn lint_page<'a>(
     );
     // Three parts: the general settings, the colors, the linters (which the
     // plugin draws as it sends them).
-    let tabs = row([
-        (LintTab::General, t!("lint.tab_general")),
-        (LintTab::Colors, t!("lint.tab_colors")),
-        (LintTab::Linters, t!("lint.tab_linters")),
-    ]
-    .into_iter()
-    .map(|(which, label)| {
-        let on = which == tab;
-        column![
-            button(text(label.to_string()).size(13))
-                .padding([7, 14])
-                .on_press(Message::Preferences(PreferencesMessage::LintTab(which)))
-                .style(theme::PopinTab { dark, open: on }.style()),
-            container(Space::new().height(2))
-                .width(Length::Fill)
-                .style(theme::popin_tab_line(dark, on)),
+    let tabs = tab_strip(
+        dark,
+        [
+            (LintTab::General, t!("lint.tab_general")),
+            (LintTab::Colors, t!("lint.tab_colors")),
+            (LintTab::Linters, t!("lint.tab_linters")),
         ]
-        .width(Length::Shrink)
-        .into()
-    })
-    .collect::<Vec<Element<Message>>>())
-    .spacing(4);
+        .into_iter()
+        .map(|(which, label)| {
+            (
+                label.to_string(),
+                which == tab,
+                PreferencesMessage::LintTab(which),
+            )
+        })
+        .collect(),
+    );
     let mut page = column![tabs].spacing(14).width(Length::Fill);
     match tab {
         LintTab::General => page = page.push(general),
         LintTab::Colors => page = page.push(colors),
         LintTab::Linters => {
             if let Some(linter) = plugins.linter() {
-                if let (Some(panel), Some(body)) = (
-                    plugins.settings_panel(linter.id()),
-                    plugin_settings_body(plugins, linter.id(), dark),
-                ) {
-                    page = page.push(
-                        text(panel.title.get(&rust_i18n::locale()).to_string())
-                            .size(14)
-                            .font(theme::UI_SEMIBOLD)
-                            .color(p.text),
-                    );
+                if let Some(body) = plugin_settings_body(plugins, linter.id(), dark) {
                     page = page.push(container(body).padding([4, 4]).width(Length::Fill));
                 }
             }

@@ -1012,5 +1012,9 @@
   "help.lint_color_error": "How errors are marked in the text, and the color used (a hex value such as #ff6b6b; empty: the default).",
   "help.lint_color_warning": "How warnings are marked in the text, and the color used (empty: the default).",
   "help.lint_color_info": "How information notes are marked in the text, and the color used (empty: the default).",
-  "help.lint_color_hint": "How hints are marked in the text, and the color used (empty: the default)."
+  "help.lint_color_hint": "How hints are marked in the text, and the color used (empty: the default).",
+  "formatting.tab_tools": "Formatters",
+  "formatting.tab_settings": "Settings",
+  "formatting.others_follow_project": "The other formatters have no setting here: they follow the configuration of the project (rustfmt.toml, pyproject.toml, .editorconfig…).",
+  "prefs.all_applied": "Everything is applied"
 }

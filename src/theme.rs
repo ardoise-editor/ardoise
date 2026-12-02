@@ -1163,20 +1163,85 @@ pub enum Tone {
 /// A small pill that tells a state: the ink of the tone on a wash of it.
 pub fn pill(dark: bool, tone: Tone) -> impl Fn(&Theme) -> container::Style {
     let p = palette(dark);
-    let (ink, wash) = match (tone, dark) {
-        (Tone::Good, true) => (rgb(0x9B, 0xE3, 0xA4), rgb(0x9B, 0xE3, 0xA4)),
-        (Tone::Good, false) => (rgb(0x1E, 0x7B, 0x34), rgb(0x1E, 0x7B, 0x34)),
-        (Tone::Warn, true) => (rgb(0xF5, 0xC2, 0x6B), rgb(0xF5, 0xC2, 0x6B)),
-        (Tone::Warn, false) => (rgb(0x8A, 0x5A, 0x00), rgb(0x8A, 0x5A, 0x00)),
-        (Tone::Accent, true) => (rgb(0xFF, 0xB7, 0x94), p.accent),
-        (Tone::Accent, false) => (p.accent, p.accent),
-        (Tone::Quiet, _) => (muted_strong(dark), p.muted),
+    let ink = pill_ink(dark, tone);
+    let wash = match tone {
+        Tone::Accent => p.accent,
+        Tone::Quiet => p.muted,
+        _ => ink,
     };
     move |_theme: &Theme| container::Style {
         text_color: Some(ink),
         background: Some(Background::Color(Color { a: 0.14, ..wash })),
         border: border(Color::TRANSPARENT, 0.0, 10.0),
         ..container::Style::default()
+    }
+}
+
+/// The ink of a pill.
+pub fn pill_ink(dark: bool, tone: Tone) -> Color {
+    let p = palette(dark);
+    match (tone, dark) {
+        (Tone::Good, true) => rgb(0x9B, 0xE3, 0xA4),
+        (Tone::Good, false) => rgb(0x1E, 0x7B, 0x34),
+        (Tone::Warn, true) => rgb(0xF5, 0xC2, 0x6B),
+        (Tone::Warn, false) => rgb(0x8A, 0x5A, 0x00),
+        (Tone::Accent, true) => rgb(0xFF, 0xB7, 0x94),
+        (Tone::Accent, false) => p.accent,
+        (Tone::Quiet, _) => muted_strong(dark),
+    }
+}
+
+/// A note across a panel: a wash of its tone and a line of it.
+pub fn notice(dark: bool, tone: Tone) -> impl Fn(&Theme) -> container::Style {
+    let ink = pill_ink(dark, tone);
+    let p = palette(dark);
+    let (wash, line) = match tone {
+        Tone::Quiet => (p.bg, p.border_strong),
+        _ => (Color { a: 0.10, ..ink }, Color { a: 0.45, ..ink }),
+    };
+    move |_theme: &Theme| container::Style {
+        text_color: Some(p.text),
+        background: Some(Background::Color(wash)),
+        border: border(line, 1.0, 8.0),
+        ..container::Style::default()
+    }
+}
+
+/// A block of a panel of a plugin: a card on the dark ground of the rows.
+pub fn plugin_card(dark: bool) -> impl Fn(&Theme) -> container::Style {
+    let p = palette(dark);
+    move |_theme: &Theme| container::Style {
+        text_color: Some(p.text),
+        background: Some(Background::Color(if dark { p.bg } else { p.surface })),
+        border: border(p.border_strong, 1.0, 8.0),
+        ..container::Style::default()
+    }
+}
+
+/// A card to choose, in a row of them: a line, the accent on the one chosen.
+pub struct RadioCard {
+    pub dark: bool,
+    pub selected: bool,
+}
+
+impl RadioCard {
+    pub fn style(self) -> impl Fn(&Theme, button::Status) -> button::Style {
+        move |_theme, status| {
+            let p = palette(self.dark);
+            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            let (fill, line) = if self.selected {
+                (
+                    Some(Color {
+                        a: 0.12,
+                        ..p.accent
+                    }),
+                    p.accent,
+                )
+            } else {
+                (hovered.then_some(p.hover), p.border_strong)
+            };
+            rounded(button_appearance(fill, p.text, border(line, 1.0, 8.0)), 8.0)
+        }
     }
 }
 

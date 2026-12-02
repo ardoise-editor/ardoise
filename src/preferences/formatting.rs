@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use iced::widget::{button, column, container, pick_list, row, text, tooltip};
 use iced::{Alignment, Element, Length};
 
-use super::{card_of_rows, setting_row, switch, PreferencesMessage};
+use super::{card_of_rows, setting_row, switch, FormatTab, PreferencesMessage};
 use crate::app::formatting::{choice_label, reason};
 use crate::app::Message;
 use crate::config::{Config, TrailingCommas};
@@ -443,16 +443,83 @@ fn prettier_card<'a>(config: &Config, dark: bool) -> Element<'a, Message> {
     .into()
 }
 
+/// Whether a formatter has settings of the editor's own once it is there.
+/// Only Prettier does: the editor gives it a style for the projects that
+/// have none. The others read the configuration of the project (a
+/// `rustfmt.toml`, a `[tool.black]`, an `.editorconfig`…).
+fn has_settings(tool: &str) -> bool {
+    tool == "prettier"
+}
+
+/// Whether there is a formatter installed that has settings to show.
+pub(super) fn has_settings_tab(status: &FormattingStatus) -> bool {
+    status.found.keys().any(|tool| has_settings(tool))
+}
+
 pub(super) fn page<'a>(
     config: &Config,
     dark: bool,
     status: &FormattingStatus,
+    tab: FormatTab,
 ) -> Element<'a, Message> {
-    let mut page = column![].spacing(22).width(Length::Fill);
-    if let Some(card) = current_card(dark, status) {
-        page = page.push(card);
+    let settings_tab = has_settings_tab(status);
+    // The settings are only there once something to set is installed.
+    let tab = if settings_tab { tab } else { FormatTab::Tools };
+    let mut page = column![].spacing(18).width(Length::Fill);
+    if settings_tab {
+        page = page.push(super::tab_strip(
+            dark,
+            vec![
+                (
+                    t!("formatting.tab_tools").to_string(),
+                    tab == FormatTab::Tools,
+                    PreferencesMessage::FormatTab(FormatTab::Tools),
+                ),
+                (
+                    t!("formatting.tab_settings").to_string(),
+                    tab == FormatTab::Settings,
+                    PreferencesMessage::FormatTab(FormatTab::Settings),
+                ),
+            ],
+        ));
     }
-    page.push(languages_card(config, dark, status))
-        .push(prettier_card(config, dark))
-        .into()
+    match tab {
+        FormatTab::Tools => {
+            if let Some(card) = current_card(dark, status) {
+                page = page.push(card);
+            }
+            page = page.push(languages_card(config, dark, status));
+        }
+        FormatTab::Settings => {
+            // Prettier's, the only one the editor sets (the others follow
+            // the project).
+            page = page.push(prettier_card(config, dark)).push(
+                text(t!("formatting.others_follow_project").to_string())
+                    .size(12)
+                    .color(theme::muted_strong(dark)),
+            );
+        }
+    }
+    page.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_settings_tab_is_there_only_with_a_formatter_that_has_settings() {
+        let mut status = FormattingStatus::default();
+        assert!(!has_settings_tab(&status));
+        status.found.insert("rustfmt", Place::Machine);
+        assert!(!has_settings_tab(&status), "rustfmt follows the project");
+        status.found.insert("prettier", Place::Editor);
+        assert!(has_settings_tab(&status));
+        // Both tabs draw, and the settings one falls back when nothing is there.
+        let config = Config::default();
+        for tab in [FormatTab::Tools, FormatTab::Settings] {
+            let _ = page(&config, true, &status, tab);
+            let _ = page(&config, true, &FormattingStatus::default(), tab);
+        }
+    }
 }

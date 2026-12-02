@@ -2,7 +2,7 @@
 //! the tree of [`Node`]s the plugin sent, its controls sending back
 //! [`PluginMsg::Ui`] (and [`PluginMsg::Input`] for the fields).
 
-use ardoise_plugin::ui::{ButtonStyle, Item, Node, TextStyle, TreeItem};
+use ardoise_plugin::ui::{ButtonStyle, Item, Node, TextStyle, Tone, TreeItem};
 use iced::widget::{
     button, checkbox, column, container, pick_list, row, scrollable, text, text_input, Space,
 };
@@ -116,7 +116,7 @@ fn ui(key: &PanelKey, action: &str, value: Option<Value>) -> Message {
 /// How a button that is only a picto looks, for the style the plugin asked.
 fn icon_tone(style: ButtonStyle) -> se_theme::IconTone {
     match style {
-        ButtonStyle::Primary => se_theme::IconTone::Accent,
+        ButtonStyle::Primary | ButtonStyle::Accent => se_theme::IconTone::Accent,
         ButtonStyle::Outline => se_theme::IconTone::Outline,
         ButtonStyle::Ghost => se_theme::IconTone::Muted,
         ButtonStyle::Danger => se_theme::IconTone::Danger,
@@ -172,8 +172,50 @@ fn draw<'a>(
                 TextStyle::Bold => label.size(13).font(se_theme::UI_SEMIBOLD).color(p.text),
                 TextStyle::Heading => label.size(15).font(se_theme::UI_BOLD).color(p.text),
                 TextStyle::Mono => label.size(12.5).font(se_theme::MONO).color(p.text),
+                // Small capitals: the title of a block.
+                TextStyle::Caption => text(t.to_uppercase())
+                    .shaping(iced::widget::text::Shaping::Advanced)
+                    .size(11)
+                    .font(se_theme::UI_SEMIBOLD)
+                    .color(se_theme::muted_strong(dark)),
             }
             .into()
+        }
+        Node::Card { children, spacing } => container(
+            column(
+                children
+                    .iter()
+                    .map(|c| draw(plugins, key, c, dark, depth + 1)),
+            )
+            .spacing(spacing.unwrap_or(10.0)),
+        )
+        .padding([12, 14])
+        .width(Length::Fill)
+        .style(se_theme::plugin_card(dark))
+        .into(),
+        Node::Badge { text: t, tone } => pill(dark, t, *tone),
+        Node::Switch {
+            id,
+            checked,
+            enabled,
+        } => crate::preferences::switch_with(
+            dark,
+            *checked,
+            enabled.then(|| ui(key, id, Some(json!(!checked)))),
+        ),
+        Node::Radios {
+            id,
+            items,
+            selected,
+        } => row(items.iter().map(|item| {
+            let on = selected.as_deref() == Some(item.id.as_str());
+            radio_card(item, on, dark, ui(key, id, Some(json!(item.id))))
+        }))
+        .spacing(10)
+        .into(),
+        Node::Notice { text: t, tone } => notice(dark, t, *tone),
+        Node::Help { title, text: t } => {
+            crate::preferences::help::button_for(dark, title.clone(), t.clone(), None)
         }
         Node::Button {
             label,
@@ -216,6 +258,7 @@ fn draw<'a>(
                 .on_press_maybe(enabled.then(|| ui(key, action, None)))
                 .style(move |theme: &iced::Theme, status| match style {
                     ButtonStyle::Primary => (se_theme::Primary { dark }).style()(theme, status),
+                    ButtonStyle::Accent => (se_theme::Tonal { dark }).style()(theme, status),
                     ButtonStyle::Outline => (se_theme::Outline { dark }).style()(theme, status),
                     ButtonStyle::Ghost => (se_theme::GhostButton {
                         dark,
@@ -646,6 +689,98 @@ fn glyph(icon: &Option<String>, color: iced::Color) -> Element<'static, Message>
     }
 }
 
+/// A small pill that tells a state.
+fn pill<'a>(dark: bool, label: &str, tone: Tone) -> Element<'a, Message> {
+    container(
+        text(label.to_string())
+            .size(11.5)
+            .shaping(iced::widget::text::Shaping::Advanced),
+    )
+    .padding([3, 10])
+    .style(se_theme::pill(dark, tone_of(tone)))
+    .into()
+}
+
+fn tone_of(tone: Tone) -> se_theme::Tone {
+    match tone {
+        Tone::Quiet => se_theme::Tone::Quiet,
+        Tone::Good => se_theme::Tone::Good,
+        Tone::Warn => se_theme::Tone::Warn,
+        Tone::Accent => se_theme::Tone::Accent,
+    }
+}
+
+/// A note across the panel: a warning in amber, the rest as information.
+fn notice<'a>(dark: bool, label: &str, tone: Tone) -> Element<'a, Message> {
+    let warn = tone == Tone::Warn;
+    let ink = if warn {
+        se_theme::pill_ink(dark, se_theme::Tone::Warn)
+    } else {
+        se_theme::secondary(dark)
+    };
+    let mut line = row![].spacing(10).align_y(Alignment::Center);
+    if let Some(mark) = crate::popin::glyph(if warn { "triangle-alert" } else { "info" }, 15.0) {
+        line = line.push(mark.color(ink));
+    }
+    line = line.push(
+        text(label.to_string())
+            .size(12.5)
+            .color(se_theme::palette(dark).text)
+            .shaping(iced::widget::text::Shaping::Advanced)
+            .width(Length::Fill),
+    );
+    container(line)
+        .padding([10, 14])
+        .width(Length::Fill)
+        .style(se_theme::notice(dark, tone_of(tone)))
+        .into()
+}
+
+/// A card to choose, with a round mark: the item in bold, what it does under.
+fn radio_card<'a>(item: &'a Item, selected: bool, dark: bool, on: Message) -> Element<'a, Message> {
+    let p = se_theme::palette(dark);
+    let mark = container(container(Space::new().width(8).height(8)).style(
+        move |_: &iced::Theme| container::Style {
+            background: selected.then_some(iced::Background::Color(p.accent)),
+            border: iced::Border {
+                radius: 4.0.into(),
+                ..iced::Border::default()
+            },
+            ..container::Style::default()
+        },
+    ))
+    .padding(3)
+    .style(move |_: &iced::Theme| container::Style {
+        border: iced::Border {
+            color: if selected { p.accent } else { p.muted },
+            width: 1.5,
+            radius: 8.0.into(),
+        },
+        ..container::Style::default()
+    });
+    let mut words = column![text(item.label.as_str())
+        .size(13)
+        .font(se_theme::UI_SEMIBOLD)
+        .color(p.text)]
+    .spacing(2)
+    .width(Length::Fill);
+    if let Some(detail) = &item.detail {
+        words = words.push(
+            text(detail.as_str())
+                .size(12)
+                .color(se_theme::muted_strong(dark)),
+        );
+    }
+    se_theme::in_popin(|| {
+        button(row![mark, words].spacing(10))
+            .padding([10, 12])
+            .width(Length::FillPortion(1))
+            .on_press(on)
+            .style((se_theme::RadioCard { dark, selected }).style())
+    })
+    .into()
+}
+
 fn list_row<'a>(item: &'a Item, selected: bool, dark: bool, on: Message) -> Element<'a, Message> {
     let p = se_theme::palette(dark);
     let mut line = row![
@@ -656,6 +791,11 @@ fn list_row<'a>(item: &'a Item, selected: bool, dark: bool, on: Message) -> Elem
     .align_y(Alignment::Center);
     if let Some(detail) = &item.detail {
         line = line.push(text(detail.as_str()).size(11.5).color(p.muted));
+    }
+    if let Some(badge) = &item.badge {
+        line =
+            line.push(Space::new().width(Length::Fill))
+                .push(pill(dark, &badge.text, badge.tone));
     }
     button(line)
         .padding([4, 8])
@@ -688,6 +828,7 @@ fn footer_node<'a>(
             enabled.then(|| ui(key, act, None)),
             match style {
                 ButtonStyle::Primary => Action::Primary,
+                ButtonStyle::Accent => Action::Tonal,
                 ButtonStyle::Danger => Action::Danger,
                 _ => Action::Cancel,
             },
