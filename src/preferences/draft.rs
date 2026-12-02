@@ -74,6 +74,7 @@ pub fn fields(page: PrefsPage) -> &'static [&'static str] {
             "project_formatters",
             "prettier",
             "formatter_options",
+            "format_on_save_languages",
         ],
         PrefsPage::Servers => &[
             "completion_enabled",

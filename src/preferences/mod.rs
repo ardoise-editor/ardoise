@@ -103,6 +103,8 @@ pub enum PreferencesMessage {
     FormatTab(FormatTab),
     /// The formatter whose settings show.
     FormatSelected(String),
+    /// Format on save for one language: its id, and whether.
+    FormatOnSaveLanguage(String, bool),
     /// A choice or a switch of the table of [`choices`]: its key, its value.
     Set(&'static str, String),
     /// One shortcut put back to its default.
@@ -539,6 +541,14 @@ impl PreferencesState {
             PreferencesMessage::FormatTab(tab) => {
                 self.format_tab = tab;
                 return false;
+            }
+            PreferencesMessage::FormatOnSaveLanguage(language, on) => {
+                // What is the general setting is not kept as a setting of its own.
+                if on == config.format_on_save {
+                    config.format_on_save_languages.remove(&language);
+                } else {
+                    config.format_on_save_languages.insert(language, on);
+                }
             }
             PreferencesMessage::Set(key, value) => choices::set(config, key, &value),
             PreferencesMessage::ShortcutReset(target) => {

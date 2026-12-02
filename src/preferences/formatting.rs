@@ -360,7 +360,7 @@ fn compact() -> bool {
 
 /// The columns of the table: the formatter, the state and the action have a
 /// width of their own, the language takes what is left (190 px at best).
-const COLUMNS: [f32; 4] = [190.0, 280.0, 128.0, 176.0];
+const COLUMNS: [f32; 5] = [170.0, 240.0, 112.0, 160.0, 84.0];
 
 fn languages_card<'a>(
     config: &Config,
@@ -388,6 +388,13 @@ fn languages_card<'a>(
             false,
             dark,
             Some("formatting.col_state_help"),
+        ),
+        column_head(
+            t!("formatting.col_save").to_string(),
+            COLUMNS[4],
+            false,
+            dark,
+            Some("formatting.col_save_help"),
         ),
         column_head(
             t!("formatting.col_action").to_string(),
@@ -419,6 +426,20 @@ fn languages_card<'a>(
             COLUMNS[1],
             move |tool| Message::Preferences(PreferencesMessage::FormatterChosen(id, tool)),
         );
+        let general = config.format_on_save;
+        let now = config
+            .format_on_save_languages
+            .get(language.id)
+            .copied()
+            .unwrap_or(general);
+        let on_save = switch(
+            dark,
+            now,
+            Message::Preferences(PreferencesMessage::FormatOnSaveLanguage(
+                language.id.to_string(),
+                !now,
+            )),
+        );
         if compact {
             return column![
                 row![
@@ -429,6 +450,10 @@ fn languages_card<'a>(
                 row![
                     choose,
                     iced::widget::Space::new().width(Length::Fill),
+                    text(t!("formatting.col_save").to_string())
+                        .size(12)
+                        .color(theme::muted_strong(dark)),
+                    on_save,
                     action(dark, chosen, status),
                 ]
                 .spacing(10)
@@ -443,6 +468,7 @@ fn languages_card<'a>(
             container(text(language.label.to_string()).size(13)).width(Length::Fill),
             container(choose).width(COLUMNS[1]),
             container(state(dark, language, chosen, status)).width(COLUMNS[2]),
+            container(on_save).width(COLUMNS[4]),
             container(action(dark, chosen, status))
                 .width(COLUMNS[3])
                 .align_x(iced::alignment::Horizontal::Right),
@@ -495,6 +521,10 @@ fn column_head<'a>(
             "formatting.col_tool_help" => (
                 t!("formatting.col_tool").to_string(),
                 t!("formatting.col_tool_help").to_string(),
+            ),
+            "formatting.col_save_help" => (
+                t!("formatting.col_save").to_string(),
+                t!("formatting.col_save_help").to_string(),
             ),
             _ => (
                 t!("formatting.col_state").to_string(),

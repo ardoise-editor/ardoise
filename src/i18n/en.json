@@ -1298,5 +1298,7 @@
   "prefs.cursor_underline": "Underline",
   "prefs.external_reload": "Read again",
   "prefs.external_warn": "Warn only",
-  "prefs.external_ignore": "Ignore"
+  "prefs.external_ignore": "Ignore",
+  "formatting.col_save": "On save",
+  "formatting.col_save_help": "Format the files of this language each time they are saved. It follows the general setting (Editor › Files) until you change it here."
 }
