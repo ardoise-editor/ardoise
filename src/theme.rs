@@ -1147,6 +1147,9 @@ impl Tonal {
     }
 }
 
+/// A button style, boxed: to choose one at run time.
+pub type ButtonLook = Box<dyn Fn(&Theme, button::Status) -> button::Style>;
+
 /// What a state pill says by its color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {

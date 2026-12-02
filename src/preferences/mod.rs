@@ -11,6 +11,7 @@ use iced::{
 
 mod groups;
 pub use groups::{Group, HistoryKind};
+pub mod choices;
 pub mod chrome;
 pub mod draft;
 pub mod formatting;
@@ -102,6 +103,8 @@ pub enum PreferencesMessage {
     FormatTab(FormatTab),
     /// The formatter whose settings show.
     FormatSelected(String),
+    /// A choice or a switch of the table of [`choices`]: its key, its value.
+    Set(&'static str, String),
     /// One shortcut put back to its default.
     ShortcutReset(ShortcutTarget),
     /// The part of the Language servers page that shows.
@@ -537,6 +540,7 @@ impl PreferencesState {
                 self.format_tab = tab;
                 return false;
             }
+            PreferencesMessage::Set(key, value) => choices::set(config, key, &value),
             PreferencesMessage::ShortcutReset(target) => {
                 *config.shortcuts.slot_mut(target) =
                     Config::default().shortcuts.slot(target).clone();

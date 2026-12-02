@@ -129,7 +129,7 @@ fn small_button(
     look: Look,
     on_press: Option<Message>,
 ) -> Element<'static, Message> {
-    let style: Box<dyn Fn(&iced::Theme, button::Status) -> button::Style> = match look {
+    let style: theme::ButtonLook = match look {
         Look::Tonal => Box::new(theme::Tonal { dark }.style()),
         Look::Danger => Box::new(theme::DangerTonal { dark }.style()),
         Look::Outline => Box::new(theme::Outline { dark }.style()),
@@ -918,6 +918,7 @@ pub fn all<'a>(state: &'a PreferencesState, ctx: &Context<'_>) -> Vec<Setting<'a
             .into(),
     );
 
+    out.extend(super::choices::settings(config, dark));
     out
 }
 

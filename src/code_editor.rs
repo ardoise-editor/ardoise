@@ -41,6 +41,32 @@ use unicode_segmentation::UnicodeSegmentation;
 
 pub use iced::widget::text_editor::{Action, Edit, Motion};
 
+/// The shape of the caret.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CaretShape {
+    /// A thin bar between two letters.
+    #[default]
+    Bar,
+    /// A block over the letter.
+    Block,
+    /// A line under the letter.
+    Underline,
+}
+
+impl CaretShape {
+    /// The shape a setting names (a bar for anything else).
+    pub fn named(name: &str) -> Self {
+        match name {
+            "block" => CaretShape::Block,
+            "underline" => CaretShape::Underline,
+            _ => CaretShape::Bar,
+        }
+    }
+}
+
+/// How long the caret stays on, then off, when it blinks.
+const BLINK: std::time::Duration = std::time::Duration::from_millis(530);
+
 /// How the editor looks: the surface behind the text, the caret and the
 /// selection.
 #[derive(Debug, Clone, Copy)]
@@ -431,6 +457,8 @@ where
     /// Column and color of a vertical page guide.
     guide: Option<(usize, Color)>,
     minimap: Option<Minimap>,
+    caret_shape: CaretShape,
+    blink: bool,
     bookmarks: Option<BookmarkPaint>,
     runs: Option<RunPaint>,
     on_run: Option<Box<dyn Fn(usize) -> Message + 'a>>,
@@ -475,6 +503,8 @@ impl<'a, Message, Theme> CodeEditor<'a, highlighter::PlainText, Message, Theme> 
             search: None,
             guide: None,
             minimap: None,
+            caret_shape: CaretShape::Bar,
+            blink: false,
             bookmarks: None,
             runs: None,
             on_run: None,
@@ -585,6 +615,13 @@ where
 
     /// Shows a miniature of the whole file on the right; dragging in it
     /// scrolls the text.
+    /// The shape of the caret, and whether it blinks.
+    pub fn caret(mut self, shape: CaretShape, blink: bool) -> Self {
+        self.caret_shape = shape;
+        self.blink = blink;
+        self
+    }
+
     pub fn minimap(mut self, minimap: Minimap) -> Self {
         self.minimap = Some(minimap);
         self
@@ -675,6 +712,8 @@ where
             search: self.search,
             guide: self.guide,
             minimap: self.minimap,
+            caret_shape: self.caret_shape,
+            blink: self.blink,
             bookmarks: self.bookmarks,
             runs: self.runs,
             on_run: self.on_run,
@@ -2746,6 +2785,8 @@ impl Default for Content {
 
 struct State<Highlighter: text::Highlighter> {
     is_focused: bool,
+    /// Since when the caret has not moved: it blinks from there.
+    caret_since: std::cell::Cell<std::time::Instant>,
     last_click: Option<mouse::Click>,
     drag_click: Option<mouse::click::Kind>,
     partial_scroll: f32,
@@ -2808,6 +2849,7 @@ where
     fn state(&self) -> tree::State {
         tree::State::new(State {
             is_focused: false,
+            caret_since: std::cell::Cell::new(std::time::Instant::now()),
             last_click: None,
             drag_click: None,
             partial_scroll: 0.0,
@@ -2940,6 +2982,19 @@ where
             }
         }
         let padding = self.text_padding(renderer, self.content.line_count());
+
+        // A caret that blinks asks to be drawn again at each turn; a key or
+        // a click starts it on.
+        if self.blink && state.is_focused {
+            if matches!(
+                event,
+                Event::Keyboard(keyboard::Event::KeyPressed { .. })
+                    | Event::Mouse(mouse::Event::ButtonPressed(_))
+            ) {
+                state.caret_since.set(std::time::Instant::now());
+            }
+            shell.request_redraw_at(std::time::Instant::now() + BLINK);
+        }
 
         if let Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) = event {
             state.modifiers = *modifiers;
@@ -3751,21 +3806,56 @@ where
             match internal.editor.selection() {
                 Selection::Caret(position) => {
                     let position = position + translation;
+                    // A blinking caret is off for a turn out of two.
+                    let lit = !self.blink
+                        || (state.caret_since.get().elapsed().as_millis() / BLINK.as_millis())
+                            .is_multiple_of(2);
 
-                    if bounds.contains(position) {
+                    if lit && bounds.contains(position) {
+                        // A letter of a fixed-width font is about 0.6 of its size wide.
+                        let letter = size * 0.6;
+                        let (x, y, width, height) = match self.caret_shape {
+                            CaretShape::Bar => (
+                                position.x,
+                                // A caret a little shorter than the row,
+                                // centred in it.
+                                position.y + (row_height - caret_height) / 2.0,
+                                2.0,
+                                caret_height,
+                            ),
+                            CaretShape::Block => (
+                                position.x,
+                                position.y + (row_height - caret_height) / 2.0,
+                                letter,
+                                caret_height,
+                            ),
+                            CaretShape::Underline => (
+                                position.x,
+                                position.y + (row_height + caret_height) / 2.0 - 2.0,
+                                letter,
+                                2.0,
+                            ),
+                        };
+                        let color = if self.caret_shape == CaretShape::Block {
+                            // Over the letter: it stays readable.
+                            Color {
+                                a: 0.55,
+                                ..self.style.value
+                            }
+                        } else {
+                            self.style.value
+                        };
                         renderer.fill_quad(
                             renderer::Quad {
                                 bounds: Rectangle {
-                                    x: position.x,
-                                    // A caret a little shorter than the row,
-                                    // centred in it.
-                                    y: position.y + (row_height - caret_height) / 2.0,
-                                    width: 2.0,
-                                    height: caret_height,
+                                    x,
+                                    y,
+                                    width,
+                                    height,
                                 },
                                 ..renderer::Quad::default()
                             },
-                            self.style.value,
+                            color,
                         );
                     }
                 }
@@ -5029,6 +5119,7 @@ mod tests {
     fn focused_state() -> State<highlighter::PlainText> {
         State {
             is_focused: true,
+            caret_since: std::cell::Cell::new(std::time::Instant::now()),
             last_click: None,
             drag_click: None,
             partial_scroll: 0.0,

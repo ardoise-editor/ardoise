@@ -24,6 +24,61 @@ pub struct Spec {
 
 pub const SPECS: &[Spec] = &[
     Spec {
+        fields: &["ui_scale"],
+        label: || t!("prefs.ui_scale").to_string(),
+        body: || t!("help.ui_scale").to_string(),
+    },
+    Spec {
+        fields: &["line_height"],
+        label: || t!("prefs.line_height").to_string(),
+        body: || t!("help.line_height").to_string(),
+    },
+    Spec {
+        fields: &["ligatures"],
+        label: || t!("prefs.ligatures").to_string(),
+        body: || t!("help.ligatures").to_string(),
+    },
+    Spec {
+        fields: &["cursor_shape"],
+        label: || t!("prefs.cursor_shape").to_string(),
+        body: || t!("help.cursor_shape").to_string(),
+    },
+    Spec {
+        fields: &["cursor_blink"],
+        label: || t!("prefs.cursor_blink").to_string(),
+        body: || t!("help.cursor_blink").to_string(),
+    },
+    Spec {
+        fields: &["auto_save_delay_ms"],
+        label: || t!("prefs.auto_save_delay").to_string(),
+        body: || t!("help.auto_save_delay").to_string(),
+    },
+    Spec {
+        fields: &["external_changes"],
+        label: || t!("prefs.external_changes").to_string(),
+        body: || t!("help.external_changes").to_string(),
+    },
+    Spec {
+        fields: &["max_open_mb"],
+        label: || t!("prefs.max_open_mb").to_string(),
+        body: || t!("help.max_open_mb").to_string(),
+    },
+    Spec {
+        fields: &["recent_files_max"],
+        label: || t!("prefs.recent_files_max").to_string(),
+        body: || t!("help.recent_files_max").to_string(),
+    },
+    Spec {
+        fields: &["confirm_quit"],
+        label: || t!("prefs.confirm_quit").to_string(),
+        body: || t!("help.confirm_quit").to_string(),
+    },
+    Spec {
+        fields: &["format_selection_only"],
+        label: || t!("prefs.format_selection_only").to_string(),
+        body: || t!("help.format_selection_only").to_string(),
+    },
+    Spec {
         fields: &[],
         label: || t!("prefs.history_recent_files").to_string(),
         body: || t!("help.history_recent_files").to_string(),

@@ -106,7 +106,7 @@ pub(super) fn with_picto<'a>(icon: &str, label: String) -> Element<'a, Message> 
 }
 
 /// How a button of the table is drawn.
-type ButtonStyle = Box<dyn Fn(&iced::Theme, button::Status) -> button::Style>;
+type ButtonStyle = theme::ButtonLook;
 
 /// The state of a choice, as a pill.
 fn state<'a>(

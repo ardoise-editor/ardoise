@@ -324,6 +324,7 @@ fn main() -> iced::Result {
     .title(app::ArdoiseApp::title)
     .subscription(app::ArdoiseApp::subscription)
     .theme(app::ArdoiseApp::theme)
+    .scale_factor(app::ArdoiseApp::scale)
     .default_font(theme::UI)
     .window(window::Settings {
         // Closing the window goes through the app (Message::Quit) so the

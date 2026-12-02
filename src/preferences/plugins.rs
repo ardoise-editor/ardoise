@@ -39,10 +39,7 @@ fn small_button(
     dark: bool,
     kind: Kind,
 ) -> Element<'static, Message> {
-    let (icon, style): (
-        &str,
-        Box<dyn Fn(&iced::Theme, button::Status) -> button::Style>,
-    ) = match kind {
+    let (icon, style): (&str, theme::ButtonLook) = match kind {
         Kind::Tonal(i) => (i, Box::new(theme::Tonal { dark }.style())),
         Kind::Danger(i) => (i, Box::new(theme::DangerTonal { dark }.style())),
         Kind::Outline(i) => (i, Box::new(theme::Outline { dark }.style())),

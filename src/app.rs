@@ -1142,7 +1142,20 @@ const UNDO_MAX_BYTES: usize = 64 * 1024 * 1024;
 const UNDO_TOTAL_BYTES: usize = 256 * 1024 * 1024;
 const UNDO_MAX_STEPS: usize = 100;
 /// Files larger than this are refused instead of freezing the editor.
-const MAX_OPEN_BYTES: u64 = 64 * 1024 * 1024;
+static MAX_OPEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(64 * 1024 * 1024);
+
+/// The biggest file the editor opens, as the settings say.
+pub(crate) fn max_open_bytes() -> u64 {
+    MAX_OPEN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Tells the limit the settings give.
+pub(crate) fn set_max_open_mb(mb: u32) {
+    MAX_OPEN.store(
+        u64::from(mb.clamp(1, 4096)) * 1024 * 1024,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
 /// A file larger than that is shown in parts of this size, read only.
 const LARGE_WINDOW: u64 = 8 * 1024 * 1024;
 
@@ -1373,6 +1386,7 @@ impl ArdoiseApp {
 
 impl ArdoiseApp {
     pub fn new(flags: Flags) -> (Self, Task<Message>) {
+        set_max_open_mb(flags.config.max_open_mb);
         // The first window owns the session; others start empty and leave it
         // alone, so closing them can't overwrite it.
         let lock = crate::session::InstanceLock::acquire();
@@ -1430,6 +1444,11 @@ impl ArdoiseApp {
             commands.push(app.open_target(target));
         }
         (app, Task::batch(commands))
+    }
+
+    /// The zoom of the interface.
+    pub fn scale(&self) -> f32 {
+        self.config.ui_scale.clamp(0.5, 3.0)
     }
 
     pub fn title(&self) -> String {
@@ -1853,6 +1872,12 @@ impl ArdoiseApp {
         crate::code_editor::set_keys_taken(self.plugins.screen_focus.is_some());
         let dark = self.config.dark_mode;
         se_theme::set_high_contrast(self.config.high_contrast);
+        // The ligatures of the font of the editor, on or off.
+        let editor_font = se_theme::editor_font(&self.config.font_family);
+        iced::advanced::graphics::text::set_no_ligatures(match editor_font.family {
+            iced::font::Family::Name(name) if !self.config.ligatures => Some(name),
+            _ => None,
+        });
 
         let title_bar = crate::menu_bar::view(&self.config, self.open_menu, self.top_buttons(dark));
 
@@ -2820,7 +2845,7 @@ impl ArdoiseApp {
                 }
                 // Format first, when asked to: the save follows the formatting.
                 let skip_format = std::mem::take(&mut self.skip_format_once);
-                if self.config.format_on_save
+                if self.format_on_save_here()
                     && !skip_format
                     && !self.is_formatting
                     && self.format_target().is_some()
@@ -4030,7 +4055,7 @@ impl ArdoiseApp {
                     return Task::none();
                 };
                 let too_large =
-                    std::fs::metadata(&path).is_ok_and(|meta| meta.len() > MAX_OPEN_BYTES);
+                    std::fs::metadata(&path).is_ok_and(|meta| meta.len() > max_open_bytes());
                 if self.large_view().is_some() || too_large {
                     self.set_status(t!("large.read_only"), true);
                     return Task::none();
@@ -4050,7 +4075,7 @@ impl ArdoiseApp {
                 // A large file is shown in parts: reading it whole here would
                 // freeze the window and could run out of memory.
                 let too_large =
-                    std::fs::metadata(&path).is_ok_and(|meta| meta.len() > MAX_OPEN_BYTES);
+                    std::fs::metadata(&path).is_ok_and(|meta| meta.len() > max_open_bytes());
                 if self.large_view().is_some() || too_large {
                     self.set_status(t!("large.read_only"), true);
                     return Task::none();
@@ -4516,6 +4541,11 @@ impl ArdoiseApp {
                 self.overlay = ActiveOverlay::ConfirmQuit(t!("quit.unsaved").to_string());
                 Task::none()
             }
+            // Asked for: quitting asks first.
+            Message::Quit if self.config.confirm_quit => {
+                self.overlay = ActiveOverlay::ConfirmQuit(t!("quit.confirm").to_string());
+                Task::none()
+            }
             Message::Quit => match self.save_session_now() {
                 Ok(()) => {
                     // A second window would undo the settings changed meanwhile
@@ -4616,6 +4646,14 @@ impl ArdoiseApp {
                 self.format_on_save_pending = false;
                 self.set_status(t!("large.read_only"), true);
                 Task::none()
+            }
+            // With a selection, and the setting asking for it, only it is formatted.
+            Message::FormatFile
+                if self.config.format_selection_only
+                    && !self.format_on_save_pending
+                    && self.editor.content.selection().is_some() =>
+            {
+                self.format_selection()
             }
             Message::FormatFile => self.format_file(),
             Message::FormatSelection => self.format_selection(),
@@ -7342,7 +7380,10 @@ impl ArdoiseApp {
     fn auto_save_files(&mut self) -> Task<Message> {
         if !self.config.auto_save
             || self.autosaving > 0
-            || self.last_edit.elapsed() < std::time::Duration::from_millis(700)
+            || self.last_edit.elapsed()
+                < std::time::Duration::from_millis(u64::from(
+                    self.config.auto_save_delay_ms.max(100),
+                ))
         {
             return Task::none();
         }
@@ -8218,7 +8259,7 @@ impl ArdoiseApp {
         // A file too large to open whole came as its first part.
         self.large.remove(&path);
         if let Ok(meta) = std::fs::metadata(&path) {
-            if meta.is_file() && meta.len() > MAX_OPEN_BYTES {
+            if meta.is_file() && meta.len() > max_open_bytes() {
                 let len = buffer
                     .content
                     .as_ref()
@@ -8369,6 +8410,21 @@ impl ArdoiseApp {
         if Some(now) == self.disk_stamp {
             return Task::none();
         }
+        // The user may want neither a reading again nor a warning.
+        match self.config.external_changes.as_str() {
+            "ignore" => {
+                self.disk_stamp = Some(now);
+                return Task::none();
+            }
+            // Only a warning, edited or not.
+            "warn" if !self.external_warned => {
+                self.external_warned = true;
+                self.set_status(t!("status.changed_on_disk"), true);
+                return Task::none();
+            }
+            "warn" => return Task::none(),
+            _ => {}
+        }
         if self.is_dirty {
             if !self.external_warned {
                 self.external_warned = true;
@@ -8377,7 +8433,7 @@ impl ArdoiseApp {
             return Task::none();
         }
         if let Some(view) = self.large.get(&path).copied() {
-            if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_OPEN_BYTES) {
+            if std::fs::metadata(&path).is_ok_and(|m| m.len() > max_open_bytes()) {
                 // A big part is read: not more than once in a while.
                 let waited = self.large_refreshed.map(|t| t.elapsed());
                 if waited.is_some_and(|w| w < std::time::Duration::from_secs(5)) {

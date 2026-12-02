@@ -232,7 +232,9 @@ impl EditorState {
         let mut editor = crate::code_editor::CodeEditor::new(content)
             .size(config.font_size.clamp(8.0, 32.0))
             .font(crate::theme::editor_font(&config.font_family))
-            .line_height(iced::advanced::text::LineHeight::Relative(LINE_HEIGHT))
+            .line_height(iced::advanced::text::LineHeight::Relative(
+                config.line_height.clamp(1.0, 3.0),
+            ))
             .on_action(on_action)
             .highlight::<highlighter::Highlighter>(
                 highlighter::Settings {
@@ -240,6 +242,10 @@ impl EditorState {
                     extension: language.unwrap_or_default().to_string(),
                 },
                 highlighter::to_format,
+            )
+            .caret(
+                crate::code_editor::CaretShape::named(&config.cursor_shape),
+                config.cursor_blink,
             )
             .style(crate::theme::editor_style(dark))
             .height(Length::Fill);
@@ -296,12 +302,18 @@ impl EditorState {
         let mut editor = crate::code_editor::CodeEditor::new(&self.content)
             .size(config.font_size.clamp(8.0, 32.0))
             .font(crate::theme::editor_font(&config.font_family))
-            .line_height(iced::advanced::text::LineHeight::Relative(LINE_HEIGHT))
+            .line_height(iced::advanced::text::LineHeight::Relative(
+                config.line_height.clamp(1.0, 3.0),
+            ))
             .on_action(Message::EditorAction)
             .on_definition(|| Message::GotoDefinition)
             .highlight::<highlighter::Highlighter>(
                 highlighter::Settings { dark, extension },
                 highlighter::to_format,
+            )
+            .caret(
+                crate::code_editor::CaretShape::named(&config.cursor_shape),
+                config.cursor_blink,
             )
             .style(crate::theme::editor_style(dark))
             .height(Length::Fill);
@@ -488,9 +500,6 @@ pub fn text_origin(config: &Config, lines: usize, annotated: bool) -> iced::Vect
         padding(config),
     )
 }
-
-/// Row height relative to the text size (the design: 22px for 12.5px code).
-const LINE_HEIGHT: f32 = 1.7;
 
 pub(crate) fn extension_to_token(ext: &str) -> Option<&'static str> {
     match ext.to_ascii_lowercase().as_str() {

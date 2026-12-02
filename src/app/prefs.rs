@@ -65,6 +65,9 @@ impl ArdoiseApp {
             self.completion_servers_restarted();
             tasks.push(Task::future(crate::lsp::restart_servers()).discard());
         }
+        if has("max_open_mb") {
+            super::set_max_open_mb(self.config.max_open_mb);
+        }
         if has("projects_exclude") {
             self.projects
                 .set_exclude(self.config.projects_exclude.clone());
@@ -375,5 +378,59 @@ mod tests {
         pending_from_plugin(&mut app, 3);
         change(&mut app, PreferencesMessage::PageSelected(PrefsPage::Lint));
         let _ = app.view();
+    }
+
+    #[test]
+    fn quitting_asks_first_when_the_setting_says_so() {
+        let mut app = ArdoiseApp::blank(Config {
+            confirm_quit: true,
+            ..Config::default()
+        });
+        let _ = app.update(Message::Quit);
+        assert!(matches!(app.overlay, ActiveOverlay::ConfirmQuit(_)));
+    }
+
+    #[test]
+    fn saving_formats_where_the_language_says_so() {
+        let mut app = ArdoiseApp::blank(Config::default());
+        app.editor.language = Some("rs".into());
+        assert!(!app.format_on_save_here());
+        app.config
+            .format_on_save_languages
+            .insert("rust".into(), true);
+        assert!(app.format_on_save_here());
+        // Another language follows the general setting.
+        app.editor.language = Some("py".into());
+        assert!(!app.format_on_save_here());
+        app.config.format_on_save = true;
+        app.config
+            .format_on_save_languages
+            .insert("python".into(), false);
+        assert!(!app.format_on_save_here());
+    }
+
+    #[test]
+    fn the_largest_file_follows_the_setting() {
+        set_max_open_mb(8);
+        assert_eq!(max_open_bytes(), 8 * 1024 * 1024);
+        set_max_open_mb(Config::default().max_open_mb);
+        assert_eq!(max_open_bytes(), 64 * 1024 * 1024);
+    }
+
+    #[test]
+    fn a_setting_of_the_table_waits_in_the_draft_and_acts_when_applied() {
+        let mut app = open();
+        change(
+            &mut app,
+            PreferencesMessage::Set("max_open_mb", "16 MB".into()),
+        );
+        change(&mut app, PreferencesMessage::Set("ui_scale", "125%".into()));
+        assert_eq!(app.config.max_open_mb, 64);
+        assert_eq!(app.preferences.draft.ui_scale, 1.25);
+        let _ = app.update(Message::PrefsApply);
+        assert_eq!((app.config.max_open_mb, app.config.ui_scale), (16, 1.25));
+        assert_eq!(max_open_bytes(), 16 * 1024 * 1024);
+        assert_eq!(app.scale(), 1.25);
+        set_max_open_mb(64);
     }
 }

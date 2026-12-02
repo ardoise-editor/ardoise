@@ -27,6 +27,9 @@ fn iced_graphics_patch_is_applied() {
     // The text laid out as it comes into view.
     assert!(editor.contains("buffer.set_size(font_system.raw(), None, Some(0.0));"));
     assert!(editor.contains("fn jump_scroll"));
+    // The ligatures of one family turned off.
+    let text = read("vendor/iced_graphics/src/text.rs");
+    assert!(text.contains("pub fn set_no_ligatures"));
 }
 
 #[test]

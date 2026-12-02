@@ -38,6 +38,20 @@ pub(crate) fn choice_label(id: &str) -> String {
 }
 
 impl ArdoiseApp {
+    /// Whether saving formats the file in front: the setting of its language
+    /// when it has one, else the general one.
+    pub(super) fn format_on_save_here(&self) -> bool {
+        let language = self
+            .editor
+            .language
+            .as_deref()
+            .and_then(catalog::language_of)
+            .map(|l| l.id);
+        language
+            .and_then(|id| self.config.format_on_save_languages.get(id).copied())
+            .unwrap_or(self.config.format_on_save)
+    }
+
     fn format_style(&self) -> Style {
         let (spaces, width) = self.indent();
         Style {

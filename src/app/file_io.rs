@@ -23,15 +23,23 @@ pub(super) fn read_bytes(path: &Path) -> Result<Vec<u8>, String> {
     if !meta.is_file() {
         return Err(t!("status.err_not_a_file").to_string());
     }
-    if meta.len() > MAX_OPEN_BYTES {
-        return Err(t!("status.err_too_large", mb = MAX_OPEN_BYTES / (1024 * 1024)).to_string());
+    if meta.len() > max_open_bytes() {
+        return Err(t!(
+            "status.err_too_large",
+            mb = max_open_bytes() / (1024 * 1024)
+        )
+        .to_string());
     }
     let mut bytes = Vec::with_capacity(meta.len() as usize);
     std::fs::File::open(path)
-        .and_then(|f| f.take(MAX_OPEN_BYTES + 1).read_to_end(&mut bytes))
+        .and_then(|f| f.take(max_open_bytes() + 1).read_to_end(&mut bytes))
         .map_err(read_error)?;
-    if bytes.len() as u64 > MAX_OPEN_BYTES {
-        return Err(t!("status.err_too_large", mb = MAX_OPEN_BYTES / (1024 * 1024)).to_string());
+    if bytes.len() as u64 > max_open_bytes() {
+        return Err(t!(
+            "status.err_too_large",
+            mb = max_open_bytes() / (1024 * 1024)
+        )
+        .to_string());
     }
     if is_binary(&bytes) {
         return Err(t!("status.err_binary").to_string());
@@ -180,7 +188,7 @@ pub(super) async fn read_file(path: PathBuf, missing_ok: bool) -> Result<Loaded,
         // Taken first: a change during the read then shows up as newer.
         let stamp = DiskStamp::of(&path);
         // Too large to open whole: the first part, to read.
-        if std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() > MAX_OPEN_BYTES) {
+        if std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() > max_open_bytes()) {
             let (text, _, _) = read_window(&path, 0, LARGE_WINDOW)?;
             return Ok(Loaded {
                 path,
