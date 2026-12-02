@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.18.1] - 2026-12-02
+
+### Fixed
+- Preferences › Formatting: the card of the open file folds in two in a narrow window instead of squeezing its text.
+- Preferences: the list of pages scrolls when the window is too short to show them all.
+
 ## [2.18.0] - 2026-12-02
 
 ### Added

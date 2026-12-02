@@ -1,5 +1,11 @@
 # Journal des modifications
 
+## [2.18.1] - 2026-12-02
+
+### Corrigé
+- Préférences › Formatage : la carte du fichier ouvert se replie sur deux lignes dans une fenêtre étroite au lieu d’écraser son texte.
+- Préférences : la liste des pages défile quand la fenêtre est trop basse pour toutes les montrer.
+
 ## [2.18.0] - 2026-12-02
 
 ### Ajouté
