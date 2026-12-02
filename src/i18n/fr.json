@@ -1379,5 +1379,12 @@
   "servers.program_hint": "Introuvable : donnez son chemin",
   "servers.arguments": "Arguments",
   "servers.arguments_help": "Ce qui est ajouté à la ligne de commande du serveur, tapé sur une ligne (mettez des guillemets autour de ce qui a des espaces).",
-  "servers.update": "Mettre à jour"
+  "servers.update": "Mettre à jour",
+  "prefs.export": "Exporter…",
+  "prefs.import": "Importer…",
+  "prefs.exported": "Préférences écrites dans %{path}",
+  "prefs.export_failed": "Préférences non exportées : %{error}",
+  "prefs.imported": "%{n} réglages importés : Appliquer les garde",
+  "prefs.imported_none": "Rien ne diffère de vos réglages",
+  "prefs.import_failed": "Préférences non importées : %{error}"
 }

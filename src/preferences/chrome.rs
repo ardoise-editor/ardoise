@@ -40,9 +40,21 @@ pub fn footer(dark: bool, pending: usize) -> Element<'static, Message> {
         )
         .into()
     };
+    // Carry the preferences to a file, or bring them from one.
+    let carry = |label: String, message: Message| -> Element<'static, Message> {
+        iced::widget::button(text(label).size(12))
+            .padding([5, 10])
+            .on_press(message)
+            .style(theme::Outline { dark }.style())
+            .into()
+    };
     popin::footer(
         dark,
-        vec![said],
+        vec![
+            carry(t!("prefs.export").to_string(), Message::PrefsExport),
+            carry(t!("prefs.import").to_string(), Message::PrefsImport),
+            said,
+        ],
         vec![
             popin::action(
                 dark,

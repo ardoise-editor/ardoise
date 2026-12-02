@@ -49,6 +49,7 @@ mod pointer_area;
 mod popin;
 mod preferences;
 mod preview;
+mod project_file;
 mod projects;
 mod scratch;
 mod search;

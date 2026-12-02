@@ -591,6 +591,11 @@ pub enum Message {
     PrefsApply,
     /// The Preferences: what waits is given up.
     PrefsCancel,
+    /// The preferences to a file / from a file (they come into the draft).
+    PrefsExport,
+    PrefsImport,
+    PrefsExported(Result<PathBuf, String>),
+    PrefsImported(Result<String, String>),
     PrefsDragMove(iced::Point),
     PrefsDragEnd,
     SidebarResizeStart,
@@ -4405,6 +4410,72 @@ impl ArdoiseApp {
             Message::PrefsApply => self.apply_preferences(),
             Message::PrefsCancel => {
                 self.cancel_preferences();
+                Task::none()
+            }
+            Message::PrefsExport => {
+                // What is shown, waiting or not.
+                let text = crate::preferences::draft::export(&self.preferences.draft);
+                Task::perform(
+                    async move {
+                        let Some(handle) = rfd::AsyncFileDialog::new()
+                            .set_title(t!("prefs.export").to_string())
+                            .set_file_name("ardoise-preferences.json")
+                            .save_file()
+                            .await
+                        else {
+                            return Err(String::new());
+                        };
+                        let path = handle.path().to_path_buf();
+                        std::fs::write(&path, text)
+                            .map(|_| path.clone())
+                            .map_err(|e| format!("{}: {e}", path.display()))
+                    },
+                    Message::PrefsExported,
+                )
+            }
+            Message::PrefsExported(Ok(path)) => {
+                self.set_status(
+                    t!("prefs.exported", path = path.display().to_string()),
+                    false,
+                );
+                Task::none()
+            }
+            // The dialog was closed without a choice.
+            Message::PrefsExported(Err(e)) | Message::PrefsImported(Err(e)) if e.is_empty() => {
+                Task::none()
+            }
+            Message::PrefsExported(Err(e)) => {
+                self.set_status(t!("prefs.export_failed", error = e), true);
+                Task::none()
+            }
+            Message::PrefsImport => Task::perform(
+                async {
+                    let Some(handle) = rfd::AsyncFileDialog::new()
+                        .set_title(t!("prefs.import").to_string())
+                        .add_filter("JSON", &["json"])
+                        .pick_file()
+                        .await
+                    else {
+                        return Err(String::new());
+                    };
+                    let path = handle.path().to_path_buf();
+                    std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+                },
+                Message::PrefsImported,
+            ),
+            Message::PrefsImported(Ok(text)) => {
+                let mut draft = std::mem::take(&mut self.preferences.draft);
+                let done = crate::preferences::draft::import(&mut draft, &text);
+                self.preferences.draft = draft;
+                match done {
+                    Ok(0) => self.set_status(t!("prefs.imported_none"), false),
+                    Ok(n) => self.set_status(t!("prefs.imported", n = n), false),
+                    Err(e) => self.set_status(t!("prefs.import_failed", error = e), true),
+                }
+                Task::none()
+            }
+            Message::PrefsImported(Err(e)) => {
+                self.set_status(t!("prefs.import_failed", error = e), true);
                 Task::none()
             }
             Message::ToggleTheme => {

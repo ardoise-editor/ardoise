@@ -1379,5 +1379,12 @@
   "servers.program_hint": "Not found: give its path",
   "servers.arguments": "Arguments",
   "servers.arguments_help": "What is added to the command line of the server, typed in one line (use quotes around what has spaces).",
-  "servers.update": "Update"
+  "servers.update": "Update",
+  "prefs.export": "Export…",
+  "prefs.import": "Import…",
+  "prefs.exported": "Preferences written to %{path}",
+  "prefs.export_failed": "Preferences not exported: %{error}",
+  "prefs.imported": "%{n} settings brought in: Apply keeps them",
+  "prefs.imported_none": "Nothing differs from the settings you have",
+  "prefs.import_failed": "Preferences not imported: %{error}"
 }

@@ -199,6 +199,17 @@ pub fn choose(
             why: Why::ProjectChoice,
         };
     }
+    // What the project's own file says of the language.
+    if let Some(tool) = file
+        .and_then(crate::project_file::of)
+        .and_then(|p| p.formatters.get(language.id).cloned())
+        .and_then(|name| offered(language, &name))
+    {
+        return Choice::Use {
+            tool,
+            why: Why::ProjectFile(crate::project_file::FILE.to_string()),
+        };
+    }
     // A language with one tool of its own has nothing to settle.
     let several = language
         .tools
@@ -370,5 +381,43 @@ mod tests {
         assert!(!has_settings("prettier", dir.path()));
         std::fs::write(dir.path().join("package.json"), r#"{"prettier": {}}"#).unwrap();
         assert!(has_settings("prettier", dir.path()));
+    }
+
+    #[test]
+    fn the_project_file_names_the_formatter_after_the_users_own_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".ardoise")).unwrap();
+        std::fs::write(
+            dir.path().join(crate::project_file::FILE),
+            r#"{"formatters":{"javascript":"biome"}}"#,
+        )
+        .unwrap();
+        let file = dir.path().join("a.js");
+        let none: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+        assert_eq!(
+            choose(
+                js(),
+                Some(&file),
+                &map(&[("javascript", "prettier")]),
+                &none
+            ),
+            Choice::Use {
+                tool: "biome",
+                why: Why::ProjectFile(crate::project_file::FILE.to_string())
+            }
+        );
+        // What the user chose for this project comes first.
+        let mut mine = BTreeMap::new();
+        mine.insert(
+            dir.path().to_string_lossy().into_owned(),
+            map(&[("javascript", "prettier")]),
+        );
+        assert_eq!(
+            choose(js(), Some(&file), &map(&[]), &mine),
+            Choice::Use {
+                tool: "prettier",
+                why: Why::ProjectChoice
+            }
+        );
     }
 }

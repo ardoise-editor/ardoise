@@ -80,6 +80,10 @@ pub fn fields(page: PrefsPage) -> &'static [&'static str] {
             "completion_enabled",
             "completion_auto",
             "completion_options",
+            "servers_off",
+            "server_paths",
+            "server_args",
+            "server_options",
         ],
         // The page of the Git plugin, the one of the spelling plugin.
         PrefsPage::PluginSettings => &[
@@ -140,6 +144,70 @@ pub fn take(config: &mut Config, from: &Config, keys: &[&str]) {
     if let Ok(next) = serde_json::from_value(serde_json::Value::Object(now)) {
         *config = next;
     }
+}
+
+/// The fields that are preferences (what a person would carry to another
+/// machine): those of every page, but the language.
+fn portable() -> Vec<&'static str> {
+    let mut keys: Vec<&'static str> = PrefsPage::ALL
+        .iter()
+        .chain([&PrefsPage::PluginSettings])
+        .flat_map(|page| fields(*page).iter().copied())
+        .filter(|f| !LEFT_ALONE.contains(f))
+        .collect();
+    keys.sort_unstable();
+    keys.dedup();
+    keys
+}
+
+/// What a file of preferences says it is.
+const KIND: &str = "ardoise-preferences";
+
+/// The preferences as a file: only the settings of the pages (not the
+/// windows, the recent files or the language).
+pub fn export(config: &Config) -> String {
+    let all = value(config);
+    let mut out = serde_json::Map::new();
+    out.insert("kind".into(), serde_json::json!(KIND));
+    out.insert(
+        "version".into(),
+        serde_json::json!(env!("CARGO_PKG_VERSION")),
+    );
+    if let Some(all) = all.as_object() {
+        for key in portable() {
+            if let Some(v) = all.get(key) {
+                out.insert(key.to_string(), v.clone());
+            }
+        }
+    }
+    serde_json::to_string_pretty(&serde_json::Value::Object(out)).unwrap_or_default()
+}
+
+/// Puts the preferences of a file in the draft; says how many fields it
+/// changes. Anything else in the file is ignored; a file that is not one of
+/// preferences is refused.
+pub fn import(draft: &mut Config, text: &str) -> Result<usize, String> {
+    let read: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let object = read
+        .as_object()
+        .filter(|o| o.get("kind").and_then(|k| k.as_str()) == Some(KIND))
+        .ok_or_else(|| "not a file of preferences".to_string())?;
+    let before = draft.clone();
+    let mut merged = value(draft)
+        .as_object()
+        .cloned()
+        .ok_or_else(|| "settings".to_string())?;
+    let known = portable();
+    for (key, v) in object {
+        if known.contains(&key.as_str()) {
+            merged.insert(key.clone(), v.clone());
+        }
+    }
+    let next: Config =
+        serde_json::from_value(serde_json::Value::Object(merged)).map_err(|e| e.to_string())?;
+    *draft = next;
+    draft.sanitize();
+    Ok(changed(&before, draft).len())
 }
 
 /// The settings of a plugin's page back to the defaults, in the draft.
@@ -236,5 +304,53 @@ mod tests {
                 assert!(all.contains_key(*key), "{key} is not a setting");
             }
         }
+    }
+
+    #[test]
+    fn preferences_go_to_a_file_and_come_back_without_the_language_or_the_rest() {
+        let mut from = Config {
+            tab_width: 7,
+            font_size: 19.0,
+            locale: "fr".into(),
+            window_width: 1234.0,
+            ..Config::default()
+        };
+        from.servers_off.insert("gopls".into());
+        let file = export(&from);
+        assert!(file.contains("\"tab_width\": 7"));
+        assert!(!file.contains("locale") && !file.contains("window_width"));
+        let mut there = Config {
+            locale: "en".into(),
+            window_width: 800.0,
+            ..Config::default()
+        };
+        let n = import(&mut there, &file).unwrap();
+        assert_eq!(n, 3);
+        assert_eq!((there.tab_width, there.font_size), (7, 19.0));
+        assert!(there.servers_off.contains("gopls"));
+        assert_eq!(there.locale, "en");
+        assert_eq!(there.window_width, 800.0);
+    }
+
+    #[test]
+    fn a_file_that_is_not_preferences_is_refused_and_changes_nothing() {
+        let mut draft = Config::default();
+        assert!(import(&mut draft, "{\"tab_width\": 9}").is_err());
+        assert!(import(&mut draft, "nonsense").is_err());
+        assert!(import(
+            &mut draft,
+            "{\"kind\":\"ardoise-preferences\",\"tab_width\":\"x\"}"
+        )
+        .is_err());
+        assert!(changed(&Config::default(), &draft).is_empty());
+    }
+
+    #[test]
+    fn the_page_of_the_servers_resets_what_it_owns() {
+        let mut draft = Config::default();
+        draft.servers_off.insert("gopls".into());
+        draft.server_args.insert("clangd".into(), "-j=2".into());
+        reset(&mut draft, PrefsPage::Servers);
+        assert!(draft.servers_off.is_empty() && draft.server_args.is_empty());
     }
 }
