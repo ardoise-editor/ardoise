@@ -584,6 +584,9 @@ pub enum Message {
     /// A setting changed from a menu or from Search everywhere: it acts at
     /// once.
     SettingNow(PreferencesMessage),
+    /// A program for a language server, to choose in a dialog.
+    PickServerPath(String),
+    ServerPathPicked(String, Option<PathBuf>),
     /// The Preferences: what waits is applied (the window stays).
     PrefsApply,
     /// The Preferences: what waits is given up.
@@ -1387,6 +1390,7 @@ impl ArdoiseApp {
 impl ArdoiseApp {
     pub fn new(flags: Flags) -> (Self, Task<Message>) {
         set_max_open_mb(flags.config.max_open_mb);
+        crate::lsp::set_server_settings(crate::lsp_options::Settings::of(&flags.config));
         // The first window owns the session; others start empty and leave it
         // alone, so closing them can't overwrite it.
         let lock = crate::session::InstanceLock::acquire();
@@ -4383,6 +4387,21 @@ impl ArdoiseApp {
                 }
             }
             Message::SettingNow(msg) => self.setting_now(msg),
+            Message::PickServerPath(binary) => Task::perform(
+                async move {
+                    let picked = rfd::AsyncFileDialog::new()
+                        .set_title(t!("servers.program").to_string())
+                        .pick_file()
+                        .await
+                        .map(|h| h.path().to_path_buf());
+                    (binary, picked)
+                },
+                |(binary, picked)| Message::ServerPathPicked(binary, picked),
+            ),
+            Message::ServerPathPicked(binary, Some(path)) => self.prefs_update(
+                PreferencesMessage::ServerPath(binary, path.to_string_lossy().into_owned()),
+            ),
+            Message::ServerPathPicked(_, None) => Task::none(),
             Message::PrefsApply => self.apply_preferences(),
             Message::PrefsCancel => {
                 self.cancel_preferences();

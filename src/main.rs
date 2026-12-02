@@ -36,6 +36,7 @@ mod ipc;
 mod lint;
 mod lsp;
 mod lsp_install;
+mod lsp_options;
 mod menu_bar;
 mod menus;
 mod native_files;

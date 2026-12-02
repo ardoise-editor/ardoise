@@ -712,6 +712,15 @@ pub struct Config {
     pub format_on_save_languages: std::collections::BTreeMap<String, bool>,
     /// Formatting a selection formats only it (else the whole file).
     pub format_selection_only: bool,
+    /// The programs of the language servers not to use.
+    pub servers_off: std::collections::BTreeSet<String>,
+    /// A program of the user's for a language server, by program.
+    pub server_paths: std::collections::BTreeMap<String, String>,
+    /// More arguments for a language server, typed in one line.
+    pub server_args: std::collections::BTreeMap<String, String>,
+    /// What the user set for each server (the value as written), by program.
+    pub server_options:
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
     /// What the editor sets for the other formatters where a project has no
     /// settings of its own: by tool, then by setting (the value as written).
     pub formatter_options:
@@ -863,6 +872,10 @@ impl Default for Config {
             project_formatters: Default::default(),
             prettier: Default::default(),
             formatter_options: std::collections::BTreeMap::new(),
+            servers_off: std::collections::BTreeSet::new(),
+            server_paths: std::collections::BTreeMap::new(),
+            server_args: std::collections::BTreeMap::new(),
+            server_options: std::collections::BTreeMap::new(),
             ui_scale: 1.0,
             line_height: 1.7,
             ligatures: true,

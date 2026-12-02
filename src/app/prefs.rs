@@ -60,7 +60,16 @@ impl ArdoiseApp {
         if has("locale") {
             rust_i18n::set_locale(&self.config.locale);
         }
-        if has("completion_options") {
+        let servers = [
+            "servers_off",
+            "server_paths",
+            "server_args",
+            "server_options",
+        ];
+        if servers.iter().any(|k| has(k)) {
+            crate::lsp::set_server_settings(crate::lsp_options::Settings::of(&self.config));
+        }
+        if has("completion_options") || servers.iter().any(|k| has(k)) {
             crate::lsp::set_completion_options(&self.config.completion_options);
             self.completion_servers_restarted();
             tasks.push(Task::future(crate::lsp::restart_servers()).discard());
@@ -428,5 +437,40 @@ mod tests {
         assert_eq!(max_open_bytes(), 8 * 1024 * 1024);
         set_max_open_mb(Config::default().max_open_mb);
         assert_eq!(max_open_bytes(), 64 * 1024 * 1024);
+    }
+
+    #[test]
+    fn what_is_set_for_a_server_waits_then_reaches_the_servers() {
+        let mut app = open();
+        change(
+            &mut app,
+            PreferencesMessage::ServerEnabled("gopls".into(), false),
+        );
+        change(
+            &mut app,
+            PreferencesMessage::ServerOption("gopls".into(), "staticcheck".into(), "true".into()),
+        );
+        change(
+            &mut app,
+            PreferencesMessage::ServerArgs("clangd".into(), "--log=error".into()),
+        );
+        assert!(app.config.servers_off.is_empty());
+        assert_eq!(app.preferences.pending().len(), 3);
+        let _ = app.update(Message::PrefsApply);
+        assert!(app.config.servers_off.contains("gopls"));
+        assert_eq!(app.config.server_options["gopls"]["staticcheck"], "true");
+        // The default is not kept; empty arguments are not either.
+        change(
+            &mut app,
+            PreferencesMessage::ServerOption("gopls".into(), "staticcheck".into(), "false".into()),
+        );
+        change(
+            &mut app,
+            PreferencesMessage::ServerArgs("clangd".into(), "  ".into()),
+        );
+        assert!(!app.preferences.draft.server_options.contains_key("gopls"));
+        assert!(app.preferences.draft.server_args.is_empty());
+        // Put back as it was.
+        crate::lsp::set_server_settings(Default::default());
     }
 }

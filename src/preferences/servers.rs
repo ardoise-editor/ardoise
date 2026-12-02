@@ -9,26 +9,31 @@ use super::{groups, setting_row, PreferencesMessage, ServerStatus, ServersTab};
 use crate::app::Message;
 use crate::config::Config;
 use crate::lsp_install::{Installer, ServerInfo, SERVERS};
+use crate::lsp_options;
 use crate::theme;
 
-/// The languages whose server has settings, with the name they go by.
-const WITH_SETTINGS: [(&str, &str); 3] = [
-    ("typescript", "TypeScript / JavaScript"),
-    ("rust", "Rust"),
-    ("python", "Python"),
-];
-
-/// The languages with settings whose server is installed.
-fn configurable(status: &ServerStatus) -> Vec<(&'static str, &'static str)> {
-    WITH_SETTINGS
-        .into_iter()
-        .filter(|(language, _)| status.languages.contains(language))
+/// The servers installed: each has settings (whether it is used, its
+/// program, its arguments, and what it understands).
+fn configurable(status: &ServerStatus) -> Vec<&'static ServerInfo> {
+    SERVERS
+        .iter()
+        .filter(|info| status.ready.contains(info.binary))
         .collect()
 }
 
 /// Whether the second tab is there.
 pub(super) fn has_settings_tab(status: &ServerStatus) -> bool {
     !configurable(status).is_empty()
+}
+
+/// The family a server's completion settings are filed under.
+fn family_of(binary: &str) -> Option<&'static str> {
+    match binary {
+        "rust-analyzer" => Some("rust"),
+        "typescript-language-server" => Some("typescript"),
+        "pyright-langserver" => Some("python"),
+        _ => None,
+    }
 }
 
 /// The page. `general` is what holds for every language (completion on or
@@ -246,35 +251,41 @@ fn table<'a>(dark: bool, status: &ServerStatus) -> Element<'a, Message> {
     .into()
 }
 
-/// The installed servers that have settings in a card, and in another the
-/// settings of the one chosen.
+/// The installed servers in a card, and in another the settings of the one
+/// chosen.
 fn settings_view<'a>(
     config: &Config,
     dark: bool,
     status: &ServerStatus,
     selected: &str,
 ) -> Element<'a, Message> {
-    let languages = configurable(status);
-    let chosen = languages
+    let servers = configurable(status);
+    let chosen = servers
         .iter()
-        .find(|(language, _)| *language == selected)
-        .or(languages.first())
+        .find(|info| info.binary == selected)
+        .or(servers.first())
         .copied();
-    let list = column(languages.iter().map(|(language, name)| {
-        let on = chosen.is_some_and(|(c, _)| c == *language);
+    let list = column(servers.iter().map(|info| {
+        let on = chosen.is_some_and(|c| c.binary == info.binary);
+        let off = config.servers_off.contains(info.binary);
+        let (tone, word) = if off {
+            (theme::Tone::Quiet, t!("formatting.state_off").to_string())
+        } else {
+            (theme::Tone::Good, t!("formatting.installed").to_string())
+        };
         let line = row![
-            text(*name).size(13),
+            text(info.label).size(13),
             iced::widget::Space::new().width(Length::Fill),
-            container(text(t!("formatting.installed").to_string()).size(11.5))
+            container(text(word).size(11.5))
                 .padding([3, 10])
-                .style(theme::pill(dark, theme::Tone::Good)),
+                .style(theme::pill(dark, tone)),
         ]
         .align_y(Alignment::Center);
         button(line)
             .padding([7, 10])
             .width(Length::Fill)
             .on_press(Message::Preferences(PreferencesMessage::ServerSelected(
-                language.to_string(),
+                info.binary.to_string(),
             )))
             .style((theme::SidebarRow { dark, selected: on }).style())
             .into()
@@ -294,42 +305,7 @@ fn settings_view<'a>(
     .width(240)
     .style(theme::plugin_card(dark));
     let detail: Element<Message> = match chosen {
-        Some((language, name)) => {
-            let rows: Vec<Element<Message>> = groups::server_options()
-                .into_iter()
-                .filter(|(key, _)| key.split_once('.').is_some_and(|(l, _)| l == language))
-                .map(|(key, label)| {
-                    let on = config.completion_options.get(key).copied().unwrap_or(true);
-                    setting_row(
-                        label,
-                        super::switch(
-                            dark,
-                            on,
-                            Message::Preferences(PreferencesMessage::CompletionOption(
-                                key.to_string(),
-                                !on,
-                            )),
-                        ),
-                    )
-                })
-                .collect();
-            column![
-                row![
-                    text(name).size(15).font(theme::UI_BOLD),
-                    super::help::button_for(
-                        dark,
-                        name.to_string(),
-                        t!("servers.settings_note", language = name).to_string(),
-                        None,
-                    ),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
-                super::card_of_rows(dark, rows),
-            ]
-            .spacing(12)
-            .into()
-        }
+        Some(info) => server_detail(config, dark, status, info),
         None => text(t!("servers.none_to_set").to_string())
             .size(12.5)
             .color(theme::muted_strong(dark))
@@ -345,30 +321,189 @@ fn settings_view<'a>(
         .into()
 }
 
+/// What can be set for a server: is it used, its program, its arguments,
+/// what it proposes and understands.
+fn server_detail<'a>(
+    config: &Config,
+    dark: bool,
+    status: &ServerStatus,
+    info: &'static ServerInfo,
+) -> Element<'a, Message> {
+    let binary = info.binary;
+    let used = !config.servers_off.contains(binary);
+    let field =
+        |value: String, placeholder: String, make: fn(String, String) -> PreferencesMessage| {
+            let name = binary.to_string();
+            iced::widget::text_input(&placeholder, &value)
+                .on_input(move |typed| Message::Preferences(make(name.clone(), typed)))
+                .padding([6, 10])
+                .size(13)
+                .width(300)
+                .style(theme::Field::new(dark).style())
+        };
+    let program = {
+        let given = config.server_paths.get(binary).cloned().unwrap_or_default();
+        let found = crate::lsp::find_executable(binary)
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| t!("servers.program_hint").to_string());
+        row![
+            field(given, found, PreferencesMessage::ServerPath),
+            theme::in_popin(|| button(with_picto(
+                "folder-open",
+                t!("prefs.scratch_browse").to_string()
+            ))
+            .padding([6, 12])
+            .on_press(Message::PickServerPath(binary.to_string()))
+            .style(theme::Outline { dark }.style())),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+    };
+    let arguments = field(
+        config.server_args.get(binary).cloned().unwrap_or_default(),
+        "--log=error".to_string(),
+        PreferencesMessage::ServerArgs,
+    );
+    let labelled =
+        |label: String, help: String, control: Element<'a, Message>| -> Element<'a, Message> {
+            row![
+                container(
+                    row![
+                        text(label.clone()).size(13),
+                        super::help::button_for(dark, label, help, None),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center)
+                )
+                .width(Length::Fill),
+                control,
+            ]
+            .spacing(16)
+            .padding([12, 16])
+            .align_y(Alignment::Center)
+            .into()
+        };
+    let mut rows: Vec<Element<Message>> = vec![
+        labelled(
+            t!("servers.used").to_string(),
+            t!("servers.used_help").to_string(),
+            super::switch(
+                dark,
+                used,
+                Message::Preferences(PreferencesMessage::ServerEnabled(binary.to_string(), !used)),
+            ),
+        ),
+        labelled(
+            t!("servers.program").to_string(),
+            t!("servers.program_help").to_string(),
+            program.into(),
+        ),
+        labelled(
+            t!("servers.arguments").to_string(),
+            t!("servers.arguments_help").to_string(),
+            arguments.into(),
+        ),
+    ];
+    // What it proposes (the switches of the completion).
+    if let Some(family) = family_of(binary) {
+        for (key, label) in groups::server_options() {
+            if key.split_once('.').is_some_and(|(l, _)| l == family) {
+                let on = config.completion_options.get(key).copied().unwrap_or(true);
+                rows.push(setting_row(
+                    label,
+                    super::switch(
+                        dark,
+                        on,
+                        Message::Preferences(PreferencesMessage::CompletionOption(
+                            key.to_string(),
+                            !on,
+                        )),
+                    ),
+                ));
+            }
+        }
+    }
+    // What it understands.
+    let chosen = config
+        .server_options
+        .get(binary)
+        .cloned()
+        .unwrap_or_default();
+    for opt in lsp_options::of(binary) {
+        let value = lsp_options::value(opt, &chosen).to_string();
+        let id = opt.id;
+        rows.push(super::formatting::choice_row(
+            dark,
+            (opt.label)(),
+            (opt.help)(),
+            opt.kind,
+            opt.default,
+            value,
+            move |picked| {
+                Message::Preferences(PreferencesMessage::ServerOption(
+                    binary.to_string(),
+                    id.to_string(),
+                    picked,
+                ))
+            },
+        ));
+    }
+    let mut head = row![
+        text(info.label).size(15).font(theme::UI_BOLD),
+        super::help::button_for(
+            dark,
+            info.label.to_string(),
+            t!("servers.settings_note", language = info.label).to_string(),
+            None,
+        ),
+        iced::widget::Space::new().width(Length::Fill),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    // What the editor installed can be brought up to date.
+    if status.removable.contains(binary) {
+        head = head.push(theme::in_popin(|| {
+            button(with_picto("refresh-cw", t!("servers.update").to_string()))
+                .padding([6, 12])
+                .on_press(Message::InstallServer(binary))
+                .style(theme::Tonal { dark }.style())
+        }));
+    }
+    column![head, super::card_of_rows(dark, rows)]
+        .spacing(12)
+        .into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn the_settings_tab_is_there_only_with_a_server_that_has_settings() {
+    fn the_settings_tab_is_there_once_a_server_is_installed() {
         let mut status = ServerStatus::default();
         assert!(!has_settings_tab(&status));
-        // A server with no setting of its own does not bring the tab.
         status.ready.insert("gopls");
-        assert!(!has_settings_tab(&status));
-        status.languages.insert("rust");
         assert!(has_settings_tab(&status));
-        assert_eq!(configurable(&status), [("rust", "Rust")]);
+        status.ready.insert("rust-analyzer");
+        let names: Vec<&str> = configurable(&status).iter().map(|i| i.binary).collect();
+        assert_eq!(names, ["rust-analyzer", "gopls"]);
         // Both tabs draw, the second falling back to the first when needed.
         let config = Config::default();
         for tab in [ServersTab::Servers, ServersTab::Settings] {
-            let _ = page(&config, true, &status, tab, "rust", text("general").into());
+            let _ = page(
+                &config,
+                true,
+                &status,
+                tab,
+                "rust-analyzer",
+                text("general").into(),
+            );
             let _ = page(
                 &config,
                 true,
                 &ServerStatus::default(),
                 tab,
-                "rust",
+                "rust-analyzer",
                 text("general").into(),
             );
         }

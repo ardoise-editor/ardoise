@@ -113,6 +113,12 @@ pub enum PreferencesMessage {
     ServersTab(ServersTab),
     /// The language whose server settings show.
     ServerSelected(String),
+    /// A language server used or not (its program), and the program the user
+    /// gave, the arguments, a setting.
+    ServerEnabled(String, bool),
+    ServerPath(String, String),
+    ServerArgs(String, String),
+    ServerOption(String, String, String),
     /// A setting of a formatter: its tool, its name, its value.
     FormatOption(String, String, String),
     HideIgnoredToggled(bool),
@@ -328,7 +334,7 @@ impl PreferencesState {
             format_tab: FormatTab::default(),
             format_selected: "prettier".to_string(),
             servers_tab: ServersTab::default(),
-            server_selected: "rust".to_string(),
+            server_selected: "rust-analyzer".to_string(),
             plugin_page: None,
             scratch_draft: config.scratch_dir.clone(),
             exclude_draft: config.projects_exclude.join(", "),
@@ -566,6 +572,41 @@ impl PreferencesState {
             PreferencesMessage::ServerSelected(language) => {
                 self.server_selected = language;
                 return false;
+            }
+            PreferencesMessage::ServerEnabled(binary, on) => {
+                if on {
+                    config.servers_off.remove(&binary);
+                } else {
+                    config.servers_off.insert(binary);
+                }
+            }
+            PreferencesMessage::ServerPath(binary, path) => {
+                if path.trim().is_empty() {
+                    config.server_paths.remove(&binary);
+                } else {
+                    config.server_paths.insert(binary, path);
+                }
+            }
+            PreferencesMessage::ServerArgs(binary, args) => {
+                if args.trim().is_empty() {
+                    config.server_args.remove(&binary);
+                } else {
+                    config.server_args.insert(binary, args);
+                }
+            }
+            PreferencesMessage::ServerOption(binary, id, value) => {
+                let default = crate::lsp_options::of(&binary)
+                    .find(|opt| opt.id == id)
+                    .map(|opt| opt.default);
+                let chosen = config.server_options.entry(binary.clone()).or_default();
+                if default == Some(value.as_str()) {
+                    chosen.remove(&id);
+                } else {
+                    chosen.insert(id, value);
+                }
+                if chosen.is_empty() {
+                    config.server_options.remove(&binary);
+                }
             }
             PreferencesMessage::FormatOption(tool, id, value) => {
                 let default = crate::formatter::options::of(&tool)

@@ -615,29 +615,49 @@ fn option_row<'a>(
         .cloned()
         .unwrap_or_default();
     let value = options::value(opt, &chosen).to_string();
-    let label = (opt.label)();
-    let default = match opt.kind {
+    let id = opt.id;
+    choice_row(
+        dark,
+        (opt.label)(),
+        (opt.help)(),
+        opt.kind,
+        opt.default,
+        value,
+        move |picked| {
+            Message::Preferences(PreferencesMessage::FormatOption(
+                tool.to_string(),
+                id.to_string(),
+                picked,
+            ))
+        },
+    )
+}
+
+/// A setting that is a switch or a choice: its name with its “?” (which says
+/// its default), then the control. `set` makes the message for a value.
+pub(super) fn choice_row<'a>(
+    dark: bool,
+    label: String,
+    help: String,
+    kind: options::Kind,
+    default: &str,
+    value: String,
+    set: impl Fn(String) -> Message + 'a,
+) -> Element<'a, Message> {
+    let said = match kind {
         options::Kind::Bool => {
-            if opt.default == "true" {
+            if default == "true" {
                 t!("help.on").to_string()
             } else {
                 t!("help.off").to_string()
             }
         }
-        options::Kind::Choice(_) => opt.default.to_string(),
+        options::Kind::Choice(_) => default.to_string(),
     };
-    let control: Element<Message> = match opt.kind {
+    let control: Element<Message> = match kind {
         options::Kind::Bool => {
             let on = value == "true";
-            switch(
-                dark,
-                on,
-                Message::Preferences(PreferencesMessage::FormatOption(
-                    tool.to_string(),
-                    opt.id.to_string(),
-                    (!on).to_string(),
-                )),
-            )
+            switch(dark, on, set((!on).to_string()))
         }
         options::Kind::Choice(all) => {
             let mut values: Vec<&str> = all.to_vec();
@@ -652,21 +672,14 @@ fn option_row<'a>(
                     label: v.to_string(),
                 })
                 .collect();
-            let id = opt.id;
-            list(dark, entries, &value, 220.0, move |picked| {
-                Message::Preferences(PreferencesMessage::FormatOption(
-                    tool.to_string(),
-                    id.to_string(),
-                    picked,
-                ))
-            })
+            list(dark, entries, &value, 220.0, set)
         }
     };
     row![
         container(
             row![
                 text(label.clone()).size(13),
-                super::help::button_for(dark, label, (opt.help)(), Some(default)),
+                super::help::button_for(dark, label, help, Some(said)),
             ]
             .spacing(8)
             .align_y(Alignment::Center)
