@@ -2444,6 +2444,23 @@ mod look_tests {
                     .found
                     .insert("prettier", crate::formatter::install::Place::Editor);
                 app.servers.formatting.removable.insert("prettier");
+                for tool in [
+                    "black",
+                    "ruff",
+                    "biome",
+                    "clang-format",
+                    "stylua",
+                    "taplo",
+                    "shfmt",
+                ] {
+                    app.servers
+                        .formatting
+                        .found
+                        .insert(tool, crate::formatter::install::Place::Machine);
+                }
+                if let Ok(tool) = std::env::var("FORMAT_TOOL") {
+                    app.preferences.format_selected = tool;
+                }
                 app.servers.formatting.current =
                     Some(crate::preferences::formatting::CurrentFile {
                         language: "rust",

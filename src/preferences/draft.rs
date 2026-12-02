@@ -58,7 +58,12 @@ pub fn fields(page: PrefsPage) -> &'static [&'static str] {
             "lint_markings",
             "lint_colors",
         ],
-        PrefsPage::Formatting => &["formatters", "project_formatters", "prettier"],
+        PrefsPage::Formatting => &[
+            "formatters",
+            "project_formatters",
+            "prettier",
+            "formatter_options",
+        ],
         PrefsPage::Servers => &[
             "completion_enabled",
             "completion_auto",

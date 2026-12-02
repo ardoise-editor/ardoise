@@ -101,6 +101,8 @@ pub enum PreferencesMessage {
     FormatTab(FormatTab),
     /// The formatter whose settings show.
     FormatSelected(String),
+    /// A setting of a formatter: its tool, its name, its value.
+    FormatOption(String, String, String),
     HideIgnoredToggled(bool),
     SpellLanguageSet(String),
     /// An abbreviation of an action removed: the action, the abbreviation.
@@ -514,6 +516,21 @@ impl PreferencesState {
             PreferencesMessage::FormatSelected(tool) => {
                 self.format_selected = tool;
                 return false;
+            }
+            PreferencesMessage::FormatOption(tool, id, value) => {
+                let default = crate::formatter::options::of(&tool)
+                    .find(|opt| opt.id == id)
+                    .map(|opt| opt.default);
+                let chosen = config.formatter_options.entry(tool.clone()).or_default();
+                // What is the default is not kept: the program's own is used.
+                if default == Some(value.as_str()) {
+                    chosen.remove(&id);
+                } else {
+                    chosen.insert(id, value);
+                }
+                if chosen.is_empty() {
+                    config.formatter_options.remove(&tool);
+                }
             }
             PreferencesMessage::ThemeSet(dark) => config.dark_mode = dark,
             PreferencesMessage::HideIgnoredToggled(on) => config.projects_hide_ignored = on,
@@ -1924,6 +1941,34 @@ mod tests {
             labels("").len(),
             settings_of(&state, &config, &plugins).len()
         );
+    }
+
+    #[test]
+    fn a_setting_of_a_formatter_is_kept_unless_it_is_the_default() {
+        let mut config = Config::default();
+        let mut state = PreferencesState::from_config(&config);
+        let set = |state: &mut PreferencesState, config: &mut Config, value: &str| {
+            state.update(
+                PreferencesMessage::FormatOption(
+                    "rustfmt".into(),
+                    "max_width".into(),
+                    value.into(),
+                ),
+                config,
+            )
+        };
+        assert!(set(&mut state, &mut config, "120"));
+        assert_eq!(config.formatter_options["rustfmt"]["max_width"], "120");
+        // Back to the default: nothing is kept, not even the tool.
+        assert!(set(&mut state, &mut config, "100"));
+        assert!(config.formatter_options.is_empty());
+        // Reset of the page empties them all.
+        set(&mut state, &mut config, "90");
+        state.update(
+            PreferencesMessage::ResetPage(PrefsPage::Formatting),
+            &mut config,
+        );
+        assert!(config.formatter_options.is_empty());
     }
 
     #[test]

@@ -68,6 +68,12 @@ fn config_files(tool: &str) -> &'static [&'static str] {
             ".dprint.jsonc",
         ],
         "ruff" => &["ruff.toml", ".ruff.toml"],
+        "rustfmt" => &["rustfmt.toml", ".rustfmt.toml"],
+        "clang-format" => &[".clang-format", "_clang-format"],
+        "stylua" => &["stylua.toml", ".stylua.toml"],
+        "taplo" => &["taplo.toml", ".taplo.toml"],
+        // Reads the indentation of the project's `.editorconfig`.
+        "shfmt" => &[".editorconfig"],
         _ => &[],
     }
 }

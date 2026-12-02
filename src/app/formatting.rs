@@ -44,6 +44,7 @@ impl ArdoiseApp {
             prettier: self.config.prettier,
             spaces,
             width,
+            options: self.config.formatter_options.clone(),
         }
     }
 

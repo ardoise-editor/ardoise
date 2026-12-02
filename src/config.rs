@@ -686,6 +686,10 @@ pub struct Config {
     pub project_formatters:
         std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
     pub prettier: PrettierStyle,
+    /// What the editor sets for the other formatters where a project has no
+    /// settings of its own: by tool, then by setting (the value as written).
+    pub formatter_options:
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
     /// How `pull` and `merge` were made (`rebase`, `no-fast-forward`…) and
     /// the minutes between two fetches, before Git became the Git plugin:
     /// carried over to its settings, no longer used.
@@ -832,6 +836,7 @@ impl Default for Config {
             formatters: Default::default(),
             project_formatters: Default::default(),
             prettier: Default::default(),
+            formatter_options: std::collections::BTreeMap::new(),
             git_pull_mode: "merge".into(),
             git_merge_mode: "default".into(),
             git_auto_fetch_minutes: 5,

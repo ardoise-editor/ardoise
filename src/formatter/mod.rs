@@ -7,6 +7,7 @@ use std::process::Stdio;
 pub mod catalog;
 pub mod choose;
 pub mod install;
+pub mod options;
 
 use choose::{Choice, Why};
 
@@ -19,6 +20,8 @@ pub struct Style {
     /// The indentation of the file in front (`.editorconfig` followed).
     pub spaces: bool,
     pub width: usize,
+    /// What the editor sets for the other formatters, by tool.
+    pub options: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
 }
 
 /// What formatting a file takes.
@@ -103,7 +106,12 @@ pub fn can_format(extension: &str) -> bool {
 pub fn arguments(tool: &str, name: &str, dir: Option<&Path>, style: &Style) -> Vec<String> {
     let own = |args: &[&str]| args.iter().map(|a| a.to_string()).collect::<Vec<_>>();
     let unset = !dir.is_some_and(|dir| choose::has_settings(tool, dir));
-    match tool {
+    let extra = if unset {
+        extra_of(tool, style)
+    } else {
+        options::Extra::default()
+    };
+    let mut args = match tool {
         "prettier" => {
             let mut args = own(&["--stdin-filepath", name]);
             if unset {
@@ -147,7 +155,25 @@ pub fn arguments(tool: &str, name: &str, dir: Option<&Path>, style: &Style) -> V
         "stylua" => own(&["-"]),
         "ktlint" => own(&["--format", "--stdin", "--log-level=error"]),
         _ => Vec::new(),
+    };
+    // The edition the user chose replaces the one of the project's manifest.
+    if tool == "rustfmt" && extra.args.iter().any(|a| a == "--edition") {
+        args.clear();
     }
+    args.extend(extra.args);
+    args
+}
+
+fn extra_of(tool: &str, style: &Style) -> options::Extra {
+    options::extra(tool, &style.options.get(tool).cloned().unwrap_or_default())
+}
+
+/// The environment a tool is run with: what some of its settings are told by.
+pub fn environment(tool: &str, dir: Option<&Path>, style: &Style) -> Vec<(String, String)> {
+    if dir.is_some_and(|dir| choose::has_settings(tool, dir)) {
+        return Vec::new();
+    }
+    extra_of(tool, style).env
 }
 
 /// Longest a formatter may run before it is killed.
@@ -156,11 +182,13 @@ const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 fn spawn(
     program: &Path,
     args: &[String],
+    env: &[(String, String)],
     dir: Option<&Path>,
 ) -> std::io::Result<tokio::process::Child> {
     let mut command = tokio::process::Command::new(program);
     command
         .args(args)
+        .envs(env.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -204,7 +232,9 @@ pub async fn run(
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| format!("file.{extension}"));
     let args = arguments(tool, &name, trusted, &style);
-    let mut child = spawn(&program, &args, dir.as_deref()).map_err(|e| format!("{label}: {e}"))?;
+    let env = environment(tool, trusted, &style);
+    let mut child =
+        spawn(&program, &args, &env, dir.as_deref()).map_err(|e| format!("{label}: {e}"))?;
 
     // Feed stdin from its own task: writing it all before reading stdout
     // deadlocks once the formatter's output pipe fills up.
@@ -325,6 +355,7 @@ mod tests {
             prettier: PrettierStyle::default(),
             spaces: true,
             width: 4,
+            options: Default::default(),
         }
     }
 

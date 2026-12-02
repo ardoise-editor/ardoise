@@ -15,6 +15,7 @@ use crate::config::{Config, TrailingCommas};
 use crate::formatter::catalog::{self, Language};
 use crate::formatter::choose::Choice;
 use crate::formatter::install::Place;
+use crate::formatter::options;
 use crate::lsp_install::Installer;
 use crate::theme;
 
@@ -534,6 +535,84 @@ fn prettier_rows<'a>(config: &Config, dark: bool) -> Vec<Element<'a, Message>> {
     ]
 }
 
+/// A setting of a formatter: its name with its “?”, then a switch or a list.
+fn option_row<'a>(
+    dark: bool,
+    tool: &'static str,
+    opt: &'static options::Opt,
+    config: &Config,
+) -> Element<'a, Message> {
+    let chosen = config
+        .formatter_options
+        .get(tool)
+        .cloned()
+        .unwrap_or_default();
+    let value = options::value(opt, &chosen).to_string();
+    let label = (opt.label)();
+    let default = match opt.kind {
+        options::Kind::Bool => {
+            if opt.default == "true" {
+                t!("help.on").to_string()
+            } else {
+                t!("help.off").to_string()
+            }
+        }
+        options::Kind::Choice(_) => opt.default.to_string(),
+    };
+    let control: Element<Message> = match opt.kind {
+        options::Kind::Bool => {
+            let on = value == "true";
+            switch(
+                dark,
+                on,
+                Message::Preferences(PreferencesMessage::FormatOption(
+                    tool.to_string(),
+                    opt.id.to_string(),
+                    (!on).to_string(),
+                )),
+            )
+        }
+        options::Kind::Choice(all) => {
+            let mut values: Vec<&str> = all.to_vec();
+            // A value written by hand in the settings stays in the list.
+            if !values.contains(&value.as_str()) {
+                values.push(value.as_str());
+            }
+            let entries: Vec<Entry> = values
+                .into_iter()
+                .map(|v| Entry {
+                    id: v.to_string(),
+                    label: v.to_string(),
+                })
+                .collect();
+            let id = opt.id;
+            list(dark, entries, &value, 220.0, move |picked| {
+                Message::Preferences(PreferencesMessage::FormatOption(
+                    tool.to_string(),
+                    id.to_string(),
+                    picked,
+                ))
+            })
+        }
+    };
+    row![
+        container(
+            row![
+                text(label.clone()).size(13),
+                super::help::button_for(dark, label, (opt.help)(), Some(default)),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+        )
+        .width(Length::Fill),
+        control,
+    ]
+    .spacing(16)
+    .padding([12, 16])
+    .align_y(Alignment::Center)
+    .into()
+}
+
 /// The formatters that have settings of the editor's own, and are there.
 fn configurable(status: &FormattingStatus) -> Vec<&'static catalog::Tool> {
     catalog::TOOLS
@@ -591,18 +670,20 @@ fn settings_view<'a>(
     .style(theme::plugin_card(dark));
     let detail: Element<Message> = match chosen {
         Some(tool) => {
-            let rows = match tool.id {
-                "prettier" => prettier_rows(config, dark),
-                _ => Vec::new(),
+            let mut rows = if tool.id == "prettier" {
+                prettier_rows(config, dark)
+            } else {
+                Vec::new()
+            };
+            rows.extend(options::of(tool.id).map(|opt| option_row(dark, tool.id, opt, config)));
+            let note = if tool.id == "prettier" {
+                t!("formatting.prettier_note").to_string()
+            } else {
+                t!("formatting.settings_note", tool = tool.label).to_string()
             };
             let mut body = column![row![
                 text(tool.label).size(15).font(theme::UI_BOLD),
-                super::help::button_for(
-                    dark,
-                    tool.label.to_string(),
-                    t!("formatting.prettier_note").to_string(),
-                    None,
-                ),
+                super::help::button_for(dark, tool.label.to_string(), note, None,),
             ]
             .spacing(8)
             .align_y(Alignment::Center)]
@@ -630,7 +711,7 @@ fn settings_view<'a>(
 /// have none. The others read the configuration of the project (a
 /// `rustfmt.toml`, a `[tool.black]`, an `.editorconfig`…).
 fn has_settings(tool: &str) -> bool {
-    tool == "prettier"
+    tool == "prettier" || options::has(tool)
 }
 
 /// Whether there is a formatter installed that has settings to show.
@@ -696,10 +777,15 @@ mod tests {
     fn the_settings_tab_is_there_only_with_a_formatter_that_has_settings() {
         let mut status = FormattingStatus::default();
         assert!(!has_settings_tab(&status));
+        // dprint and ktlint read the configuration of the project only.
+        status.found.insert("dprint", Place::Machine);
+        status.found.insert("ktlint", Place::Machine);
+        assert!(!has_settings_tab(&status));
         status.found.insert("rustfmt", Place::Machine);
-        assert!(!has_settings_tab(&status), "rustfmt follows the project");
+        assert!(has_settings_tab(&status));
         status.found.insert("prettier", Place::Editor);
         assert!(has_settings_tab(&status));
+        assert_eq!(configurable(&status).len(), 2);
         // Both tabs draw, and the settings one falls back when nothing is there.
         let config = Config::default();
         for tab in [FormatTab::Tools, FormatTab::Settings] {
