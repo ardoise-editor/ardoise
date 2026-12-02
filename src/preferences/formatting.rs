@@ -5,8 +5,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use iced::widget::{button, column, pick_list, row, text};
-use iced::{Alignment, Element};
+use iced::widget::{button, column, container, pick_list, row, text, tooltip};
+use iced::{Alignment, Element, Length};
 
 use super::{card_of_rows, setting_row, switch, PreferencesMessage};
 use crate::app::formatting::{choice_label, reason};
@@ -56,21 +56,11 @@ impl std::fmt::Display for Entry {
 /// The widths offered for Prettier's lines.
 const WIDTHS: [u16; 6] = [80, 90, 100, 120, 140, 160];
 
-/// A choice with whether it is there, as the lists show it.
-fn entry(language: &Language, id: &str, status: &FormattingStatus) -> Entry {
-    let there = match id {
-        catalog::NONE => None,
-        catalog::SERVER => Some(status.servers.contains(language.id)),
-        _ => Some(status.found.contains_key(id)),
-    };
+/// A choice, as the lists show it: its name (the state is in the pill).
+fn entry(_language: &Language, id: &str, _status: &FormattingStatus) -> Entry {
     let mut label = choice_label(id);
     if id == "dprint" {
         label = format!("{label} ({})", t!("formatting.needs_dprint_json"));
-    }
-    match there {
-        Some(true) => label = format!("{label}  ✓ {}", t!("formatting.installed")),
-        Some(false) => label = format!("{label}  · {}", t!("formatting.not_installed")),
-        None => {}
     }
     Entry {
         id: id.to_string(),
@@ -92,50 +82,111 @@ fn list<'a>(
     dark: bool,
     options: Vec<Entry>,
     selected: &str,
+    width: f32,
     chosen: impl Fn(String) -> Message + 'a,
 ) -> Element<'a, Message> {
     let selected = options.iter().find(|e| e.id == selected).cloned();
     pick_list(options, selected, move |e: Entry| chosen(e.id))
         .padding([5, 10])
-        .width(300)
+        .width(width)
         .text_size(12.5)
         .style(theme::Select { dark }.style())
         .menu_style(theme::Select { dark }.menu_style())
         .into()
 }
 
-/// What can be done about the chosen tool: install it, remove it, or how to
-/// get it.
-fn action<'a>(dark: bool, tool: &str, status: &FormattingStatus) -> Option<Element<'a, Message>> {
-    let info = catalog::tool(tool)?;
-    let p = theme::palette(dark);
-    let note =
-        |label: String| -> Element<'a, Message> { text(label).size(12).color(p.muted).into() };
-    let outline = |label: String, send: Message| -> Element<'a, Message> {
-        button(text(label).size(12))
-            .padding([6, 12])
-            .on_press(send)
-            .style((theme::Outline { dark }).style())
-            .into()
-    };
-    if status.installing.contains(info.id) {
-        return Some(note(t!("prefs.server_installing").to_string()));
-    }
-    match status.found.get(info.id) {
-        Some(_) if status.removable.contains(info.id) => Some(outline(
-            t!("prefs.server_uninstall").to_string(),
-            Message::UninstallFormatter(info.id),
-        )),
-        Some(Place::Project) => Some(note(t!("formatting.from_project").to_string())),
-        Some(_) => None,
-        None => Some(match info.installer {
-            Installer::Manual(hint) => note(hint.to_string()),
-            _ => outline(
-                t!("formatting.install_named", tool = info.label).to_string(),
-                Message::InstallFormatter(info.id),
+/// The state of a choice, as a pill.
+fn state<'a>(
+    dark: bool,
+    language: &Language,
+    tool: &str,
+    status: &FormattingStatus,
+) -> Element<'a, Message> {
+    let (tone, label) = match tool {
+        catalog::NONE => (theme::Tone::Quiet, t!("formatting.state_off").to_string()),
+        catalog::SERVER if status.servers.contains(language.id) => {
+            (theme::Tone::Good, t!("formatting.installed").to_string())
+        }
+        catalog::SERVER => (
+            theme::Tone::Warn,
+            t!("formatting.not_installed").to_string(),
+        ),
+        tool if status.installing.contains(tool) => (
+            theme::Tone::Quiet,
+            t!("prefs.server_installing").to_string(),
+        ),
+        tool => match (status.found.get(tool), catalog::tool(tool)) {
+            (Some(Place::Project), _) => (
+                theme::Tone::Good,
+                t!("formatting.state_project").to_string(),
             ),
-        }),
+            (Some(_), _) => (theme::Tone::Good, t!("formatting.installed").to_string()),
+            (None, Some(info)) if matches!(info.installer, Installer::Manual(_)) => (
+                theme::Tone::Accent,
+                t!("formatting.state_manual").to_string(),
+            ),
+            (None, _) => (
+                theme::Tone::Warn,
+                t!("formatting.not_installed").to_string(),
+            ),
+        },
+    };
+    container(text(label).size(11.5))
+        .padding([3, 10])
+        .style(theme::pill(dark, tone))
+        .into()
+}
+
+/// What can be done about the chosen tool: install it, remove it, or how to
+/// get it. Nothing to do: a dash.
+fn action<'a>(dark: bool, tool: &str, status: &FormattingStatus) -> Element<'a, Message> {
+    let nothing =
+        || -> Element<'a, Message> { text("—").size(13).color(theme::muted_strong(dark)).into() };
+    let Some(info) = catalog::tool(tool) else {
+        return nothing();
+    };
+    let small =
+        |label: String, style: Box<dyn Fn(&iced::Theme, button::Status) -> button::Style>| {
+            button(text(label).size(12)).padding([5, 12]).style(style)
+        };
+    if status.installing.contains(info.id) {
+        return text(t!("prefs.server_installing").to_string())
+            .size(12)
+            .color(theme::muted_strong(dark))
+            .into();
     }
+    theme::in_popin(|| match status.found.get(info.id) {
+        Some(_) if status.removable.contains(info.id) => small(
+            t!("prefs.server_uninstall").to_string(),
+            Box::new(theme::DangerTonal { dark }.style()),
+        )
+        .on_press(Message::UninstallFormatter(info.id))
+        .into(),
+        Some(_) => nothing(),
+        None => match info.installer {
+            // How to get it, in a bubble: the command and where to look.
+            Installer::Manual(hint) => tooltip(
+                small(
+                    t!("formatting.how_to").to_string(),
+                    Box::new(theme::Outline { dark }.style()),
+                )
+                .on_press(Message::Preferences(PreferencesMessage::Help)),
+                container(text(hint.to_string()).size(12).font(theme::MONO))
+                    .padding([8, 10])
+                    .max_width(320)
+                    .style(theme::help_bubble(dark)),
+                tooltip::Position::Left,
+            )
+            .gap(6)
+            .into(),
+            _ => small(
+                t!("formatting.install_named", tool = info.label).to_string(),
+                Box::new(theme::Tonal { dark }.style()),
+            )
+            .on_press(Message::InstallFormatter(info.id))
+            .into(),
+        },
+    })
 }
 
 /// The formatter the file in front takes, why, and the choice for its
@@ -178,6 +229,7 @@ fn current_card<'a>(dark: bool, status: &FormattingStatus) -> Option<Element<'a,
         dark,
         options,
         current.project_choice.as_deref().unwrap_or(""),
+        280.0,
         move |tool| {
             Message::Preferences(PreferencesMessage::ProjectFormatterChosen(
                 root.clone(),
@@ -187,8 +239,9 @@ fn current_card<'a>(dark: bool, status: &FormattingStatus) -> Option<Element<'a,
         },
     );
     let mut control = row![choose].spacing(10).align_y(Alignment::Center);
-    if let Some(action) = tool.and_then(|tool| action(dark, tool, status)) {
-        control = control.push(action);
+    if let Some(tool) = tool {
+        control = control.push(state(dark, language, tool, status));
+        control = control.push(action(dark, tool, status));
     }
     Some(
         column![
@@ -209,41 +262,107 @@ fn current_card<'a>(dark: bool, status: &FormattingStatus) -> Option<Element<'a,
     )
 }
 
+/// The columns of the table: the formatter, the state and the action have a
+/// width of their own, the language takes what is left (190 px at best).
+const COLUMNS: [f32; 4] = [190.0, 280.0, 128.0, 176.0];
+
 fn languages_card<'a>(
     config: &Config,
     dark: bool,
     status: &FormattingStatus,
 ) -> Element<'a, Message> {
-    let rows = catalog::LANGUAGES
-        .iter()
-        .map(|language| {
-            let chosen = config
-                .formatters
-                .get(language.id)
-                .map_or(language.tools[0], String::as_str);
-            let id = language.id;
-            let choose = list(dark, entries(language, status), chosen, move |tool| {
-                Message::Preferences(PreferencesMessage::FormatterChosen(id, tool))
-            });
-            let mut control = row![choose].spacing(10).align_y(Alignment::Center);
-            if let Some(action) = action(dark, chosen, status) {
-                control = control.push(action);
-            }
-            setting_row(language.label.to_string(), control.into())
-        })
-        .collect();
+    let head = row![
+        column_head(
+            t!("formatting.col_language").to_string(),
+            Length::Fill,
+            false,
+            dark
+        ),
+        column_head(
+            t!("formatting.col_tool").to_string(),
+            COLUMNS[1],
+            false,
+            dark
+        ),
+        column_head(
+            t!("formatting.col_state").to_string(),
+            COLUMNS[2],
+            false,
+            dark
+        ),
+        column_head(
+            t!("formatting.col_action").to_string(),
+            COLUMNS[3],
+            true,
+            dark
+        ),
+    ]
+    .spacing(12)
+    .padding([10, 16])
+    .width(Length::Fill);
+    let mut rows: Vec<Element<'a, Message>> = vec![head.into()];
+    rows.extend(catalog::LANGUAGES.iter().map(|language| {
+        let chosen = config
+            .formatters
+            .get(language.id)
+            .map_or(language.tools[0], String::as_str);
+        let id = language.id;
+        let choose = list(
+            dark,
+            entries(language, status),
+            chosen,
+            COLUMNS[1],
+            move |tool| Message::Preferences(PreferencesMessage::FormatterChosen(id, tool)),
+        );
+        let line: Element<Message> = row![
+            container(text(language.label.to_string()).size(13)).width(Length::Fill),
+            container(choose).width(COLUMNS[1]),
+            container(state(dark, language, chosen, status)).width(COLUMNS[2]),
+            container(action(dark, chosen, status))
+                .width(COLUMNS[3])
+                .align_x(iced::alignment::Horizontal::Right),
+        ]
+        .spacing(12)
+        .padding([8, 16])
+        .width(Length::Fill)
+        .align_y(Alignment::Center)
+        .into();
+        line
+    }));
+    let table = card_of_rows(dark, rows);
     column![
         text(t!("formatting.by_language").to_string())
             .size(14)
             .font(theme::UI_SEMIBOLD),
-        card_of_rows(dark, rows),
+        table,
     ]
     .spacing(8)
+    .width(Length::Fill)
+    .into()
+}
+
+fn column_head<'a>(
+    label: String,
+    width: impl Into<Length>,
+    right: bool,
+    dark: bool,
+) -> Element<'a, Message> {
+    container(
+        text(label.to_uppercase())
+            .size(11)
+            .font(theme::UI_SEMIBOLD)
+            .color(theme::muted_strong(dark)),
+    )
+    .width(width)
+    .align_x(if right {
+        iced::alignment::Horizontal::Right
+    } else {
+        iced::alignment::Horizontal::Left
+    })
     .into()
 }
 
 fn prettier_card<'a>(config: &Config, dark: bool) -> Element<'a, Message> {
-    let p = theme::palette(dark);
     let style = config.prettier;
     let commas: Vec<Entry> = TrailingCommas::ALL
         .into_iter()
@@ -281,7 +400,7 @@ fn prettier_card<'a>(config: &Config, dark: bool) -> Element<'a, Message> {
         ),
         setting_row(
             t!("formatting.trailing_commas").to_string(),
-            list(dark, commas, style.trailing_commas.flag(), |flag| {
+            list(dark, commas, style.trailing_commas.flag(), 300.0, |flag| {
                 let value = TrailingCommas::ALL
                     .into_iter()
                     .find(|c| c.flag() == flag)
@@ -303,12 +422,19 @@ fn prettier_card<'a>(config: &Config, dark: bool) -> Element<'a, Message> {
         ),
     ];
     column![
-        text(t!("formatting.prettier_title").to_string())
-            .size(14)
-            .font(theme::UI_SEMIBOLD),
-        text(t!("formatting.prettier_note").to_string())
-            .size(12)
-            .color(p.muted),
+        row![
+            text(t!("formatting.prettier_title").to_string())
+                .size(14)
+                .font(theme::UI_SEMIBOLD),
+            super::help::button_for(
+                dark,
+                t!("formatting.prettier_title").to_string(),
+                t!("formatting.prettier_note").to_string(),
+                None,
+            ),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
         card_of_rows(dark, rows),
     ]
     .spacing(8)
@@ -320,11 +446,7 @@ pub(super) fn page<'a>(
     dark: bool,
     status: &FormattingStatus,
 ) -> Element<'a, Message> {
-    let p = theme::palette(dark);
-    let mut page = column![text(t!("formatting.intro").to_string())
-        .size(12)
-        .color(p.muted)]
-    .spacing(22);
+    let mut page = column![].spacing(22).width(Length::Fill);
     if let Some(card) = current_card(dark, status) {
         page = page.push(card);
     }

@@ -625,8 +625,8 @@ mod behavior_tests {
     fn the_preferences_window_is_moved_by_its_title_and_resized_by_its_edges() {
         use crate::preferences::PrefsGrab;
         let mut app = app();
-        app.config.window_width = 1200.0;
-        app.config.window_height = 800.0;
+        app.config.window_width = 2000.0;
+        app.config.window_height = 1400.0;
         app.show_preferences = true;
         let drag = |app: &mut ArdoiseApp, grab: PrefsGrab, by: (f32, f32)| {
             let _ = app.handle(Message::PrefsDragStart(grab));
@@ -640,28 +640,28 @@ mod behavior_tests {
             assert!(app.prefs_drag.is_none());
         };
         // At first: its first size, in the middle.
-        assert_eq!(app.prefs_rect(), (150.0, 80.0, 900.0, 640.0));
+        assert_eq!(app.prefs_rect(), (420.0, 260.0, 1160.0, 880.0));
         // Moved by the title bar.
         drag(&mut app, PrefsGrab::Move, (-100.0, 40.0));
-        assert_eq!(app.prefs_rect(), (50.0, 120.0, 900.0, 640.0));
+        assert_eq!(app.prefs_rect(), (320.0, 300.0, 1160.0, 880.0));
         // It stays inside the window.
         drag(&mut app, PrefsGrab::Move, (-900.0, 900.0));
-        assert_eq!(app.prefs_rect(), (0.0, 160.0, 900.0, 640.0));
+        assert_eq!(app.prefs_rect(), (0.0, 520.0, 1160.0, 880.0));
         drag(&mut app, PrefsGrab::Move, (2000.0, -2000.0));
-        assert_eq!(app.prefs_rect(), (300.0, 0.0, 900.0, 640.0));
+        assert_eq!(app.prefs_rect(), (840.0, 0.0, 1160.0, 880.0));
         // The edges resize one way, the corner both; the top left stays.
         drag(&mut app, PrefsGrab::Bottom, (50.0, -100.0));
-        assert_eq!(app.prefs_rect(), (300.0, 0.0, 900.0, 540.0));
+        assert_eq!(app.prefs_rect(), (840.0, 0.0, 1160.0, 780.0));
         drag(&mut app, PrefsGrab::Right, (-300.0, 70.0));
-        assert_eq!(app.prefs_rect(), (300.0, 0.0, 600.0, 540.0));
+        assert_eq!(app.prefs_rect(), (840.0, 0.0, 860.0, 780.0));
         drag(&mut app, PrefsGrab::Corner, (100.0, 100.0));
-        assert_eq!(app.prefs_rect(), (300.0, 0.0, 700.0, 640.0));
+        assert_eq!(app.prefs_rect(), (840.0, 0.0, 960.0, 880.0));
         // Neither smaller than it can be, nor bigger than the window.
         drag(&mut app, PrefsGrab::Corner, (-5000.0, -5000.0));
-        assert_eq!(app.prefs_rect(), (300.0, 0.0, 520.0, 360.0));
+        assert_eq!(app.prefs_rect(), (840.0, 0.0, 520.0, 360.0));
         drag(&mut app, PrefsGrab::Corner, (5000.0, 5000.0));
         let (x, y, w, h) = app.prefs_rect();
-        assert_eq!((w, h), (1200.0, 800.0));
+        assert_eq!((w, h), (2000.0, 1400.0));
         assert_eq!((x, y), (0.0, 0.0));
         // A window of the app that became small keeps it inside.
         app.config.window_width = 700.0;
@@ -678,8 +678,8 @@ mod behavior_tests {
         let mut app = app();
         app.config.window_width = 700.0;
         app.config.window_height = 500.0;
-        // The margin of 40 px around it, but never under its least size.
-        assert_eq!(app.prefs_rect(), (40.0, 40.0, 620.0, 420.0));
+        // The margin of 12 px around it, but never under its least size.
+        assert_eq!(app.prefs_rect(), (12.0, 12.0, 676.0, 476.0));
         app.config.window_width = 400.0;
         app.config.window_height = 300.0;
         assert_eq!(app.prefs_rect(), (0.0, 0.0, 400.0, 300.0));
@@ -2431,6 +2431,19 @@ mod look_tests {
                 if let Ok(q) = std::env::var("SHORTCUT_FILTER") {
                     app.preferences.shortcut_filter = q;
                 }
+            }
+            "prefs_format" => {
+                app.open_preferences();
+                app.preferences.page = crate::preferences::PrefsPage::Formatting;
+                app.servers
+                    .formatting
+                    .found
+                    .insert("rustfmt", crate::formatter::install::Place::Machine);
+                app.servers
+                    .formatting
+                    .found
+                    .insert("prettier", crate::formatter::install::Place::Editor);
+                app.servers.formatting.removable.insert("prettier");
             }
             "prefs_git" => {
                 for id in ["ardoise.git", "ardoise.spell"] {

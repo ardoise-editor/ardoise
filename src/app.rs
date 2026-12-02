@@ -845,12 +845,12 @@ pub struct Flags {
 
 /// The Preferences window: its size at first, the least it can be made, and
 /// the width of the edges and the corner that resize it.
-const PREFS_SIZE: (f32, f32) = (900.0, 640.0);
+const PREFS_SIZE: (f32, f32) = (1160.0, 880.0);
 const PREFS_MIN: (f32, f32) = (520.0, 360.0);
 const PREFS_EDGE: f32 = 6.0;
 const PREFS_CORNER: f32 = 16.0;
 /// What is left around it in the window at the first size.
-const PREFS_MARGIN: f32 = 40.0;
+const PREFS_MARGIN: f32 = 12.0;
 
 /// The grip of the Preferences window being dragged: what it took hold of,
 /// where the pointer was at the first move, and the window as it was.

@@ -1147,6 +1147,71 @@ impl Tonal {
     }
 }
 
+/// What a state pill says by its color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    /// Installed, found, on.
+    Good,
+    /// Not installed.
+    Warn,
+    /// Manual.
+    Accent,
+    /// Automatic, absent, off.
+    Quiet,
+}
+
+/// A small pill that tells a state: the ink of the tone on a wash of it.
+pub fn pill(dark: bool, tone: Tone) -> impl Fn(&Theme) -> container::Style {
+    let p = palette(dark);
+    let (ink, wash) = match (tone, dark) {
+        (Tone::Good, true) => (rgb(0x9B, 0xE3, 0xA4), rgb(0x9B, 0xE3, 0xA4)),
+        (Tone::Good, false) => (rgb(0x1E, 0x7B, 0x34), rgb(0x1E, 0x7B, 0x34)),
+        (Tone::Warn, true) => (rgb(0xF5, 0xC2, 0x6B), rgb(0xF5, 0xC2, 0x6B)),
+        (Tone::Warn, false) => (rgb(0x8A, 0x5A, 0x00), rgb(0x8A, 0x5A, 0x00)),
+        (Tone::Accent, true) => (rgb(0xFF, 0xB7, 0x94), p.accent),
+        (Tone::Accent, false) => (p.accent, p.accent),
+        (Tone::Quiet, _) => (muted_strong(dark), p.muted),
+    };
+    move |_theme: &Theme| container::Style {
+        text_color: Some(ink),
+        background: Some(Background::Color(Color { a: 0.14, ..wash })),
+        border: border(Color::TRANSPARENT, 0.0, 10.0),
+        ..container::Style::default()
+    }
+}
+
+/// A destructive action that is not the end of a popin (Uninstall, Remove):
+/// red ink on a wash of red, a line of it.
+pub struct DangerTonal {
+    pub dark: bool,
+}
+
+impl DangerTonal {
+    pub fn style(self) -> impl Fn(&Theme, button::Status) -> button::Style {
+        let r = r_control();
+        move |_theme, status| {
+            let red = error_color(self.dark);
+            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            let look = rounded(
+                button_appearance(
+                    Some(Color {
+                        a: if hovered { 0.24 } else { 0.14 },
+                        ..red
+                    }),
+                    red,
+                    border(Color { a: 0.55, ..red }, 1.0, R_ROW),
+                ),
+                r,
+            );
+            if status == button::Status::Disabled {
+                dimmed(look)
+            } else {
+                look
+            }
+        }
+    }
+}
+
 /// The round “?” of the help: a hairline circle, the accent when the pointer
 /// is over it.
 pub struct HelpMark {

@@ -949,7 +949,7 @@ pub(crate) fn card_of_rows<'a>(
     dark: bool,
     rows: Vec<Element<'a, Message>>,
 ) -> Element<'a, Message> {
-    let mut col = column![];
+    let mut col = column![].width(Length::Fill);
     let last = rows.len().saturating_sub(1);
     for (i, row_el) in rows.into_iter().enumerate() {
         col = col.push(row_el);
