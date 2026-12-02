@@ -951,7 +951,7 @@
   "help.everywhere_text": "La recherche partout cherche aussi le texte à l’intérieur des fichiers, pas seulement leur nom.",
   "help.projects_exclude": "Les noms laissés de côté dans les arbres et les recherches, séparés par des virgules : dossiers (node_modules/) ou motifs (*.log).",
   "help.scratch_dir": "Le dossier où sont gardés les fichiers brouillon. Le changer les y déplace ; le dossier doit être vide ou nouveau.",
-  "help.language": "La langue des menus et des messages d’Ardoise. Elle change quand les réglages sont appliqués.",
+  "help.language": "La langue des menus et des messages d’Ardoise. Elle change quand les réglages sont appliqués. Réinitialiser n’y touche pas.",
   "help.theme": "Des couleurs sombres ou claires pour tout l’éditeur.",
   "help.high_contrast": "Noir ou blanc purs, accents vifs et bordures marquées, pour que le texte soit très lisible.",
   "help.everywhere_plugins": "Ajoute un onglet pour Git à la recherche partout.",

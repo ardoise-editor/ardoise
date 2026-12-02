@@ -951,7 +951,7 @@
   "help.everywhere_text": "Search everywhere also looks for the text inside the files, not only for their names.",
   "help.projects_exclude": "Names left out of the trees and of the searches, separated by commas: folders (node_modules/) or patterns (*.log).",
   "help.scratch_dir": "The folder where the scratch files are kept. Changing it moves them there; the folder must be empty or new.",
-  "help.language": "The language of the menus and messages of Ardoise. It changes when the settings are applied.",
+  "help.language": "The language of the menus and messages of Ardoise. It changes when the settings are applied. Reset leaves it as it is.",
   "help.theme": "Dark or light colors for the whole editor.",
   "help.high_contrast": "Pure black or white, bright accents and strong borders, for the text to be easy to read.",
   "help.everywhere_plugins": "Adds a tab for Git to Search everywhere.",

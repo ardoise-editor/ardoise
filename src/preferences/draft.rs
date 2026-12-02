@@ -5,8 +5,11 @@
 use super::PrefsPage;
 use crate::config::Config;
 
-/// The fields of the settings a page owns: what its Reset puts back and
-/// what shows it has something waiting.
+/// What a Reset never touches, on any page: the language of the interface.
+pub const LEFT_ALONE: &[&str] = &["locale"];
+
+/// The fields of the settings a page owns: what its Reset puts back (but
+/// [`LEFT_ALONE`]) and what shows it has something waiting.
 pub fn fields(page: PrefsPage) -> &'static [&'static str] {
     match page {
         PrefsPage::Editor => &[
@@ -117,7 +120,12 @@ pub fn take(config: &mut Config, from: &Config, keys: &[&str]) {
 
 /// The page back to the defaults, in the draft.
 pub fn reset(draft: &mut Config, page: PrefsPage) {
-    take(draft, &Config::default(), fields(page));
+    let keys: Vec<&str> = fields(page)
+        .iter()
+        .copied()
+        .filter(|f| !LEFT_ALONE.contains(f))
+        .collect();
+    take(draft, &Config::default(), &keys);
 }
 
 #[cfg(test)]
@@ -166,6 +174,18 @@ mod tests {
         assert_eq!(draft.tab_width, Config::default().tab_width);
         // Another page keeps what it has.
         assert_eq!(draft.dark_mode, !Config::default().dark_mode);
+    }
+
+    #[test]
+    fn reset_leaves_the_language_alone() {
+        let mut draft = Config {
+            locale: "fr".into(),
+            tab_width: 7,
+            ..Config::default()
+        };
+        reset(&mut draft, PrefsPage::Editor);
+        assert_eq!(draft.locale, "fr");
+        assert_eq!(draft.tab_width, Config::default().tab_width);
     }
 
     #[test]
