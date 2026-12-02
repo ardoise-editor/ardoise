@@ -2192,6 +2192,7 @@ impl ArdoiseApp {
                     &self.servers,
                     &self.plugins,
                     &self.spell.choices,
+                    w,
                 )
             }))
             .width(Length::Fixed(w))

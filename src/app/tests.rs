@@ -2339,6 +2339,7 @@ mod look_tests {
             ..Config::default()
         };
         let mut app = ArdoiseApp::blank(config);
+        app.config.high_contrast = std::env::var("HIGH_CONTRAST").is_ok();
         app.start_untitled();
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let _ = app.update(Message::ProjectPicked(Some(root.clone())));

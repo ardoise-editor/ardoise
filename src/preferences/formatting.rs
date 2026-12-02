@@ -330,17 +330,32 @@ fn current_card<'a>(dark: bool, status: &FormattingStatus) -> Option<Element<'a,
             control = control.push(action(dark, tool, status));
         }
     }
+    // Too narrow for one line: the title above, what is set under it.
+    let inside: Element<Message> = if compact() {
+        column![
+            row![tile, title].spacing(14).align_y(Alignment::Center),
+            control,
+        ]
+        .spacing(12)
+        .into()
+    } else {
+        row![tile, title, control]
+            .spacing(14)
+            .align_y(Alignment::Center)
+            .into()
+    };
     Some(
-        container(
-            row![tile, title, control]
-                .spacing(14)
-                .align_y(Alignment::Center),
-        )
-        .padding([14, 16])
-        .width(Length::Fill)
-        .style(theme::settings_card(dark))
-        .into(),
+        container(inside)
+            .padding([14, 16])
+            .width(Length::Fill)
+            .style(theme::settings_card(dark))
+            .into(),
     )
+}
+
+/// Whether the page is too narrow for the table: each line folds in two.
+fn compact() -> bool {
+    super::help::room() < 860.0
 }
 
 /// The columns of the table: the formatter, the state and the action have a
@@ -385,7 +400,12 @@ fn languages_card<'a>(
     .spacing(12)
     .padding([10, 16])
     .width(Length::Fill);
-    let mut rows: Vec<Element<'a, Message>> = vec![head.into()];
+    let compact = compact();
+    let mut rows: Vec<Element<'a, Message>> = if compact {
+        Vec::new()
+    } else {
+        vec![head.into()]
+    };
     rows.extend(catalog::LANGUAGES.iter().map(|language| {
         let chosen = config
             .formatters
@@ -399,6 +419,26 @@ fn languages_card<'a>(
             COLUMNS[1],
             move |tool| Message::Preferences(PreferencesMessage::FormatterChosen(id, tool)),
         );
+        if compact {
+            return column![
+                row![
+                    container(text(language.label.to_string()).size(13)).width(Length::Fill),
+                    state(dark, language, chosen, status),
+                ]
+                .align_y(Alignment::Center),
+                row![
+                    choose,
+                    iced::widget::Space::new().width(Length::Fill),
+                    action(dark, chosen, status),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            ]
+            .spacing(8)
+            .padding([10, 16])
+            .width(Length::Fill)
+            .into();
+        }
         let line: Element<Message> = row![
             container(text(language.label.to_string()).size(13)).width(Length::Fill),
             container(choose).width(COLUMNS[1]),

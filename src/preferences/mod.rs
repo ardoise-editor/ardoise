@@ -650,9 +650,17 @@ impl PreferencesState {
         servers: &ServerStatus,
         plugin_state: &'a crate::plugins::Plugins,
         spell_choices: &[String],
+        width: f32,
     ) -> Element<'a, Message> {
-        // The rows know which of their settings wait for Apply.
-        help::with_pending(dark, self.pending(), || {
+        // The rows know which of their settings wait for Apply, and how
+        // much room the page has.
+        let (nav, side) = if self.draft.window_width < NARROW_WINDOW {
+            (176.0, 16.0)
+        } else {
+            (210.0, 40.0)
+        };
+        let room = width - nav - 2.0 * side;
+        help::with_pending(dark, self.pending(), room, || {
             self.window(dark, capturing, servers, plugin_state, spell_choices)
         })
     }

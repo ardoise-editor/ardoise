@@ -169,7 +169,8 @@ fn table<'a>(dark: bool, status: &ServerStatus) -> Element<'a, Message> {
         })
         .into()
     };
-    let mut rows: Vec<Element<'a, Message>> = vec![row![
+    let compact = super::help::room() < 640.0;
+    let head: Element<'a, Message> = row![
         head(
             t!("formatting.col_language").to_string(),
             Length::Fill,
@@ -189,9 +190,27 @@ fn table<'a>(dark: bool, status: &ServerStatus) -> Element<'a, Message> {
     .spacing(12)
     .padding([10, 16])
     .width(Length::Fill)
-    .into()];
+    .into();
+    let mut rows: Vec<Element<'a, Message>> = if compact { Vec::new() } else { vec![head] };
     rows.extend(SERVERS.iter().map(|info| {
         let name = format!("{} ({})", info.label, info.extensions.join(" "));
+        if compact {
+            return column![
+                row![
+                    container(text(name).size(13)).width(Length::Fill),
+                    state(dark, info, status),
+                ]
+                .align_y(Alignment::Center),
+                row![
+                    iced::widget::Space::new().width(Length::Fill),
+                    action(dark, info, status)
+                ],
+            ]
+            .spacing(8)
+            .padding([10, 16])
+            .width(Length::Fill)
+            .into();
+        }
         row![
             container(text(name).size(13)).width(Length::Fill),
             container(state(dark, info, status)).width(140),

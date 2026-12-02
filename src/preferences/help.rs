@@ -373,12 +373,17 @@ thread_local! {
         RefCell::new((String::new(), HashMap::new()));
     /// Whether the theme is dark, and the fields changed and not applied,
     /// while a page is made.
-    static PENDING: RefCell<(bool, Vec<String>)> = const { RefCell::new((true, Vec::new())) };
+    static PENDING: RefCell<(bool, Vec<String>, f32)> = const { RefCell::new((true, Vec::new(), 1000.0)) };
 }
 
 /// Runs `make` knowing which fields wait for Apply.
-pub fn with_pending<T>(dark: bool, pending: Vec<String>, make: impl FnOnce() -> T) -> T {
-    let before = PENDING.with(|p| p.replace((dark, pending)));
+pub fn with_pending<T>(
+    dark: bool,
+    pending: Vec<String>,
+    width: f32,
+    make: impl FnOnce() -> T,
+) -> T {
+    let before = PENDING.with(|p| p.replace((dark, pending, width)));
     let made = make();
     PENDING.with(|p| *p.borrow_mut() = before);
     made
@@ -399,6 +404,12 @@ pub fn spec_of(label: &str) -> Option<&'static Spec> {
         }
         cache.1.get(label).map(|i| &SPECS[*i])
     })
+}
+
+/// The room the page has, in pixels: the tables fold their lines when it is
+/// short.
+pub fn room() -> f32 {
+    PENDING.with(|p| p.borrow().2)
 }
 
 /// Whether the theme of the page being made is dark.
@@ -538,7 +549,7 @@ mod tests {
         rust_i18n::set_locale("en");
         assert!(spec_of(&t!("prefs.tab_width")).is_some());
         assert!(!waiting(&["tab_width"]));
-        with_pending(true, vec!["tab_width".into()], || {
+        with_pending(true, vec!["tab_width".into()], 1000.0, || {
             assert!(waiting(&["tab_width"]));
             assert!(!waiting(&["font_size"]));
         });
