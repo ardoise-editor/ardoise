@@ -388,6 +388,9 @@ pub struct Plugins {
     pub sent_workspace: Option<Vec<PathBuf>>,
     /// The settings the plugins were last told.
     pub sent_settings: Option<Settings>,
+    /// The changes that wait in the settings panel of a plugin, by id: the
+    /// plugins that tell it keep their changes until Apply.
+    pub settings_pending: HashMap<String, usize>,
     /// The file in front the plugins were last told of.
     pub sent_active: Option<Option<PathBuf>>,
     /// The problems the plugins published, by file and plugin.
@@ -527,6 +530,7 @@ impl Plugins {
 
     /// Forgets what a plugin showed (it stopped or was removed).
     pub fn forget(&mut self, id: &str) {
+        self.settings_pending.remove(id);
         self.views.retain(|k, _| k.0 != id);
         self.screen_selections.retain(|k, _| k.0 != id);
         self.screen_grants.retain(|k, _| k.0 != id);
@@ -669,6 +673,17 @@ impl Plugins {
             .collect();
         pages.sort_by_key(|(_, name)| name.to_lowercase());
         pages
+    }
+
+    /// How many changes wait in the settings panels of the plugins.
+    pub fn pending_settings(&self) -> usize {
+        self.settings_pending.values().sum()
+    }
+
+    /// Whether the plugin keeps its settings waiting for Apply (it has said
+    /// how many wait).
+    pub fn keeps_settings_waiting(&self, id: &str) -> bool {
+        self.settings_pending.contains_key(id)
     }
 
     /// The plugin installed that finds problems in files (Lint): it has a

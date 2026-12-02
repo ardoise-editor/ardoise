@@ -149,11 +149,19 @@ fn draw<'a>(
         .padding(padding.unwrap_or(0.0))
         .width(width.map_or(Length::Fill, Length::Fixed))
         .into(),
-        Node::Row { children, spacing } => row(children
+        Node::Row {
+            children,
+            spacing,
+            top,
+        } => row(children
             .iter()
             .map(|c| draw(plugins, key, c, dark, depth + 1)))
         .spacing(spacing.unwrap_or(6.0))
-        .align_y(Alignment::Center)
+        .align_y(if *top {
+            Alignment::Start
+        } else {
+            Alignment::Center
+        })
         .into(),
         Node::Text { text: t, style } => {
             let label = text(t.as_str()).shaping(iced::widget::text::Shaping::Advanced);

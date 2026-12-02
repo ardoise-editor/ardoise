@@ -594,7 +594,14 @@ impl PreferencesState {
             _ => PrefsPage::Editor,
         };
         let pending = self.pending();
-        let waits = |page: PrefsPage| self.page_pending(page);
+        let linter_waits = plugin_state.linter().is_some_and(|p| {
+            plugin_state
+                .settings_pending
+                .get(p.id())
+                .is_some_and(|n| *n > 0)
+        });
+        let waits =
+            |page: PrefsPage| self.page_pending(page) || (page == PrefsPage::Lint && linter_waits);
         let nav_entry = |label: String, msg: PreferencesMessage, selected: bool, waiting: bool| {
             let entry: Element<Message> = button(text(label).size(13))
                 .padding([8, 12])
@@ -628,10 +635,14 @@ impl PreferencesState {
                 for (id, name) in &plugin_pages {
                     let selected = shown == PrefsPage::PluginSettings
                         && current_plugin.is_some_and(|(page_id, _)| page_id == id);
-                    let waiting = (id == crate::plugins::migrate::GIT
-                        && ["everywhere_git", "projects_hide_ignored"]
-                            .iter()
-                            .any(|f| pending.iter().any(|p| p == f)))
+                    let waiting = plugin_state
+                        .settings_pending
+                        .get(id)
+                        .is_some_and(|n| *n > 0)
+                        || (id == crate::plugins::migrate::GIT
+                            && ["everywhere_git", "projects_hide_ignored"]
+                                .iter()
+                                .any(|f| pending.iter().any(|p| p == f)))
                         || (id == crate::plugins::migrate::SPELL
                             && ["spell_check", "spell_language"]
                                 .iter()
@@ -773,7 +784,10 @@ impl PreferencesState {
             head = head.push(help::button_for(dark, page_title, body, None));
         }
         head = head.push(Space::new().width(Length::Fill));
-        if !searching && draft::resettable(shown) {
+        let can_reset = draft::resettable(shown)
+            || (shown == PrefsPage::PluginSettings
+                && current_plugin.is_some_and(|(id, _)| plugin_state.keeps_settings_waiting(id)));
+        if !searching && can_reset {
             head = head.push(chrome::reset_button(dark, shown));
         }
         let content = scrollable(
@@ -797,7 +811,7 @@ impl PreferencesState {
                 .width(Length::Fill)
                 .style(theme::popin_rule(dark)),
             row![nav, content].height(Length::Fill),
-            chrome::footer(dark, pending.len()),
+            chrome::footer(dark, pending.len() + plugin_state.pending_settings()),
         ])
         .style(theme::popin_card(dark))
         .into()
@@ -820,10 +834,12 @@ impl PreferencesState {
                     if status.removable.contains(info.binary) {
                         row![
                             installed,
-                            button(text(t!("prefs.server_uninstall").to_string()).size(12))
-                                .padding([6, 12])
-                                .on_press(Message::UninstallServer(info.binary))
-                                .style((theme::Outline { dark }).style()),
+                            theme::in_popin(|| button(
+                                text(t!("prefs.server_uninstall").to_string()).size(12)
+                            )
+                            .padding([6, 12])
+                            .on_press(Message::UninstallServer(info.binary))
+                            .style((theme::DangerTonal { dark }).style())),
                         ]
                         .spacing(12)
                         .align_y(Alignment::Center)
@@ -836,11 +852,13 @@ impl PreferencesState {
                 } else if let Installer::Manual(hint) = info.installer {
                     note(hint.to_string()).font(theme::MONO).into()
                 } else {
-                    button(text(t!("prefs.server_install").to_string()).size(12))
-                        .padding([6, 12])
-                        .on_press(Message::InstallServer(info.binary))
-                        .style((theme::Outline { dark }).style())
-                        .into()
+                    theme::in_popin(|| {
+                        button(text(t!("prefs.server_install").to_string()).size(12))
+                            .padding([6, 12])
+                            .on_press(Message::InstallServer(info.binary))
+                            .style((theme::Tonal { dark }).style())
+                    })
+                    .into()
                 };
                 setting_row(name, control)
             })
@@ -1641,6 +1659,7 @@ fn lint_page<'a>(
                 .width(Length::Fill)
                 .style(theme::popin_tab_line(dark, on)),
         ]
+        .width(Length::Shrink)
         .into()
     })
     .collect::<Vec<Element<Message>>>())

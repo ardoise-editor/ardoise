@@ -2461,6 +2461,29 @@ mod look_tests {
                     app.preferences.lint_tab = crate::preferences::LintTab::Colors;
                 }
             }
+            "prefs_linters" => {
+                let manifest = ardoise_plugin::manifest::Manifest::parse(
+                    r#"{"id": "ardoise.lint", "name": "Lint", "version": "1.0.0", "api": 1, "command": ["bin/none"],
+                        "contributes": {"linter": {"extensions": ["rs"]},
+                          "panels": [{"id": "settings", "title": {"en": "Linters"}, "location": "settings"}]}}"#,
+                )
+                .unwrap();
+                app.plugins.installed.push(crate::plugins::Installed {
+                    manifest,
+                    dir: PathBuf::from("/nowhere"),
+                    origin: Default::default(),
+                });
+                app.plugins.set_view(
+                    ("ardoise.lint".to_string(), "settings".to_string()),
+                    node("linters.json"),
+                );
+                app.plugins
+                    .settings_pending
+                    .insert("ardoise.lint".to_string(), 2);
+                app.open_preferences();
+                app.preferences.page = crate::preferences::PrefsPage::Lint;
+                app.preferences.lint_tab = crate::preferences::LintTab::Linters;
+            }
             "prefs_git" => {
                 for id in ["ardoise.git", "ardoise.spell"] {
                     let manifest = ardoise_plugin::manifest::Manifest::parse(&format!(

@@ -24,6 +24,46 @@ pub struct Spec {
 
 pub const SPECS: &[Spec] = &[
     Spec {
+        fields: &["prettier"],
+        label: || t!("formatting.single_quote").to_string(),
+        body: || t!("help.prettier_single_quote").to_string(),
+    },
+    Spec {
+        fields: &["prettier"],
+        label: || t!("formatting.semicolons").to_string(),
+        body: || t!("help.prettier_semicolons").to_string(),
+    },
+    Spec {
+        fields: &["prettier"],
+        label: || t!("formatting.trailing_commas").to_string(),
+        body: || t!("help.prettier_trailing_commas").to_string(),
+    },
+    Spec {
+        fields: &["prettier"],
+        label: || t!("formatting.print_width").to_string(),
+        body: || t!("help.prettier_print_width").to_string(),
+    },
+    Spec {
+        fields: &["lint_colors"],
+        label: || t!("lint.color_error").to_string(),
+        body: || t!("help.lint_color_error").to_string(),
+    },
+    Spec {
+        fields: &["lint_colors"],
+        label: || t!("lint.color_warning").to_string(),
+        body: || t!("help.lint_color_warning").to_string(),
+    },
+    Spec {
+        fields: &["lint_colors"],
+        label: || t!("lint.color_info").to_string(),
+        body: || t!("help.lint_color_info").to_string(),
+    },
+    Spec {
+        fields: &["lint_colors"],
+        label: || t!("lint.color_hint").to_string(),
+        body: || t!("help.lint_color_hint").to_string(),
+    },
+    Spec {
         fields: &["lint_enabled"],
         label: || t!("lint.enabled").to_string(),
         body: || t!("help.lint_enabled").to_string(),

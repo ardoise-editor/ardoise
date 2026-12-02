@@ -2,7 +2,9 @@
 //! Close), and Cancel gives it up.
 
 use super::*;
+use crate::plugins::host;
 use crate::preferences::draft;
+use ardoise_plugin::protocol::{methods, PanelParams};
 
 /// What the fields of a page are, with side effects of their own once they
 /// are applied (they are not just copied into the settings).
@@ -79,6 +81,42 @@ impl ArdoiseApp {
     /// Cancel: the draft is what the window opened with.
     pub(super) fn cancel_preferences(&mut self) {
         self.preferences.cancel();
+        self.tell_plugins_settings(methods::SETTINGS_CANCEL);
+    }
+
+    /// The plugins that keep their settings waiting hear what the user
+    /// decided (apply, cancel): the ones with something waiting, whose count
+    /// then goes back to nothing.
+    fn tell_plugins_settings(&mut self, method: &str) {
+        let waiting: Vec<(String, String)> = self
+            .plugins
+            .settings_pending
+            .iter()
+            .filter(|(_, count)| **count > 0)
+            .filter_map(|(id, _)| Some((id.clone(), self.plugins.settings_panel(id)?.id.clone())))
+            .collect();
+        for (id, panel) in waiting {
+            host::notify(&id, method, PanelParams { panel });
+            self.plugins.settings_pending.insert(id, 0);
+        }
+    }
+
+    /// Reset on the page of the Lint plugin or of another plugin that keeps
+    /// its settings waiting: the plugin puts its defaults in what waits.
+    pub(super) fn reset_plugin_settings(&mut self, page: crate::preferences::PrefsPage) {
+        use crate::preferences::PrefsPage;
+        let id = match page {
+            PrefsPage::Lint => self.plugins.linter().map(|p| p.id().to_string()),
+            PrefsPage::PluginSettings => self.preferences.plugin_page.clone(),
+            _ => None,
+        };
+        let Some(id) = id else { return };
+        if !self.plugins.keeps_settings_waiting(&id) {
+            return;
+        }
+        if let Some(panel) = self.plugins.settings_panel(&id).map(|p| p.id.clone()) {
+            host::notify(&id, methods::SETTINGS_RESET, PanelParams { panel });
+        }
     }
 
     /// Keeps the part of the draft the user did not touch in step with the
@@ -100,6 +138,8 @@ impl ArdoiseApp {
     /// what that sets going.
     pub(super) fn apply_preferences(&mut self) -> Task<Message> {
         let pending = self.preferences.pending();
+        // What waits in the settings panels of the plugins is theirs to keep.
+        self.tell_plugins_settings(methods::SETTINGS_APPLY);
         if pending.is_empty() {
             return Task::none();
         }
@@ -273,5 +313,58 @@ mod tests {
             change(&mut app, PreferencesMessage::PageSelected(page));
             let _ = app.view();
         }
+    }
+
+    fn with_settings_plugin(app: &mut ArdoiseApp) {
+        let manifest = ardoise_plugin::manifest::Manifest::parse(
+            r#"{"id": "ardoise.lint", "name": "Lint", "version": "1.0.0", "api": 1,
+                "command": ["bin/none"],
+                "contributes": {"linter": {"extensions": ["rs"]},
+                  "panels": [{"id": "settings", "title": {"en": "Linters"}, "location": "settings"}]}}"#,
+        )
+        .unwrap();
+        app.plugins.installed.push(crate::plugins::Installed {
+            manifest,
+            dir: PathBuf::from("/nowhere"),
+            origin: Default::default(),
+        });
+    }
+
+    fn pending_from_plugin(app: &mut ArdoiseApp, count: usize) {
+        let _ = app.plugin_incoming(
+            "ardoise.lint".into(),
+            ardoise_plugin::protocol::Message::notification(
+                methods::SETTINGS_PENDING,
+                serde_json::json!({"panel": "settings", "count": count}),
+            ),
+        );
+    }
+
+    #[test]
+    fn what_waits_in_a_plugin_counts_with_the_rest_and_goes_with_apply_and_cancel() {
+        let mut app = open();
+        with_settings_plugin(&mut app);
+        assert!(!app.plugins.keeps_settings_waiting("ardoise.lint"));
+        pending_from_plugin(&mut app, 2);
+        assert!(app.plugins.keeps_settings_waiting("ardoise.lint"));
+        assert_eq!(app.plugins.pending_settings(), 2);
+        let _ = app.update(Message::PrefsCancel);
+        assert_eq!(app.plugins.pending_settings(), 0, "the plugin is told");
+        pending_from_plugin(&mut app, 1);
+        let _ = app.update(Message::PrefsApply);
+        assert_eq!(app.plugins.pending_settings(), 0);
+        // A plugin that says it for a panel it does not have is not heard.
+        let _ = app.plugin_incoming(
+            "ardoise.lint".into(),
+            ardoise_plugin::protocol::Message::notification(
+                methods::SETTINGS_PENDING,
+                serde_json::json!({"panel": "other", "count": 5}),
+            ),
+        );
+        assert_eq!(app.plugins.pending_settings(), 0);
+        // Its page is drawn with something waiting.
+        pending_from_plugin(&mut app, 3);
+        change(&mut app, PreferencesMessage::PageSelected(PrefsPage::Lint));
+        let _ = app.view();
     }
 }

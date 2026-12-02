@@ -4461,6 +4461,9 @@ impl ArdoiseApp {
                     msg,
                     PreferencesMessage::PageSelected(crate::preferences::PrefsPage::Servers)
                 );
+                if let PreferencesMessage::ResetPage(page) = &msg {
+                    self.reset_plugin_settings(*page);
+                }
                 // The Plugins page: the list of the official ones and the
                 // updates are looked up when it is shown.
                 if matches!(

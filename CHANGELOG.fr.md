@@ -1,5 +1,18 @@
 # Journal des modifications
 
+## [Non publié]
+
+### Ajouté
+- Préférences : rien ne change avant Appliquer. Un point corail marque les réglages modifiés et les onglets qui en ont ; le pied compte les modifications et propose Annuler, Appliquer et Fermer (la croix et Échap ferment comme Fermer). Réinitialiser, en haut de chaque onglet, met les valeurs par défaut de l’onglet dans le brouillon.
+- Un petit « ? » à côté de chaque onglet, bloc et réglage, qui dit ce qu’il fait et sa valeur par défaut, en français et en anglais.
+- Le formatage est un tableau : langage, formateur, état (installé, non installé, manuel…) et l’action qui convient (Installer, Désinstaller, Comment l’installer).
+- Lint a trois parties : Général, Couleurs et Linters. Linters est une liste de langages avec, pour celui choisi, Automatique ou Manuel et ses outils (plugin Lint 1.1).
+- Les panneaux de réglages des plugins peuvent aussi attendre Appliquer (SDK 0.19) ; les plugins Terminal et Lint le font.
+
+### Modifié
+- La fenêtre des Préférences s’ouvre plus grande, la fenêtre moins 12 px autour.
+- Les boutons Réinitialiser de chaque bloc et celui du Terminal disparaissent : un seul Réinitialiser par onglet.
+
 ## [2.17.1] - 2026-12-02
 
 ### Ajouté

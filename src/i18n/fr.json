@@ -1005,5 +1005,13 @@
   "help.lint_trigger": "Le moment de la vérification : pendant la frappe, à l’enregistrement, ou seulement sur demande.",
   "help.lint_level": "Les problèmes les moins graves qui sont montrés. En dessous, ils sont laissés de côté dans la liste et les soulignements.",
   "help.lint_fix_level": "Ce que « tout corriger » met en ordre : seulement les corrections sûres, ou aussi les autres.",
-  "help.lint_fix_on_save": "Corrige, à l’enregistrement d’un fichier, les problèmes qui ont une correction."
+  "help.lint_fix_on_save": "Corrige, à l’enregistrement d’un fichier, les problèmes qui ont une correction.",
+  "help.prettier_single_quote": "Les chaînes s’écrivent avec des guillemets simples au lieu de doubles.",
+  "help.prettier_semicolons": "Termine chaque instruction par un point-virgule.",
+  "help.prettier_trailing_commas": "Où une virgule est laissée après le dernier élément d’une liste ou d’un objet.",
+  "help.prettier_print_width": "La largeur de ligne que Prettier évite de dépasser avant de couper une ligne.",
+  "help.lint_color_error": "La façon dont les erreurs sont marquées dans le texte, et la couleur utilisée (une valeur hexadécimale comme #ff6b6b ; vide : celle par défaut).",
+  "help.lint_color_warning": "La façon dont les avertissements sont marqués dans le texte, et la couleur utilisée (vide : celle par défaut).",
+  "help.lint_color_info": "La façon dont les informations sont marquées dans le texte, et la couleur utilisée (vide : celle par défaut).",
+  "help.lint_color_hint": "La façon dont les suggestions sont marquées dans le texte, et la couleur utilisée (vide : celle par défaut)."
 }

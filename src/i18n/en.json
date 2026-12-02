@@ -1005,5 +1005,13 @@
   "help.lint_trigger": "When the check runs: while you type, when you save, or only when you ask.",
   "help.lint_level": "The least serious problems shown. Below it, they are left out of the list and the underlines.",
   "help.lint_fix_level": "What “fix them all” puts right: only the safe fixes, or the others as well.",
-  "help.lint_fix_on_save": "Puts right, when a file is saved, the problems that have a fix."
+  "help.lint_fix_on_save": "Puts right, when a file is saved, the problems that have a fix.",
+  "help.prettier_single_quote": "Strings are written with single quotes instead of double quotes.",
+  "help.prettier_semicolons": "Ends each statement with a semicolon.",
+  "help.prettier_trailing_commas": "Where a comma is left after the last item of a list or an object.",
+  "help.prettier_print_width": "The line width Prettier tries not to go past before it breaks a line.",
+  "help.lint_color_error": "How errors are marked in the text, and the color used (a hex value such as #ff6b6b; empty: the default).",
+  "help.lint_color_warning": "How warnings are marked in the text, and the color used (empty: the default).",
+  "help.lint_color_info": "How information notes are marked in the text, and the color used (empty: the default).",
+  "help.lint_color_hint": "How hints are marked in the text, and the color used (empty: the default)."
 }

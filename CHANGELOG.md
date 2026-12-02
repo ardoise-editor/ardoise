@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Preferences: nothing changes until Apply. A coral dot marks the settings changed and the pages that have some; the footer counts them and has Cancel, Apply and Close (the cross and Esc close like Close). Reset at the top of each page puts that page's defaults in the draft.
+- A small “?” by each page, block and setting, with what it does and its default, in English and French.
+- Formatting is a table: language, formatter, state (installed, not installed, manual…) and the action that fits (Install, Uninstall, How to install).
+- Lint has three parts: General, Colors and Linters. Linters is a list of languages with, for the one chosen, Automatic or Manual and its tools (the Lint plugin 1.1).
+- Settings panels of plugins can wait for Apply too (plugin SDK 0.19); the Terminal and Lint plugins do.
+
+### Changed
+- The Preferences window opens larger, with the window minus 12 px around it.
+- The Reset buttons of each block and the Terminal's own are gone: one Reset per page.
+
 ## [2.17.1] - 2026-12-02
 
 ### Added

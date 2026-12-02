@@ -1824,11 +1824,26 @@ impl ArdoiseApp {
         }
     }
 
-    fn plugin_incoming(&mut self, id: String, message: Rpc) -> Task<Message> {
+    pub(super) fn plugin_incoming(&mut self, id: String, message: Rpc) -> Task<Message> {
         match message {
             Rpc::Notification { method, params } => {
                 let mut follow = Task::none();
                 match method.as_str() {
+                    methods::SETTINGS_PENDING => {
+                        if let Ok(p) = serde_json::from_value::<
+                            ardoise_plugin::protocol::SettingsPending,
+                        >(params)
+                        {
+                            // Only the panels it has.
+                            if self
+                                .plugins
+                                .settings_panel(&id)
+                                .is_some_and(|x| x.id == p.panel)
+                            {
+                                self.plugins.settings_pending.insert(id.clone(), p.count);
+                            }
+                        }
+                    }
                     methods::RENDER => {
                         if let Ok(p) = serde_json::from_value::<RenderParams>(params) {
                             // Only the panels it has.
