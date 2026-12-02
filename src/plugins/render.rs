@@ -292,7 +292,7 @@ fn draw<'a>(
                     Message::Plugin(PluginMsg::Input(k.0.clone(), k.1.clone(), field.clone(), v))
                 })
                 .secure(*secret && !revealed)
-                .padding([5, 8])
+                .padding([6, 10])
                 .size(13)
                 .style(se_theme::Field::new(dark).style());
             if let Some(action) = submit {
@@ -392,7 +392,7 @@ fn draw<'a>(
                 ui(&k, &id, Some(json!(v)))
             })
             .placeholder(placeholder.as_str())
-            .padding([5, 10])
+            .padding([6, 12])
             .text_size(13)
             .style(se_theme::Select { dark }.style())
             .menu_style(se_theme::Select { dark }.menu_style())
