@@ -860,7 +860,13 @@ impl PreferencesState {
         } else {
             (210.0, 40.0)
         };
-        let nav = container(column![search, column(nav_items).spacing(2)].spacing(14))
+        // The list scrolls when the window is too short for all the pages
+        // (each plugin adds its own); the search stays above it.
+        let pages = scrollable(column(nav_items).spacing(2).width(Length::Fill))
+            .style(theme::Scrollbar { dark }.style())
+            .width(Length::Fill)
+            .height(Length::Fill);
+        let nav = container(column![search, pages].spacing(14))
             .padding([16, 10])
             .width(nav_width)
             .height(Length::Fill)
