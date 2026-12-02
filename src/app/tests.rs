@@ -2444,6 +2444,16 @@ mod look_tests {
                     .found
                     .insert("prettier", crate::formatter::install::Place::Editor);
                 app.servers.formatting.removable.insert("prettier");
+                app.servers.formatting.current =
+                    Some(crate::preferences::formatting::CurrentFile {
+                        language: "rust",
+                        project: PathBuf::from("/home/me/ardoise"),
+                        choice: crate::formatter::choose::Choice::Use {
+                            tool: "rustfmt",
+                            why: crate::formatter::choose::Why::Preference,
+                        },
+                        project_choice: None,
+                    });
                 if std::env::var("FORMAT_SETTINGS").is_ok() {
                     app.preferences.format_tab = crate::preferences::FormatTab::Settings;
                 }

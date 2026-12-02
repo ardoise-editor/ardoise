@@ -247,7 +247,7 @@
   "prefs.nav_formatting": "Formatting",
   "formatting.by_language": "By language",
   "formatting.open_file": "Open file: %{language}",
-  "formatting.used_here": "Used here: %{tool} (%{reason}).",
+  "formatting.used_here": "Used here: %{tool}",
   "formatting.for_project": "For the project “%{project}”",
   "formatting.automatic": "Automatic",
   "formatting.server": "Language server",
@@ -889,7 +889,7 @@
   "prefs.history_hosts": "Recent remote machines",
   "prefs.clear": "Clear",
   "prefs.reset": "Reset",
-  "prefs.search_placeholder": "Search a setting…",
+  "prefs.search_placeholder": "Search…",
   "prefs.search_results": "Results",
   "prefs.search_none": "No setting matches.",
   "prefs.spell_language": "Dictionary language",
@@ -1016,5 +1016,12 @@
   "formatting.tab_tools": "Formatters",
   "formatting.tab_settings": "Settings",
   "formatting.others_follow_project": "The other formatters have no setting here: they follow the configuration of the project (rustfmt.toml, pyproject.toml, .editorconfig…).",
-  "prefs.all_applied": "Everything is applied"
+  "prefs.all_applied": "Everything is applied",
+  "formatting.project_help_title": "Formatter of the project",
+  "formatting.project_help": "Sets the formatter for this project only. Automatic follows what the project is set up for, then your choice for the language.",
+  "formatting.by_hand_title": "Install %{tool} by hand",
+  "formatting.by_hand_body": "Ardoise cannot install it for you. In a terminal:",
+  "formatting.col_tool_help": "The program that formats the language. Choose None to leave it alone, or the language server where there is one.",
+  "formatting.col_state_help": "Whether the program is there: installed, not installed, or to install by hand.",
+  "formatting.by_language_help": "One formatter per language. A project that sets its own formatter is followed first."
 }

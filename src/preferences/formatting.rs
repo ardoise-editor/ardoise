@@ -95,6 +95,15 @@ fn list<'a>(
         .into()
 }
 
+/// A label with a Lucide picto before it.
+fn with_picto<'a>(icon: &str, label: String) -> Element<'a, Message> {
+    let mut line = row![].spacing(6).align_y(Alignment::Center);
+    if let Some(glyph) = crate::popin::glyph(icon, 13.0) {
+        line = line.push(glyph);
+    }
+    line.push(text(label).size(12)).into()
+}
+
 /// How a button of the table is drawn.
 type ButtonStyle = Box<dyn Fn(&iced::Theme, button::Status) -> button::Style>;
 
@@ -140,6 +149,40 @@ fn state<'a>(
         .into()
 }
 
+/// What to do to get a tool by hand: a title, what Ardoise can't do, the
+/// command to type, and where to look.
+fn by_hand_bubble<'a>(dark: bool, tool: &str, hint: &str) -> Element<'a, Message> {
+    let p = theme::palette(dark);
+    let mut bubble = column![
+        text(t!("formatting.by_hand_title", tool = tool).to_string())
+            .size(12.5)
+            .font(theme::UI_BOLD)
+            .color(p.text),
+        text(t!("formatting.by_hand_body").to_string())
+            .size(12)
+            .color(theme::muted_strong(dark)),
+    ]
+    .spacing(6);
+    for part in hint.split(" · ") {
+        let link = part.starts_with("http");
+        bubble = bubble.push(
+            text(part.to_string())
+                .size(12)
+                .font(theme::MONO)
+                .color(if link {
+                    theme::muted_strong(dark)
+                } else {
+                    p.accent
+                }),
+        );
+    }
+    container(bubble)
+        .padding([10, 12])
+        .max_width(320)
+        .style(theme::help_bubble(dark))
+        .into()
+}
+
 /// What can be done about the chosen tool: install it, remove it, or how to
 /// get it. Nothing to do: a dash.
 fn action<'a>(dark: bool, tool: &str, status: &FormattingStatus) -> Element<'a, Message> {
@@ -148,8 +191,10 @@ fn action<'a>(dark: bool, tool: &str, status: &FormattingStatus) -> Element<'a, 
     let Some(info) = catalog::tool(tool) else {
         return nothing();
     };
-    let small = |label: String, style: ButtonStyle| {
-        button(text(label).size(12)).padding([5, 12]).style(style)
+    let small = |icon: &str, label: String, style: ButtonStyle| {
+        button(with_picto(icon, label))
+            .padding([5, 12])
+            .style(style)
     };
     if status.installing.contains(info.id) {
         return text(t!("prefs.server_installing").to_string())
@@ -159,6 +204,7 @@ fn action<'a>(dark: bool, tool: &str, status: &FormattingStatus) -> Element<'a, 
     }
     theme::in_popin(|| match status.found.get(info.id) {
         Some(_) if status.removable.contains(info.id) => small(
+            "trash-2",
             t!("prefs.server_uninstall").to_string(),
             Box::new(theme::DangerTonal { dark }.style()),
         )
@@ -169,19 +215,18 @@ fn action<'a>(dark: bool, tool: &str, status: &FormattingStatus) -> Element<'a, 
             // How to get it, in a bubble: the command and where to look.
             Installer::Manual(hint) => tooltip(
                 small(
+                    "info",
                     t!("formatting.how_to").to_string(),
                     Box::new(theme::Outline { dark }.style()),
                 )
                 .on_press(Message::Preferences(PreferencesMessage::Help)),
-                container(text(hint.to_string()).size(12).font(theme::MONO))
-                    .padding([8, 10])
-                    .max_width(320)
-                    .style(theme::help_bubble(dark)),
+                by_hand_bubble(dark, info.label, hint),
                 tooltip::Position::Left,
             )
             .gap(6)
             .into(),
             _ => small(
+                "download",
                 t!("formatting.install_named", tool = info.label).to_string(),
                 Box::new(theme::Tonal { dark }.style()),
             )
@@ -196,21 +241,17 @@ fn action<'a>(dark: bool, tool: &str, status: &FormattingStatus) -> Element<'a, 
 fn current_card<'a>(dark: bool, status: &FormattingStatus) -> Option<Element<'a, Message>> {
     let current = status.current.as_ref()?;
     let language = catalog::language(current.language)?;
-    let p = theme::palette(dark);
-    let (line, tool) = match &current.choice {
+    let (line, why, tool): (String, Option<String>, Option<&'static str>) = match &current.choice {
         Choice::Use { tool, why } => (
-            t!(
-                "formatting.used_here",
-                tool = choice_label(tool).as_str(),
-                reason = reason(why).as_str()
-            )
-            .to_string(),
+            t!("formatting.used_here", tool = choice_label(tool).as_str()).to_string(),
+            Some(reason(why)),
             Some(*tool),
         ),
         Choice::Several(tools) => {
             let names: Vec<String> = tools.iter().map(|t| choice_label(t)).collect();
             (
                 t!("formatting.several", tools = names.join(", ").as_str()).to_string(),
+                None,
                 None,
             )
         }
@@ -231,7 +272,7 @@ fn current_card<'a>(dark: bool, status: &FormattingStatus) -> Option<Element<'a,
         dark,
         options,
         current.project_choice.as_deref().unwrap_or(""),
-        280.0,
+        220.0,
         move |tool| {
             Message::Preferences(PreferencesMessage::ProjectFormatterChosen(
                 root.clone(),
@@ -240,26 +281,63 @@ fn current_card<'a>(dark: bool, status: &FormattingStatus) -> Option<Element<'a,
             ))
         },
     );
-    let mut control = row![choose].spacing(10).align_y(Alignment::Center);
+    // What is used here, and why, as a pill.
+    let mut said = row![text(line).size(12.5).color(theme::muted_strong(dark))]
+        .spacing(8)
+        .align_y(Alignment::Center);
+    if let Some(why) = why {
+        said = said.push(
+            container(text(why).size(11.5))
+                .padding([2, 10])
+                .style(theme::pill(dark, theme::Tone::Quiet)),
+        );
+    }
+    let picto: Element<Message> = crate::popin::glyph("file", 20.0)
+        .map(|g| Element::from(g.color(theme::palette(dark).accent)))
+        .unwrap_or_else(|| text("").into());
+    let tile = container(picto)
+        .width(40)
+        .height(40)
+        .center_x(40)
+        .center_y(40)
+        .style(theme::popin_tile(dark, false));
+    let title = column![
+        text(t!("formatting.open_file", language = language.label).to_string())
+            .size(14)
+            .font(theme::UI_SEMIBOLD),
+        said,
+    ]
+    .spacing(4)
+    .width(Length::Fill);
+    let mut control = row![
+        text(t!("formatting.for_project", project = name.as_str()).to_string())
+            .size(13)
+            .color(theme::muted_strong(dark)),
+        super::help::button_for(
+            dark,
+            t!("formatting.project_help_title").to_string(),
+            t!("formatting.project_help").to_string(),
+            None,
+        ),
+        choose,
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
     if let Some(tool) = tool {
-        control = control.push(state(dark, language, tool, status));
-        control = control.push(action(dark, tool, status));
+        // What is missing can be had from here.
+        if !status.found.contains_key(tool) && catalog::tool(tool).is_some() {
+            control = control.push(action(dark, tool, status));
+        }
     }
     Some(
-        column![
-            text(t!("formatting.open_file", language = language.label).to_string())
-                .size(14)
-                .font(theme::UI_SEMIBOLD),
-            text(line).size(12.5).color(p.muted),
-            card_of_rows(
-                dark,
-                vec![setting_row(
-                    t!("formatting.for_project", project = name.as_str()).to_string(),
-                    control.into()
-                )]
-            ),
-        ]
-        .spacing(8)
+        container(
+            row![tile, title, control]
+                .spacing(14)
+                .align_y(Alignment::Center),
+        )
+        .padding([14, 16])
+        .width(Length::Fill)
+        .style(theme::settings_card(dark))
         .into(),
     )
 }
@@ -278,25 +356,29 @@ fn languages_card<'a>(
             t!("formatting.col_language").to_string(),
             Length::Fill,
             false,
-            dark
+            dark,
+            None,
         ),
         column_head(
             t!("formatting.col_tool").to_string(),
             COLUMNS[1],
             false,
-            dark
+            dark,
+            Some("formatting.col_tool_help"),
         ),
         column_head(
             t!("formatting.col_state").to_string(),
             COLUMNS[2],
             false,
-            dark
+            dark,
+            Some("formatting.col_state_help"),
         ),
         column_head(
             t!("formatting.col_action").to_string(),
             COLUMNS[3],
             true,
-            dark
+            dark,
+            None,
         ),
     ]
     .spacing(12)
@@ -333,9 +415,19 @@ fn languages_card<'a>(
     }));
     let table = card_of_rows(dark, rows);
     column![
-        text(t!("formatting.by_language").to_string())
-            .size(14)
-            .font(theme::UI_SEMIBOLD),
+        row![
+            text(t!("formatting.by_language").to_string())
+                .size(14)
+                .font(theme::UI_SEMIBOLD),
+            super::help::button_for(
+                dark,
+                t!("formatting.by_language").to_string(),
+                t!("formatting.by_language_help").to_string(),
+                None,
+            ),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
         table,
     ]
     .spacing(8)
@@ -343,25 +435,41 @@ fn languages_card<'a>(
     .into()
 }
 
+/// The title of a column; the ones that need it have a “?”.
 fn column_head<'a>(
     label: String,
     width: impl Into<Length>,
     right: bool,
     dark: bool,
+    help: Option<&'static str>,
 ) -> Element<'a, Message> {
-    container(
-        text(label.to_uppercase())
-            .size(11)
-            .font(theme::UI_SEMIBOLD)
-            .color(theme::muted_strong(dark)),
-    )
-    .width(width)
-    .align_x(if right {
-        iced::alignment::Horizontal::Right
-    } else {
-        iced::alignment::Horizontal::Left
-    })
-    .into()
+    let mut line = row![text(label.to_uppercase())
+        .size(11)
+        .font(theme::UI_SEMIBOLD)
+        .color(theme::muted_strong(dark))]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    if let Some(key) = help {
+        let (title, body) = match key {
+            "formatting.col_tool_help" => (
+                t!("formatting.col_tool").to_string(),
+                t!("formatting.col_tool_help").to_string(),
+            ),
+            _ => (
+                t!("formatting.col_state").to_string(),
+                t!("formatting.col_state_help").to_string(),
+            ),
+        };
+        line = line.push(super::help::button_for(dark, title, body, None));
+    }
+    container(line)
+        .width(width)
+        .align_x(if right {
+            iced::alignment::Horizontal::Right
+        } else {
+            iced::alignment::Horizontal::Left
+        })
+        .into()
 }
 
 fn prettier_card<'a>(config: &Config, dark: bool) -> Element<'a, Message> {

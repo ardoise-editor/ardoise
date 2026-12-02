@@ -707,11 +707,28 @@ impl PreferencesState {
             ));
         }
 
-        let search = text_input(&t!("prefs.search_placeholder"), &self.settings_filter)
+        let field = text_input(&t!("prefs.search_placeholder"), &self.settings_filter)
             .on_input(|v| Message::Preferences(PreferencesMessage::SettingsSearch(v)))
-            .padding([7, 10])
+            .padding(Padding {
+                top: 7.0,
+                right: 10.0,
+                bottom: 7.0,
+                left: 32.0,
+            })
             .size(13)
             .style(theme::Field::new(dark).style());
+        // A magnifier at the left of the field.
+        let search: Element<Message> = match crate::popin::glyph("search", 14.0) {
+            Some(glyph) => stack![
+                field,
+                container(glyph.color(theme::muted_strong(dark)))
+                    .height(Length::Fill)
+                    .padding([0, 11])
+                    .align_y(Alignment::Center),
+            ]
+            .into(),
+            None => field.into(),
+        };
         // In a small window the list of pages and the margins give their
         // room to the settings, whose labels would otherwise have none.
         let (nav_width, side) = if config.window_width < NARROW_WINDOW {
