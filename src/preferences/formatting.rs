@@ -290,6 +290,7 @@ fn current_card<'a>(dark: bool, status: &FormattingStatus) -> Option<Element<'a,
                 .style(theme::pill(dark, theme::Tone::Quiet)),
         );
     }
+    let said = said.wrap();
     let picto: Element<Message> = crate::popin::glyph("file", 20.0)
         .map(|g| Element::from(g.color(theme::palette(dark).accent)))
         .unwrap_or_else(|| text("").into());
@@ -328,7 +329,7 @@ fn current_card<'a>(dark: bool, status: &FormattingStatus) -> Option<Element<'a,
         }
     }
     // Too narrow for one line: the title above, what is set under it.
-    let inside: Element<Message> = if compact() {
+    let inside: Element<Message> = if super::help::room() < CARD_ROOM {
         column![
             row![tile, title].spacing(14).align_y(Alignment::Center),
             control,
@@ -349,6 +350,10 @@ fn current_card<'a>(dark: bool, status: &FormattingStatus) -> Option<Element<'a,
             .into(),
     )
 }
+
+/// Under this width the card of the open file folds in two: its title and
+/// what is said of it need room next to the project's choice.
+const CARD_ROOM: f32 = 1150.0;
 
 /// Whether the page is too narrow for the table: each line folds in two.
 fn compact() -> bool {
