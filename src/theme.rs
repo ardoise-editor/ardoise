@@ -1118,6 +1118,85 @@ impl Primary {
     }
 }
 
+/// The action that matters without ending anything (Apply, Install):
+/// a wash of the accent, a line of it.
+pub struct Tonal {
+    pub dark: bool,
+}
+
+impl Tonal {
+    pub fn style(self) -> impl Fn(&Theme, button::Status) -> button::Style {
+        let r = r_control();
+        move |_theme, status| {
+            let p = palette(self.dark);
+            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            let wash = Color {
+                a: if hovered { 0.28 } else { 0.16 },
+                ..p.accent
+            };
+            let look = rounded(
+                button_appearance(Some(wash), p.accent, border(p.accent, 1.0, R_ROW)),
+                r,
+            );
+            if status == button::Status::Disabled {
+                dimmed(look)
+            } else {
+                look
+            }
+        }
+    }
+}
+
+/// The round “?” of the help: a hairline circle, the accent when the pointer
+/// is over it.
+pub struct HelpMark {
+    pub dark: bool,
+}
+
+impl HelpMark {
+    pub fn style(self) -> impl Fn(&Theme, button::Status) -> button::Style {
+        move |_theme, status| {
+            let p = palette(self.dark);
+            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            let (ink, line) = if hovered {
+                (p.accent, p.accent)
+            } else {
+                (muted_strong(self.dark), p.border_strong)
+            };
+            button_appearance(
+                hovered.then_some(Color {
+                    a: 0.14,
+                    ..p.accent
+                }),
+                ink,
+                border(line, 1.0, 9.0),
+            )
+        }
+    }
+}
+
+/// The bubble of a help: darker than the popin, its own hairline.
+pub fn help_bubble(dark: bool) -> impl Fn(&Theme) -> container::Style {
+    let p = palette(dark);
+    let fill = if dark { rgb(0x1E, 0x1F, 0x23) } else { p.panel };
+    let line = if dark {
+        rgb(0x4A, 0x4D, 0x54)
+    } else {
+        p.border_strong
+    };
+    move |_theme: &Theme| container::Style {
+        text_color: Some(p.text),
+        background: Some(Background::Color(fill)),
+        border: border(line, 1.0, 8.0),
+        shadow: Shadow {
+            color: rgba(0, 0, 0, 0.35),
+            offset: Vector::new(0.0, 6.0),
+            blur_radius: 16.0,
+        },
+        ..container::Style::default()
+    }
+}
+
 /// A tab of a popin: muted text, the open one lit (its line is drawn under
 /// it by the caller).
 pub struct PopinTab {

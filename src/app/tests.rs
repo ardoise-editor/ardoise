@@ -2404,7 +2404,15 @@ mod look_tests {
                 app.plugins.dialogs.push((key, "Drop public.items?".into()));
             }
             "about" => app.overlay = ActiveOverlay::About,
-            "prefs" => app.show_preferences = true,
+            "prefs" => {
+                app.open_preferences();
+                // Something waits, to see the dots and the footer.
+                if std::env::var("PENDING").is_ok() {
+                    let draft = &mut app.preferences.draft;
+                    draft.font_size = 15.0;
+                    draft.show_minimap = !draft.show_minimap;
+                }
+            }
             "prefs_shortcuts" => {
                 for id in ["ardoise.git", "ardoise.terminal"] {
                     let manifest = ardoise_plugin::manifest::Manifest::parse(&format!(

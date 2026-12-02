@@ -71,20 +71,6 @@ impl Group {
         })
     }
 
-    /// Whether the group has a Reset button: the ones made of switches and
-    /// choices, not the lists the user wrote.
-    pub fn resettable(self) -> bool {
-        matches!(
-            self,
-            Group::Display
-                | Group::Indentation
-                | Group::Typing
-                | Group::Completion
-                | Group::Files
-                | Group::Search
-        )
-    }
-
     /// Where the group is, as the results of a search say it.
     fn place(self) -> String {
         match self.page() {
@@ -566,22 +552,12 @@ pub fn all<'a>(state: &'a PreferencesState, ctx: &Context<'_>) -> Vec<Setting<'a
     }
 
     // ── Projects ────────────────────────────────────────────────────────
-    let exclude = row![
-        text_input("node_modules/, *.log, dist/", &state.exclude_draft)
-            .on_input(|v| msg(PreferencesMessage::ExcludeTyped(v)))
-            .on_submit(Message::SetProjectsExclude(state.exclude_draft.clone()))
-            .padding([6, 10])
-            .size(13)
-            .width(260)
-            .style(theme::Field::new(dark).style()),
-        small_button(
-            dark,
-            t!("prefs.apply").to_string(),
-            Some(Message::SetProjectsExclude(state.exclude_draft.clone())),
-        ),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
+    let exclude = text_input("node_modules/, *.log, dist/", &state.exclude_draft)
+        .on_input(|v| msg(PreferencesMessage::ExcludeTyped(v)))
+        .padding([6, 10])
+        .size(13)
+        .width(300)
+        .style(theme::Field::new(dark).style());
     let label = t!("prefs.projects_exclude").to_string();
     add(
         Group::Projects,
@@ -600,7 +576,9 @@ pub fn all<'a>(state: &'a PreferencesState, ctx: &Context<'_>) -> Vec<Setting<'a
                 switch(
                     dark,
                     config.projects_hide_ignored,
-                    Message::ToggleHideIgnored,
+                    msg(PreferencesMessage::HideIgnoredToggled(
+                        !config.projects_hide_ignored,
+                    )),
                 ),
             ),
         );
@@ -613,7 +591,6 @@ pub fn all<'a>(state: &'a PreferencesState, ctx: &Context<'_>) -> Vec<Setting<'a
             &state.scratch_draft,
         )
         .on_input(|v| msg(PreferencesMessage::ScratchDirTyped(v)))
-        .on_submit(Message::SetScratchDir(state.scratch_draft.clone()))
         .padding([6, 10])
         .size(13)
         .width(300)
@@ -626,7 +603,7 @@ pub fn all<'a>(state: &'a PreferencesState, ctx: &Context<'_>) -> Vec<Setting<'a
         small_button(
             dark,
             t!("prefs.scratch_reset").to_string(),
-            Some(Message::SetScratchDir(String::new())),
+            Some(msg(PreferencesMessage::ScratchDirTyped(String::new()))),
         ),
     ]
     .spacing(8)
@@ -790,11 +767,11 @@ pub fn all<'a>(state: &'a PreferencesState, ctx: &Context<'_>) -> Vec<Setting<'a
     let seg = |label: String, is_dark: bool| {
         button(text(label).size(12))
             .padding([3, 12])
-            .on_press(Message::ThemeChanged(is_dark))
+            .on_press(msg(PreferencesMessage::ThemeSet(is_dark)))
             .style(
                 (theme::Segment {
                     dark,
-                    active: dark == is_dark,
+                    active: config.dark_mode == is_dark,
                     radius: theme::R_SM,
                 })
                 .style(),
@@ -846,11 +823,11 @@ pub fn all<'a>(state: &'a PreferencesState, ctx: &Context<'_>) -> Vec<Setting<'a
         config.spell_language.clone()
     };
     let select = pick_list(languages, Some(chosen), move |picked| {
-        Message::SpellLanguage(if picked == auto {
+        msg(PreferencesMessage::SpellLanguageSet(if picked == auto {
             String::new()
         } else {
             picked
-        })
+        }))
     })
     .padding([6, 12])
     .width(150)
@@ -921,30 +898,21 @@ pub fn blocks<'a>(
         } else {
             group.title()
         };
-        let mut head = row![text(title)
+        let mut head = row![text(title.clone())
             .size(12)
             .font(theme::UI_SEMIBOLD)
             .color(theme::muted_strong(dark))]
-        .align_y(Alignment::Center)
-        .push(Space::new().width(Length::Fill));
-        if group.resettable() && !place_in_title {
-            head = head.push(
-                button(
-                    text(t!("prefs.reset").to_string())
-                        .size(11.5)
-                        .color(theme::muted_strong(dark)),
-                )
-                .padding([2, 8])
-                .on_press(msg(PreferencesMessage::ResetGroup(*group)))
-                .style(
-                    (theme::GhostButton {
-                        dark,
-                        active: false,
-                    })
-                    .style(),
-                ),
-            );
+        .spacing(8)
+        .align_y(Alignment::Center);
+        if !place_in_title {
+            head = head.push(super::help::button_for(
+                dark,
+                title,
+                super::help::group_body(*group),
+                None,
+            ));
         }
+        head = head.push(Space::new().width(Length::Fill));
         page = page.push(column![head, card_of_rows(dark, rows)].spacing(8));
     }
     page.into()

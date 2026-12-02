@@ -581,6 +581,10 @@ pub enum Message {
     /// The Preferences window is taken hold of (moved, resized), followed
     /// to where the pointer goes, and let go.
     PrefsDragStart(crate::preferences::PrefsGrab),
+    /// The Preferences: what waits is applied (the window stays).
+    PrefsApply,
+    /// The Preferences: what waits is given up.
+    PrefsCancel,
     PrefsDragMove(iced::Point),
     PrefsDragEnd,
     SidebarResizeStart,
@@ -1438,6 +1442,9 @@ impl ArdoiseApp {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let had_preferences = self.show_preferences;
         let mut task = self.update_message(message);
+        if had_preferences {
+            self.sync_preferences();
+        }
         // The Git plugin may have come or gone.
         self.projects
             .set_hide_ignored(self.config.projects_hide_ignored && self.git_installed());
@@ -2180,7 +2187,7 @@ impl ArdoiseApp {
             let (x, y, w, h) = self.prefs_rect();
             let window = container(se_theme::in_popin(|| {
                 self.preferences.view(
-                    &self.config,
+                    dark,
                     self.capturing,
                     &self.servers,
                     &self.plugins,
@@ -3151,7 +3158,12 @@ impl ArdoiseApp {
                 Message::ScratchDirChosen,
             ),
             Message::ScratchDirChosen(Some(dir)) => {
-                self.set_scratch_dir(dir.to_string_lossy().into_owned())
+                let dir = dir.to_string_lossy().into_owned();
+                // In the Preferences the folder waits for Apply.
+                if self.show_preferences {
+                    return self.prefs_update(PreferencesMessage::ScratchDirTyped(dir));
+                }
+                self.set_scratch_dir(dir)
             }
             Message::ScratchDirChosen(None) => Task::none(),
             Message::SetScratchDir(dir) => self.set_scratch_dir(dir),
@@ -3513,7 +3525,7 @@ impl ArdoiseApp {
                 Task::none()
             }
             Message::OpenLintSettings => {
-                self.show_preferences = true;
+                self.open_preferences();
                 // Without the Lint plugin there is no Lint page: the plugins.
                 let page = if self.plugins.linter().is_some() {
                     crate::preferences::PrefsPage::Lint
@@ -4338,7 +4350,16 @@ impl ArdoiseApp {
                 Task::none()
             }
             Message::TogglePreferences => {
-                self.show_preferences = !self.show_preferences;
+                if self.show_preferences {
+                    self.close_preferences()
+                } else {
+                    self.open_preferences();
+                    Task::none()
+                }
+            }
+            Message::PrefsApply => self.apply_preferences(),
+            Message::PrefsCancel => {
+                self.cancel_preferences();
                 Task::none()
             }
             Message::ToggleTheme => {
@@ -4406,18 +4427,16 @@ impl ArdoiseApp {
                 command
             }
             Message::Preferences(msg) => {
-                // A language's completion setting: its servers start again
-                // with it.
+                // Clearing a history, no longer trusting a folder: these act
+                // at once, they are not settings waiting for Apply.
                 if matches!(
-                    &msg,
-                    PreferencesMessage::CompletionOption(..)
-                        | PreferencesMessage::ResetGroup(crate::preferences::Group::Completion)
+                    msg,
+                    PreferencesMessage::UntrustFolder(_) | PreferencesMessage::ClearHistory(_)
                 ) {
-                    let _ = self.preferences.update(msg, &mut self.config);
-                    self.config_dirty = true;
-                    crate::lsp::set_completion_options(&self.config.completion_options);
-                    self.completion_servers_restarted();
-                    return Task::future(crate::lsp::restart_servers()).discard();
+                    if self.preferences.update(msg, &mut self.config) {
+                        self.config_dirty = true;
+                    }
+                    return Task::none();
                 }
                 // The Lint page shows the settings of the Lint plugin, the page
                 // of a plugin its own.
@@ -4425,12 +4444,12 @@ impl ArdoiseApp {
                     msg,
                     PreferencesMessage::PageSelected(crate::preferences::PrefsPage::Lint)
                 ) {
-                    let _ = self.preferences.update(msg, &mut self.config);
-                    return self.plugin_lint_settings_open();
+                    let moved = self.prefs_update(msg);
+                    return Task::batch([moved, self.plugin_lint_settings_open()]);
                 }
                 if let PreferencesMessage::PluginPageSelected(id) = &msg {
                     let id = id.clone();
-                    let _ = self.preferences.update(msg, &mut self.config);
+                    let moved = self.prefs_update(msg);
                     let spelling = self
                         .plugins
                         .get(&id)
@@ -4440,7 +4459,7 @@ impl ArdoiseApp {
                     } else {
                         Task::none()
                     };
-                    return Task::batch([self.plugin_settings_show(&id), dictionaries]);
+                    return Task::batch([moved, self.plugin_settings_show(&id), dictionaries]);
                 }
                 let servers_page = matches!(
                     msg,
@@ -4452,7 +4471,7 @@ impl ArdoiseApp {
                     msg,
                     PreferencesMessage::PageSelected(crate::preferences::PrefsPage::Plugins)
                 ) {
-                    let _ = self.preferences.update(msg, &mut self.config);
+                    let moved = self.prefs_update(msg);
                     let list =
                         if matches!(self.plugins.registry, crate::plugins::Registry::Loaded(_)) {
                             Task::none()
@@ -4460,18 +4479,16 @@ impl ArdoiseApp {
                             self.plugin_update(crate::plugins::PluginMsg::LoadRegistry)
                         };
                     let updates = self.plugin_update(crate::plugins::PluginMsg::CheckUpdates);
-                    return Task::batch([list, updates]);
+                    return Task::batch([moved, list, updates]);
                 }
-                if self.preferences.update(msg, &mut self.config) {
-                    self.config_dirty = true;
-                }
+                let moved = self.prefs_update(msg);
                 if self.preferences.page == crate::preferences::PrefsPage::Formatting {
                     self.refresh_formatting();
                 }
                 if servers_page {
-                    return check_servers();
+                    return Task::batch([moved, check_servers()]);
                 }
-                Task::none()
+                moved
             }
             Message::About => {
                 self.overlay = ActiveOverlay::About;
@@ -4807,7 +4824,7 @@ impl ArdoiseApp {
             Message::OpenShortcuts => {
                 self.capturing = None;
                 self.overlay = ActiveOverlay::None;
-                self.show_preferences = true;
+                self.open_preferences();
                 self.handle(Message::Preferences(PreferencesMessage::PageSelected(
                     crate::preferences::PrefsPage::Shortcuts,
                 )))
@@ -4895,12 +4912,21 @@ impl ArdoiseApp {
                         self.set_status(t!("shortcuts.reserved"), true);
                         return Task::none();
                     }
-                    if self.config.shortcuts.conflicts(target, &sc) {
+                    // In the Preferences the new key waits for Apply.
+                    let shown = self.show_preferences;
+                    let config = if shown {
+                        &mut self.preferences.draft
+                    } else {
+                        &mut self.config
+                    };
+                    if config.shortcuts.conflicts(target, &sc) {
                         self.set_status(t!("shortcuts.conflict"), true);
                         return Task::none();
                     }
-                    *self.config.shortcuts.slot_mut(target) = sc;
-                    self.config.save();
+                    *config.shortcuts.slot_mut(target) = sc;
+                    if !shown {
+                        self.config.save();
+                    }
                     self.capturing = None;
                     return Task::none();
                 }
@@ -5649,7 +5675,7 @@ impl ArdoiseApp {
                         self.overlay = ActiveOverlay::None;
                     }
                 } else if self.show_preferences {
-                    self.show_preferences = false;
+                    return self.close_preferences();
                 } else if self.show_search {
                     self.show_search = false;
                 }
@@ -9260,6 +9286,8 @@ mod lint;
 mod plugin_grid;
 #[path = "app/plugins.rs"]
 mod plugins;
+#[path = "app/prefs.rs"]
+mod prefs;
 #[path = "app/project_ops.rs"]
 mod project_ops;
 #[path = "app/results.rs"]

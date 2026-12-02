@@ -3,14 +3,18 @@
 
 use iced::{
     widget::{
-        button, column, container, pick_list, row, scrollable, slider, text, text_input, Space,
+        button, column, container, pick_list, row, scrollable, slider, stack, text, text_input,
+        Space,
     },
     Alignment, Element, Length, Padding,
 };
 
 mod groups;
 pub use groups::{Group, HistoryKind};
+pub mod chrome;
+pub mod draft;
 pub mod formatting;
+pub mod help;
 mod plugins;
 
 use crate::{
@@ -84,8 +88,13 @@ pub enum PreferencesMessage {
     FinalNewlineToggled(bool),
     DefaultEncodingChanged(String),
     DefaultLineEndingChanged(String),
-    /// A block of settings put back to its defaults.
-    ResetGroup(Group),
+    /// The settings of a page put back to their defaults.
+    ResetPage(PrefsPage),
+    ThemeSet(bool),
+    /// The “?” was pressed: its bubble is the answer, nothing else happens.
+    Help,
+    HideIgnoredToggled(bool),
+    SpellLanguageSet(String),
     /// An abbreviation of an action removed: the action, the abbreviation.
     AbbreviationRemove(String, String),
     SnippetTrigger(String),
@@ -204,6 +213,11 @@ pub struct ServerStatus {
 }
 
 pub struct PreferencesState {
+    /// What the pages show and change: nothing reaches the editor until it
+    /// is applied.
+    pub draft: Config,
+    /// The settings as they were when the window opened (or last applied).
+    pub baseline: Config,
     pub page: PrefsPage,
     /// The plugin whose settings are the page, on `PrefsPage::PluginSettings`.
     pub plugin_page: Option<String>,
@@ -225,6 +239,8 @@ pub struct PreferencesState {
 impl PreferencesState {
     pub fn from_config(config: &Config) -> Self {
         Self {
+            draft: config.clone(),
+            baseline: config.clone(),
             page: PrefsPage::Editor,
             plugin_page: None,
             scratch_draft: config.scratch_dir.clone(),
@@ -238,13 +254,44 @@ impl PreferencesState {
         }
     }
 
+    /// The window opens: the draft is the settings as they are.
+    pub fn begin(&mut self, config: &Config) {
+        self.draft = config.clone();
+        self.baseline = config.clone();
+        self.scratch_draft = config.scratch_dir.clone();
+        self.exclude_draft = config.projects_exclude.join(", ");
+    }
+
+    /// The fields changed and not applied.
+    pub fn pending(&self) -> Vec<String> {
+        draft::changed(&self.baseline, &self.draft)
+    }
+
+    /// Whether a page has something waiting.
+    pub fn page_pending(&self, page: PrefsPage) -> bool {
+        let pending = self.pending();
+        draft::fields(page)
+            .iter()
+            .any(|f| pending.iter().any(|p| p == f))
+    }
+
+    /// Abandons what was changed: the draft is what the window opened with.
+    pub fn cancel(&mut self) {
+        let baseline = self.baseline.clone();
+        self.begin(&baseline);
+    }
+
     /// Applies a change. Returns whether the config changed (page
     /// navigation doesn't touch it).
     pub fn update(&mut self, msg: PreferencesMessage, config: &mut Config) -> bool {
         match msg {
             PreferencesMessage::ExcludeTyped(v) => {
+                config.projects_exclude = v
+                    .split(',')
+                    .map(|p| p.trim().to_string())
+                    .filter(|p| !p.is_empty())
+                    .collect();
                 self.exclude_draft = v;
-                return false;
             }
             PreferencesMessage::ShortcutFilter(v) => {
                 self.shortcut_filter = v;
@@ -344,8 +391,8 @@ impl PreferencesState {
                 config.word_wrap = v;
             }
             PreferencesMessage::ScratchDirTyped(v) => {
+                config.scratch_dir = v.trim().to_string();
                 self.scratch_draft = v;
-                return false;
             }
             PreferencesMessage::FontFamilySet(v) => {
                 config.font_family = v.trim().to_string();
@@ -387,55 +434,18 @@ impl PreferencesState {
             PreferencesMessage::DefaultLineEndingChanged(v) => {
                 config.default_line_ending = if v == "LF" { String::new() } else { v };
             }
-            PreferencesMessage::ResetGroup(group) => {
-                let d = Config::default();
-                match group {
-                    Group::Display => {
-                        config.font_size = d.font_size;
-                        config.font_family = d.font_family;
-                        config.show_line_numbers = d.show_line_numbers;
-                        config.highlight_current_line = d.highlight_current_line;
-                        config.show_minimap = d.show_minimap;
-                        config.show_page_guide = d.show_page_guide;
-                        config.page_guide_column = d.page_guide_column;
-                        config.show_indent_guides = d.show_indent_guides;
-                        config.show_whitespace = d.show_whitespace;
-                        config.word_wrap = d.word_wrap;
-                    }
-                    Group::Indentation => {
-                        config.tab_width = d.tab_width;
-                        config.use_spaces = d.use_spaces;
-                        config.auto_indent = d.auto_indent;
-                        config.detect_indent = d.detect_indent;
-                    }
-                    Group::Typing => {
-                        config.autocomplete_brackets = d.autocomplete_brackets;
-                        config.autocomplete_quotes = d.autocomplete_quotes;
-                        config.match_brackets = d.match_brackets;
-                        config.highlight_word = d.highlight_word;
-                        config.camel_double_click = d.camel_double_click;
-                        config.camel_keyboard = d.camel_keyboard;
-                    }
-                    Group::Completion => {
-                        config.completion_enabled = d.completion_enabled;
-                        config.completion_auto = d.completion_auto;
-                        config.completion_options = d.completion_options;
-                    }
-                    Group::Files => {
-                        config.auto_save = d.auto_save;
-                        config.format_on_save = d.format_on_save;
-                        config.trim_trailing_whitespace = d.trim_trailing_whitespace;
-                        config.final_newline_on_save = d.final_newline_on_save;
-                        config.default_encoding = d.default_encoding;
-                        config.default_line_ending = d.default_line_ending;
-                    }
-                    Group::Search => {
-                        config.everywhere_text = d.everywhere_text;
-                    }
-                    // The lists the user wrote have nothing to go back to.
-                    _ => return false,
+            PreferencesMessage::ResetPage(page) => {
+                if !draft::resettable(page) {
+                    return false;
                 }
+                draft::reset(config, page);
+                self.exclude_draft = config.projects_exclude.join(", ");
+                self.scratch_draft = config.scratch_dir.clone();
             }
+            PreferencesMessage::Help => return false,
+            PreferencesMessage::ThemeSet(dark) => config.dark_mode = dark,
+            PreferencesMessage::HideIgnoredToggled(on) => config.projects_hide_ignored = on,
+            PreferencesMessage::SpellLanguageSet(code) => config.spell_language = code,
             PreferencesMessage::AbbreviationRemove(command, abbreviation) => {
                 if let Some(list) = config.action_abbreviations.get_mut(&command) {
                     list.retain(|a| *a != abbreviation);
@@ -507,8 +517,7 @@ impl PreferencesState {
                 return false;
             }
             PreferencesMessage::LocaleChanged(v) => {
-                config.locale = v.clone();
-                rust_i18n::set_locale(&v);
+                config.locale = v;
             }
         }
         true
@@ -517,13 +526,27 @@ impl PreferencesState {
     /// The whole window: title row, navigation column, page.
     pub fn view<'a>(
         &'a self,
-        config: &Config,
+        dark: bool,
         capturing: Option<ShortcutTarget>,
         servers: &ServerStatus,
         plugin_state: &'a crate::plugins::Plugins,
         spell_choices: &[String],
     ) -> Element<'a, Message> {
-        let dark = config.dark_mode;
+        // The rows know which of their settings wait for Apply.
+        help::with_pending(dark, self.pending(), || {
+            self.window(dark, capturing, servers, plugin_state, spell_choices)
+        })
+    }
+
+    fn window<'a>(
+        &'a self,
+        dark: bool,
+        capturing: Option<ShortcutTarget>,
+        servers: &ServerStatus,
+        plugin_state: &'a crate::plugins::Plugins,
+        spell_choices: &[String],
+    ) -> Element<'a, Message> {
+        let config = &self.draft;
         let p = theme::palette(dark);
 
         let title_row = crate::popin::header(
@@ -550,13 +573,30 @@ impl PreferencesState {
             other if other.shown(plugin_state) => other,
             _ => PrefsPage::Editor,
         };
-        let nav_entry = |label: String, msg: PreferencesMessage, selected: bool| {
-            button(text(label).size(13))
+        let pending = self.pending();
+        let waits = |page: PrefsPage| self.page_pending(page);
+        let nav_entry = |label: String, msg: PreferencesMessage, selected: bool, waiting: bool| {
+            let entry: Element<Message> = button(text(label).size(13))
                 .padding([8, 12])
                 .width(Length::Fill)
                 .on_press(Message::Preferences(msg))
                 .style((theme::SidebarRow { dark, selected }).style())
+                .into();
+            // The dot of a page with something waiting, at its right.
+            if waiting {
+                stack![
+                    entry,
+                    container(chrome::dot(dark))
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .padding([0, 12])
+                        .align_x(iced::alignment::Horizontal::Right)
+                        .align_y(Alignment::Center),
+                ]
                 .into()
+            } else {
+                entry
+            }
         };
         let mut nav_items: Vec<Element<Message>> = Vec::new();
         for page in PrefsPage::ALL
@@ -568,10 +608,19 @@ impl PreferencesState {
                 for (id, name) in &plugin_pages {
                     let selected = shown == PrefsPage::PluginSettings
                         && current_plugin.is_some_and(|(page_id, _)| page_id == id);
+                    let waiting = (id == crate::plugins::migrate::GIT
+                        && ["everywhere_git", "projects_hide_ignored"]
+                            .iter()
+                            .any(|f| pending.iter().any(|p| p == f)))
+                        || (id == crate::plugins::migrate::SPELL
+                            && ["spell_check", "spell_language"]
+                                .iter()
+                                .any(|f| pending.iter().any(|p| p == f)));
                     nav_items.push(nav_entry(
                         name.clone(),
                         PreferencesMessage::PluginPageSelected(id.clone()),
                         selected,
+                        waiting,
                     ));
                 }
             }
@@ -579,6 +628,7 @@ impl PreferencesState {
                 page.label(),
                 PreferencesMessage::PageSelected(*page),
                 shown == *page,
+                waits(*page) && *page != PrefsPage::PluginSettings,
             ));
         }
 
@@ -604,7 +654,7 @@ impl PreferencesState {
                 border: iced::Border {
                     color: iced::Color::TRANSPARENT,
                     width: 0.0,
-                    radius: iced::border::Radius::default().bottom_left(theme::R_POPIN - 1.0),
+                    radius: iced::border::Radius::default(),
                 },
                 shadow: iced::Shadow::default(),
                 ..container::Style::default()
@@ -696,8 +746,18 @@ impl PreferencesState {
                 _ => shown.title(),
             }
         };
+        let mut head = row![text(page_title.clone()).size(22).font(theme::UI_BOLD)]
+            .spacing(10)
+            .align_y(Alignment::Center);
+        if let (false, Some(body)) = (searching, help::page_body(shown)) {
+            head = head.push(help::button_for(dark, page_title, body, None));
+        }
+        head = head.push(Space::new().width(Length::Fill));
+        if !searching && draft::resettable(shown) {
+            head = head.push(chrome::reset_button(dark, shown));
+        }
         let content = scrollable(
-            column![text(page_title).size(22).font(theme::UI_BOLD), page,]
+            column![head, page,]
                 .spacing(18)
                 .padding(Padding {
                     top: 26.0,
@@ -717,6 +777,7 @@ impl PreferencesState {
                 .width(Length::Fill)
                 .style(theme::popin_rule(dark)),
             row![nav, content].height(Length::Fill),
+            chrome::footer(dark, pending.len()),
         ])
         .style(theme::popin_card(dark))
         .into()
@@ -870,11 +931,17 @@ const NARROW_WINDOW: f32 = 760.0;
 
 /// A label on the left, its control on the right.
 fn setting_row<'a>(label: String, control: Element<'a, Message>) -> Element<'a, Message> {
-    row![text(label).size(13).width(Length::Fill), control]
-        .spacing(16)
-        .padding([12, 16])
-        .align_y(Alignment::Center)
-        .into()
+    let waiting = help::spec_of(&label).is_some_and(|spec| help::waiting(spec.fields));
+    let dark = help::dark();
+    let line: Element<Message> = row![
+        container(help::labelled(label)).width(Length::Fill),
+        control
+    ]
+    .spacing(16)
+    .padding([12, 16])
+    .align_y(Alignment::Center)
+    .into();
+    chrome::marked(line, dark, waiting)
 }
 
 /// Rows on a bordered card, separated by hairlines.
@@ -1732,36 +1799,58 @@ mod tests {
     }
 
     #[test]
-    fn a_block_goes_back_to_its_defaults_and_a_list_has_nothing_to_go_back_to() {
+    fn a_page_goes_back_to_its_defaults_and_a_list_has_nothing_to_go_back_to() {
         let defaults = Config::default();
         let mut config = Config {
             font_size: 22.0,
             show_minimap: !defaults.show_minimap,
-            word_wrap: !defaults.word_wrap,
             tab_width: 8,
             auto_save: !defaults.auto_save,
-            trim_trailing_whitespace: true,
             default_line_ending: "CRLF".into(),
+            dark_mode: !defaults.dark_mode,
             ..Config::default()
         };
         let mut state = PreferencesState::from_config(&config);
-        assert!(state.update(PreferencesMessage::ResetGroup(Group::Display), &mut config));
-        assert_eq!(config.font_size, defaults.font_size);
-        assert_eq!(config.show_minimap, defaults.show_minimap);
-        assert_eq!(config.word_wrap, defaults.word_wrap);
-        // The other blocks keep what they have.
-        assert_eq!(config.tab_width, 8);
         assert!(state.update(
-            PreferencesMessage::ResetGroup(Group::Indentation),
+            PreferencesMessage::ResetPage(PrefsPage::Editor),
             &mut config
         ));
+        assert_eq!(config.font_size, defaults.font_size);
+        assert_eq!(config.show_minimap, defaults.show_minimap);
         assert_eq!(config.tab_width, defaults.tab_width);
-        assert!(state.update(PreferencesMessage::ResetGroup(Group::Files), &mut config));
         assert_eq!(config.auto_save, defaults.auto_save);
-        assert!(!config.trim_trailing_whitespace && config.default_line_ending.is_empty());
+        assert!(config.default_line_ending.is_empty());
+        // The other pages keep what they have.
+        assert_ne!(config.dark_mode, defaults.dark_mode);
         // A list: nothing changes.
-        assert!(!state.update(PreferencesMessage::ResetGroup(Group::Snippets), &mut config));
-        assert!(Group::Display.resettable() && !Group::Trust.resettable());
+        assert!(!state.update(
+            PreferencesMessage::ResetPage(PrefsPage::Snippets),
+            &mut config
+        ));
+    }
+
+    #[test]
+    fn what_is_changed_waits_until_it_is_applied_or_given_up() {
+        let mut config = Config::default();
+        let mut state = PreferencesState::from_config(&config);
+        assert!(state.pending().is_empty());
+        // The draft is what the pages change.
+        let mut draft = std::mem::take(&mut state.draft);
+        state.update(PreferencesMessage::FontSizeChanged(20.0), &mut draft);
+        state.update(PreferencesMessage::ThemeSet(!config.dark_mode), &mut draft);
+        state.draft = draft;
+        assert_eq!(state.pending(), ["dark_mode", "font_size"]);
+        assert!(state.page_pending(PrefsPage::Editor));
+        assert!(state.page_pending(PrefsPage::Appearance));
+        assert!(!state.page_pending(PrefsPage::Formatting));
+        // The settings of the editor have not moved.
+        assert_eq!(config.font_size, Config::default().font_size);
+        state.cancel();
+        assert!(state.pending().is_empty());
+        assert_eq!(state.draft.font_size, config.font_size);
+        config.font_size = 9.0;
+        state.begin(&config);
+        assert_eq!(state.draft.font_size, 9.0);
     }
 
     #[test]
@@ -2014,7 +2103,6 @@ mod tests {
             &mut config,
         );
         assert_eq!(config.locale, "en");
-        assert_eq!(rust_i18n::locale().to_string(), "en");
     }
 
     #[test]

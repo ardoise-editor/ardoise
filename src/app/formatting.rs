@@ -309,12 +309,12 @@ impl ArdoiseApp {
                 choice: choose::choose(
                     language,
                     Some(file),
-                    &self.config.formatters,
-                    &self.config.project_formatters,
+                    &self.prefs_config().formatters,
+                    &self.prefs_config().project_formatters,
                 ),
                 project_choice: project
                     .to_str()
-                    .and_then(|p| self.config.project_formatters.get(p))
+                    .and_then(|p| self.prefs_config().project_formatters.get(p))
                     .and_then(|chosen| chosen.get(language.id))
                     .cloned(),
                 project,
@@ -332,7 +332,7 @@ impl ArdoiseApp {
 
     /// The Formatting page of the preferences, from the banner.
     pub(super) fn open_formatting(&mut self) -> Task<Message> {
-        self.show_preferences = true;
+        self.open_preferences();
         self.format_offer = None;
         self.handle(Message::Preferences(
             crate::preferences::PreferencesMessage::PageSelected(

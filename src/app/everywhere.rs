@@ -1120,7 +1120,7 @@ impl ArdoiseApp {
             }
             Row::Page(page) => {
                 self.overlay = ActiveOverlay::None;
-                self.show_preferences = true;
+                self.open_preferences();
                 self.handle(Message::Preferences(PreferencesMessage::PageSelected(page)))
             }
             Row::Found(plugin, item) => {

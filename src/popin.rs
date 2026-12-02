@@ -309,23 +309,34 @@ pub fn frame<'a, M: Clone + 'a>(
             .width(Length::Fill),
     );
     if let Some((secondary, actions)) = parts.footer {
-        let bar = row(secondary)
-            .spacing(8)
-            .align_y(Alignment::Center)
-            .push(Space::new().width(Length::Fill))
-            .push(row(actions).spacing(8).align_y(Alignment::Center));
-        card = card.push(hairline(dark)).push(
-            container(bar)
-                .height(FOOTER)
-                .padding([0.0, 16.0])
-                .align_y(Alignment::Center)
-                .style(theme::popin_footer(dark)),
-        );
+        card = card.push(footer(dark, secondary, actions));
     }
     container(card)
         .width(parts.width)
         .style(theme::popin_card(dark))
         .into()
+}
+
+/// The footer of a popin: a hairline, then the bar of the actions.
+pub fn footer<'a, M: 'a>(
+    dark: bool,
+    secondary: Vec<Element<'a, M>>,
+    actions: Vec<Element<'a, M>>,
+) -> Element<'a, M> {
+    let bar = row(secondary)
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .push(Space::new().width(Length::Fill))
+        .push(row(actions).spacing(8).align_y(Alignment::Center));
+    column![
+        hairline(dark),
+        container(bar)
+            .height(FOOTER)
+            .padding([0.0, 16.0])
+            .align_y(Alignment::Center)
+            .style(theme::popin_footer(dark)),
+    ]
+    .into()
 }
 
 /// A popin with a header, a body and, if it has some, actions.
@@ -369,6 +380,7 @@ pub fn action<'a, M: Clone + 'a>(
             .style(),
         ),
         Action::Primary => b.style(theme::Primary { dark }.style()),
+        Action::Tonal => b.style(theme::Tonal { dark }.style()),
         Action::Danger => b.style(theme::Danger { dark }.style()),
     })
     .into()
@@ -378,6 +390,8 @@ pub fn action<'a, M: Clone + 'a>(
 pub enum Action {
     Cancel,
     Primary,
+    /// Apply, Install: important, and it concludes nothing.
+    Tonal,
     Danger,
 }
 
