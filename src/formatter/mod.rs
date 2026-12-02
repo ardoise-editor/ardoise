@@ -168,6 +168,44 @@ fn extra_of(tool: &str, style: &Style) -> options::Extra {
     options::extra(tool, &style.options.get(tool).cloned().unwrap_or_default())
 }
 
+/// The configuration file the editor writes for a tool where the project has
+/// none (dprint can do nothing without one; ktlint reads its style from an
+/// `.editorconfig`): its name and its text.
+pub fn config_file(
+    tool: &str,
+    dir: Option<&Path>,
+    style: &Style,
+) -> Option<(&'static str, String)> {
+    if dir.is_some_and(|dir| choose::has_settings(tool, dir)) {
+        return None;
+    }
+    extra_of(tool, style).file
+}
+
+/// Writes a configuration file in a folder of its own, and puts its path
+/// where the arguments say `{file}`. The folder goes with what it returns.
+pub fn place_file(
+    args: &mut [String],
+    file: Option<(&'static str, String)>,
+) -> Option<std::path::PathBuf> {
+    let (name, text) = file?;
+    static MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let folder = std::env::temp_dir().join(format!(
+        "ardoise-format-{}-{}",
+        std::process::id(),
+        MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&folder).ok()?;
+    let path = folder.join(name);
+    std::fs::write(&path, text).ok()?;
+    for arg in args.iter_mut() {
+        if arg.contains("{file}") {
+            *arg = arg.replace("{file}", &path.to_string_lossy());
+        }
+    }
+    Some(folder)
+}
+
 /// The environment a tool is run with: what some of its settings are told by.
 pub fn environment(tool: &str, dir: Option<&Path>, style: &Style) -> Vec<(String, String)> {
     if dir.is_some_and(|dir| choose::has_settings(tool, dir)) {
@@ -176,8 +214,18 @@ pub fn environment(tool: &str, dir: Option<&Path>, style: &Style) -> Vec<(String
     extra_of(tool, style).env
 }
 
-/// Longest a formatter may run before it is killed.
+/// Longest a formatter may run before it is killed (dprint compiles its
+/// plugins the first time).
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Removes the folder of a configuration written for a run.
+struct Cleanup(std::path::PathBuf);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 fn spawn(
     program: &Path,
@@ -231,8 +279,11 @@ pub async fn run(
         .and_then(Path::file_name)
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| format!("file.{extension}"));
-    let args = arguments(tool, &name, trusted, &style);
+    let mut args = arguments(tool, &name, trusted, &style);
     let env = environment(tool, trusted, &style);
+    // A configuration the editor writes lives while the tool runs.
+    let written = place_file(&mut args, config_file(tool, trusted, &style));
+    let _cleanup = written.map(Cleanup);
     let mut child =
         spawn(&program, &args, &env, dir.as_deref()).map_err(|e| format!("{label}: {e}"))?;
 
@@ -248,7 +299,12 @@ pub async fn run(
         });
     }
 
-    let output = tokio::time::timeout(TIMEOUT, child.wait_with_output())
+    let wait = if tool == "dprint" {
+        TIMEOUT * 6
+    } else {
+        TIMEOUT
+    };
+    let output = tokio::time::timeout(wait, child.wait_with_output())
         .await
         .map_err(|_| t!("format.timeout", tool = label).to_string())?
         .map_err(|e| e.to_string())?;

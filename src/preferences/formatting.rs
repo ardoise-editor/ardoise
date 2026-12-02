@@ -59,10 +59,7 @@ const WIDTHS: [u16; 6] = [80, 90, 100, 120, 140, 160];
 
 /// A choice, as the lists show it: its name (the state is in the pill).
 fn entry(_language: &Language, id: &str, _status: &FormattingStatus) -> Entry {
-    let mut label = choice_label(id);
-    if id == "dprint" {
-        label = format!("{label} ({})", t!("formatting.needs_dprint_json"));
-    }
+    let label = choice_label(id);
     Entry {
         id: id.to_string(),
         label,
@@ -846,10 +843,6 @@ mod tests {
     #[test]
     fn the_settings_tab_is_there_only_with_a_formatter_that_has_settings() {
         let mut status = FormattingStatus::default();
-        assert!(!has_settings_tab(&status));
-        // dprint and ktlint read the configuration of the project only.
-        status.found.insert("dprint", Place::Machine);
-        status.found.insert("ktlint", Place::Machine);
         assert!(!has_settings_tab(&status));
         status.found.insert("rustfmt", Place::Machine);
         assert!(has_settings_tab(&status));

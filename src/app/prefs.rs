@@ -410,14 +410,6 @@ mod tests {
     }
 
     #[test]
-    fn the_largest_file_follows_the_setting() {
-        set_max_open_mb(8);
-        assert_eq!(max_open_bytes(), 8 * 1024 * 1024);
-        set_max_open_mb(Config::default().max_open_mb);
-        assert_eq!(max_open_bytes(), 64 * 1024 * 1024);
-    }
-
-    #[test]
     fn a_setting_of_the_table_waits_in_the_draft_and_acts_when_applied() {
         let mut app = open();
         change(
@@ -431,6 +423,10 @@ mod tests {
         assert_eq!((app.config.max_open_mb, app.config.ui_scale), (16, 1.25));
         assert_eq!(max_open_bytes(), 16 * 1024 * 1024);
         assert_eq!(app.scale(), 1.25);
-        set_max_open_mb(64);
+        // Back to the default (the limit is shared by the tests).
+        set_max_open_mb(8);
+        assert_eq!(max_open_bytes(), 8 * 1024 * 1024);
+        set_max_open_mb(Config::default().max_open_mb);
+        assert_eq!(max_open_bytes(), 64 * 1024 * 1024);
     }
 }

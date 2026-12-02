@@ -25,6 +25,11 @@ pub enum Frag {
     Cfg(String),
     /// An environment variable.
     Env(&'static str, String),
+    /// A key of the configuration file written for the program (dprint), by
+    /// its path (`typescript.quoteStyle`), with its value.
+    Json(&'static str, serde_json::Value),
+    /// A line of the `.editorconfig` written for the program (ktlint).
+    Line(String),
 }
 
 fn a(args: &[&str]) -> Frag {
@@ -1246,6 +1251,119 @@ pub const OPTIONS: &[Opt] = &[
         help: || t!("fopt.gofmt.simplify.help").to_string(),
         frag: |v| if v == "true" { a(&["-s"]) } else { Frag::None },
     },
+    Opt {
+        tool: "dprint",
+        id: "line_width",
+        kind: Kind::Choice(&["80", "100", "120", "140"]),
+        default: "80",
+        label: || t!("fopt.dprint.line_width").to_string(),
+        help: || t!("fopt.dprint.line_width.help").to_string(),
+        frag: |v| Frag::Json("lineWidth", v.parse::<u32>().unwrap_or(80).into()),
+    },
+    Opt {
+        tool: "dprint",
+        id: "indent_width",
+        kind: Kind::Choice(&["2", "3", "4", "8"]),
+        default: "2",
+        label: || t!("fopt.dprint.indent_width").to_string(),
+        help: || t!("fopt.dprint.indent_width.help").to_string(),
+        frag: |v| Frag::Json("indentWidth", v.parse::<u32>().unwrap_or(2).into()),
+    },
+    Opt {
+        tool: "dprint",
+        id: "use_tabs",
+        kind: Kind::Bool,
+        default: "false",
+        label: || t!("fopt.dprint.use_tabs").to_string(),
+        help: || t!("fopt.dprint.use_tabs.help").to_string(),
+        frag: |v| Frag::Json("useTabs", (v == "true").into()),
+    },
+    Opt {
+        tool: "dprint",
+        id: "new_line_kind",
+        kind: Kind::Choice(&["lf", "crlf", "auto", "system"]),
+        default: "lf",
+        label: || t!("fopt.dprint.new_line_kind").to_string(),
+        help: || t!("fopt.dprint.new_line_kind.help").to_string(),
+        frag: |v| Frag::Json("newLineKind", v.into()),
+    },
+    Opt {
+        tool: "dprint",
+        id: "quote_style",
+        kind: Kind::Choice(&[
+            "alwaysDouble",
+            "alwaysSingle",
+            "preferDouble",
+            "preferSingle",
+        ]),
+        default: "alwaysDouble",
+        label: || t!("fopt.dprint.quote_style").to_string(),
+        help: || t!("fopt.dprint.quote_style.help").to_string(),
+        frag: |v| Frag::Json("typescript.quoteStyle", v.into()),
+    },
+    Opt {
+        tool: "dprint",
+        id: "semicolons",
+        kind: Kind::Choice(&["prefer", "always", "asi"]),
+        default: "prefer",
+        label: || t!("fopt.dprint.semicolons").to_string(),
+        help: || t!("fopt.dprint.semicolons.help").to_string(),
+        frag: |v| Frag::Json("typescript.semicolons", v.into()),
+    },
+    Opt {
+        tool: "dprint",
+        id: "trailing_commas",
+        kind: Kind::Choice(&["onlyMultiLine", "always", "never"]),
+        default: "onlyMultiLine",
+        label: || t!("fopt.dprint.trailing_commas").to_string(),
+        help: || t!("fopt.dprint.trailing_commas.help").to_string(),
+        frag: |v| Frag::Json("typescript.trailingCommas", v.into()),
+    },
+    Opt {
+        tool: "ktlint",
+        id: "code_style",
+        kind: Kind::Choice(&["ktlint_official", "intellij_idea", "android_studio"]),
+        default: "ktlint_official",
+        label: || t!("fopt.ktlint.code_style").to_string(),
+        help: || t!("fopt.ktlint.code_style.help").to_string(),
+        frag: |v| Frag::Line(format!("ktlint_code_style = {v}")),
+    },
+    Opt {
+        tool: "ktlint",
+        id: "indent_size",
+        kind: Kind::Choice(&["2", "4", "8"]),
+        default: "4",
+        label: || t!("fopt.ktlint.indent_size").to_string(),
+        help: || t!("fopt.ktlint.indent_size.help").to_string(),
+        frag: |v| Frag::Line(format!("indent_size = {v}")),
+    },
+    Opt {
+        tool: "ktlint",
+        id: "indent_style",
+        kind: Kind::Choice(&["space", "tab"]),
+        default: "space",
+        label: || t!("fopt.ktlint.indent_style").to_string(),
+        help: || t!("fopt.ktlint.indent_style.help").to_string(),
+        frag: |v| Frag::Line(format!("indent_style = {v}")),
+    },
+    Opt {
+        tool: "ktlint",
+        id: "max_line_length",
+        kind: Kind::Choice(&["off", "80", "100", "120", "140"]),
+        default: "off",
+        label: || t!("fopt.ktlint.max_line_length").to_string(),
+        help: || t!("fopt.ktlint.max_line_length.help").to_string(),
+        frag: |v| Frag::Line(format!("max_line_length = {v}")),
+    },
+    Opt {
+        tool: "ktlint",
+        id: "insert_final_newline",
+        kind: Kind::Choice(&["true", "false"]),
+        default: "true",
+        label: || t!("fopt.ktlint.insert_final_newline").to_string(),
+        help: || t!("fopt.ktlint.insert_final_newline.help").to_string(),
+        frag: |v| Frag::Line(format!("insert_final_newline = {v}")),
+    },
 ];
 
 /// The settings of a formatter, in the order they are shown.
@@ -1263,11 +1381,23 @@ pub fn value<'a>(opt: &'a Opt, chosen: &'a BTreeMap<String, String>) -> &'a str 
     chosen.get(opt.id).map_or(opt.default, String::as_str)
 }
 
+/// What dprint formats when the editor gives it its configuration: the
+/// plugins, by name and version.
+pub const DPRINT_PLUGINS: [&str; 4] = [
+    "npm:@dprint/typescript@0.101.0",
+    "npm:@dprint/json@0.26.0",
+    "npm:@dprint/markdown@0.29.1",
+    "npm:@dprint/toml@0.10.0",
+];
+
 /// What the settings of a tool add to the way it is run.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Extra {
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
+    /// The configuration file to write for the program: its name and its
+    /// text. Its path takes the place of `{file}` in the arguments.
+    pub file: Option<(&'static str, String)>,
 }
 
 /// The arguments and the environment of a tool for the values chosen: only
@@ -1275,6 +1405,8 @@ pub struct Extra {
 pub fn extra(tool: &str, chosen: &BTreeMap<String, String>) -> Extra {
     let mut out = Extra::default();
     let (mut kvs, mut cfgs) = (Vec::new(), Vec::new());
+    let mut json = serde_json::Map::new();
+    let mut lines: Vec<String> = Vec::new();
     for opt in of(tool) {
         let v = value(opt, chosen);
         if v == opt.default {
@@ -1282,6 +1414,22 @@ pub fn extra(tool: &str, chosen: &BTreeMap<String, String>) -> Extra {
         }
         match (opt.frag)(v) {
             Frag::None => {}
+            Frag::Json(path, value) => {
+                let mut at = &mut json;
+                let mut keys = path.split('.').peekable();
+                while let Some(key) = keys.next() {
+                    if keys.peek().is_none() {
+                        at.insert(key.to_string(), value.clone());
+                    } else {
+                        at = at
+                            .entry(key.to_string())
+                            .or_insert_with(|| serde_json::Value::Object(Default::default()))
+                            .as_object_mut()
+                            .expect("an object");
+                    }
+                }
+            }
+            Frag::Line(text) => lines.push(text),
             Frag::Args(args) => out.args.extend(args),
             Frag::Kv(text) => kvs.push(text),
             Frag::Cfg(text) => cfgs.push(text),
@@ -1290,6 +1438,35 @@ pub fn extra(tool: &str, chosen: &BTreeMap<String, String>) -> Extra {
     }
     for text in cfgs {
         out.args.extend(["--config".to_string(), text]);
+    }
+    // dprint knows nothing without a configuration: one is written, with the
+    // languages it formats.
+    if tool == "dprint" {
+        let mut config = serde_json::Map::new();
+        config.insert(
+            "plugins".into(),
+            serde_json::Value::Array(
+                DPRINT_PLUGINS
+                    .iter()
+                    .map(|p| serde_json::Value::String((*p).to_string()))
+                    .collect(),
+            ),
+        );
+        config.extend(json);
+        out.file = Some((
+            "dprint.json",
+            serde_json::to_string_pretty(&config).unwrap_or_default(),
+        ));
+        out.args
+            .extend(["--config".to_string(), "{file}".to_string()]);
+        return out;
+    }
+    if tool == "ktlint" && !lines.is_empty() {
+        out.file = Some((
+            ".editorconfig",
+            format!("root = true\n\n[*.{{kt,kts}}]\n{}\n", lines.join("\n")),
+        ));
+        out.args.push("--editorconfig={file}".to_string());
     }
     if kvs.is_empty() {
         return out;
@@ -1326,7 +1503,13 @@ mod tests {
             }
         }
         for tool in crate::formatter::catalog::TOOLS {
-            assert_eq!(extra(tool.id, &BTreeMap::new()), Extra::default());
+            let nothing = extra(tool.id, &BTreeMap::new());
+            if tool.id == "dprint" {
+                // It cannot run without a configuration: one is always written.
+                assert!(nothing.file.is_some() && nothing.args.contains(&"{file}".to_string()));
+            } else {
+                assert_eq!(nothing, Extra::default(), "{}", tool.id);
+            }
         }
     }
 
@@ -1428,6 +1611,7 @@ mod tests {
             "clang-format" => ("a.cpp", "int main(){int *p=0;if(p)return 1;for(;;){}}\n"),
             "stylua" => ("a.lua", "local a = {1,2}\nprint( 'x' )\n"),
             "taplo" => ("a.toml", "b=1\n[t]\nz=[1,2]\na = 2\n"),
+            "dprint" => ("a.ts", "const a = {b:1,'c':2};\nfunction f( x ){return x+1}\n"),
             _ => ("a.txt", ""),
         }
         };
@@ -1455,7 +1639,10 @@ mod tests {
                         )]),
                     };
                     let dir = tempfile::tempdir().unwrap();
-                    let args = crate::formatter::arguments(tool.id, name, Some(dir.path()), &style);
+                    let mut args =
+                        crate::formatter::arguments(tool.id, name, Some(dir.path()), &style);
+                    let file = crate::formatter::config_file(tool.id, Some(dir.path()), &style);
+                    let _folder = crate::formatter::place_file(&mut args, file);
                     let env = crate::formatter::environment(tool.id, Some(dir.path()), &style);
                     let mut child = Command::new(&program)
                         .args(&args)
