@@ -9,6 +9,11 @@
 - Le formatage est un tableau : langage, formateur, état (installé, non installé, manuel…) et l’action qui convient (Installer, Désinstaller, Comment l’installer).
 - Lint a trois parties : Général, Couleurs et Linters. Linters est une liste de langages avec, pour celui choisi, Automatique ou Manuel et ses outils (plugin Lint 1.1).
 - Les panneaux de réglages des plugins peuvent aussi attendre Appliquer (SDK 0.19) ; les plugins Terminal et Lint le font.
+- Réglages de l’éditeur : zoom de l’interface, interligne, ligatures, forme et clignotement du curseur, délai de l’enregistrement automatique, conduite quand un fichier change sur le disque, confirmation à la fermeture, nombre de fichiers récents, taille limite des gros fichiers, formatage à l’enregistrement par langage et « ne formater que la sélection ».
+- Serveurs de langage : un onglet Réglages liste les serveurs installés ; pour chacun, s’il est utilisé, son programme, ses arguments et ses réglages propres (rust-analyzer, TypeScript, Pyright, gopls, clangd).
+- Préférences › Exporter… et Importer… : les préférences vont dans un fichier et reviennent dans le brouillon, à appliquer.
+- Un projet peut porter ses réglages dans `.ardoise/project.json` : indentation (`indent_style`, `indent_size`), formateur de chaque langage (`formatters`) et, pour le plugin Lint, `lint` (langages actifs ou non et leurs outils). Votre choix pour le projet, puis `.editorconfig`, passent avant.
+- Plugins : Git (signer les commits, nettoyage au fetch, mise de côté au pull), GitHub et GitLab (autorité de certification et proxy pour un serveur d’entreprise), API (délai, redirections, vérification TLS, en-têtes par défaut), Historique local (taille maximale, dossiers exclus), Lint (arguments et fichier de configuration par outil), IA (modèle et arguments), Tâches, Fichiers distants, Docker et Base de données (délais et limites).
 
 ### Modifié
 - La fenêtre des Préférences s’ouvre plus grande, la fenêtre moins 12 px autour.

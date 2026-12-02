@@ -9,6 +9,11 @@
 - Formatting is a table: language, formatter, state (installed, not installed, manual…) and the action that fits (Install, Uninstall, How to install).
 - Lint has three parts: General, Colors and Linters. Linters is a list of languages with, for the one chosen, Automatic or Manual and its tools (the Lint plugin 1.1).
 - Settings panels of plugins can wait for Apply too (plugin SDK 0.19); the Terminal and Lint plugins do.
+- Editor settings: interface zoom, line height, ligatures, cursor shape and blink, auto-save delay, what to do when a file changes on disk, confirmation on quit, number of recent files, size limit for big files, formatting on save per language, and “format only the selection”.
+- Language servers: a Settings tab lists the installed servers; for each one, whether it is used, its program, its arguments and its own settings (rust-analyzer, TypeScript, Pyright, gopls, clangd).
+- Preferences › Export… and Import…: the preferences go to a file and come back into the draft, to be applied.
+- A project can carry its own settings in `.ardoise/project.json`: indentation (`indent_style`, `indent_size`), the formatter of each language (`formatters`) and, for the Lint plugin, `lint` (languages on or off and their tools). Your choice for the project, then `.editorconfig`, come first.
+- Plugins: Git (sign commits, prune on fetch, auto-stash on pull), GitHub and GitLab (certificate authority and proxy for a server of a company), API (default timeout, redirects, TLS check, headers), Local History (maximum size, folders left out), Lint (arguments and a configuration file per tool), AI (model and arguments), Tasks, Remote Files, Docker and Database (timeouts and limits).
 
 ### Changed
 - The Preferences window opens larger, with the window minus 12 px around it.

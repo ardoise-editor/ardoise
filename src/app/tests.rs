@@ -2414,6 +2414,26 @@ mod look_tests {
                     draft.show_minimap = !draft.show_minimap;
                 }
             }
+            "prefs_page" => {
+                use crate::preferences::PrefsPage as P;
+                app.open_preferences();
+                app.preferences.page = match std::env::var("PAGE").as_deref() {
+                    Ok("appearance") => P::Appearance,
+                    Ok("snippets") => P::Snippets,
+                    Ok("servers") => P::Servers,
+                    Ok("plugins") => P::Plugins,
+                    _ => P::Editor,
+                };
+                if std::env::var("SERVER_SETTINGS").is_ok() {
+                    for name in ["rust-analyzer", "gopls", "clangd"] {
+                        app.servers.ready.insert(name);
+                    }
+                    app.preferences.servers_tab = crate::preferences::ServersTab::Settings;
+                    if let Ok(s) = std::env::var("SERVER") {
+                        app.preferences.server_selected = s;
+                    }
+                }
+            }
             "prefs_shortcuts" => {
                 for id in ["ardoise.git", "ardoise.terminal"] {
                     let manifest = ardoise_plugin::manifest::Manifest::parse(&format!(
