@@ -581,6 +581,9 @@ pub enum Message {
     /// The Preferences window is taken hold of (moved, resized), followed
     /// to where the pointer goes, and let go.
     PrefsDragStart(crate::preferences::PrefsGrab),
+    /// A setting changed from a menu or from Search everywhere: it acts at
+    /// once.
+    SettingNow(PreferencesMessage),
     /// The Preferences: what waits is applied (the window stays).
     PrefsApply,
     /// The Preferences: what waits is given up.
@@ -4354,6 +4357,7 @@ impl ArdoiseApp {
                     Task::none()
                 }
             }
+            Message::SettingNow(msg) => self.setting_now(msg),
             Message::PrefsApply => self.apply_preferences(),
             Message::PrefsCancel => {
                 self.cancel_preferences();

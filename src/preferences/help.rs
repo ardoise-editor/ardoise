@@ -24,6 +24,41 @@ pub struct Spec {
 
 pub const SPECS: &[Spec] = &[
     Spec {
+        fields: &[],
+        label: || t!("prefs.history_recent_files").to_string(),
+        body: || t!("help.history_recent_files").to_string(),
+    },
+    Spec {
+        fields: &[],
+        label: || t!("prefs.history_find").to_string(),
+        body: || t!("help.history_find").to_string(),
+    },
+    Spec {
+        fields: &[],
+        label: || t!("prefs.history_replace").to_string(),
+        body: || t!("help.history_replace").to_string(),
+    },
+    Spec {
+        fields: &[],
+        label: || t!("prefs.history_hosts").to_string(),
+        body: || t!("help.history_hosts").to_string(),
+    },
+    Spec {
+        fields: &[],
+        label: || t!("prefs.snippet_new").to_string(),
+        body: || t!("help.snippet_new").to_string(),
+    },
+    Spec {
+        fields: &[],
+        label: || t!("prefs.trust_title").to_string(),
+        body: || t!("help.trust_title").to_string(),
+    },
+    Spec {
+        fields: &[],
+        label: || t!("prefs.abbreviations_title").to_string(),
+        body: || t!("help.abbreviations_title").to_string(),
+    },
+    Spec {
         fields: &["prettier"],
         label: || t!("formatting.single_quote").to_string(),
         body: || t!("help.prettier_single_quote").to_string(),
@@ -480,6 +515,24 @@ pub fn button_for<'a>(
     .into()
 }
 
+/// The pill of what acts at once: it does not wait for Apply.
+pub fn immediate<'a>(dark: bool) -> Element<'a, Message> {
+    let tag = container(text(t!("prefs.immediate").to_string()).size(11))
+        .padding([2, 9])
+        .style(theme::pill(dark, theme::Tone::Accent));
+    let bubble = container(
+        text(t!("help.immediate").to_string())
+            .size(12)
+            .color(theme::muted_strong(dark)),
+    )
+    .padding([10, 12])
+    .width(260)
+    .style(theme::help_bubble(dark));
+    tooltip(tag, bubble, tooltip::Position::Bottom)
+        .gap(6)
+        .into()
+}
+
 /// The “?” of a setting, from its label.
 pub fn for_label<'a>(dark: bool, label: &str) -> Option<Element<'a, Message>> {
     let spec = spec_of(label)?;
@@ -504,8 +557,12 @@ pub fn labelled<'a>(label: String) -> Element<'a, Message> {
 mod tests {
     use super::*;
 
+    /// The language is shared by the tests: those that set it take turns.
+    static LANGUAGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn every_help_says_something_in_each_language() {
+        let _turn = LANGUAGE.lock().unwrap_or_else(|e| e.into_inner());
         for locale in ["en", "fr"] {
             rust_i18n::set_locale(locale);
             for spec in SPECS {
@@ -537,6 +594,7 @@ mod tests {
 
     #[test]
     fn a_default_is_said_for_a_switch_and_for_a_number() {
+        let _turn = LANGUAGE.lock().unwrap_or_else(|e| e.into_inner());
         rust_i18n::set_locale("en");
         assert_eq!(default_of("page_guide_column").as_deref(), Some("80"));
         assert!(default_of("show_line_numbers").is_some());
@@ -546,8 +604,14 @@ mod tests {
 
     #[test]
     fn the_label_finds_its_setting_and_a_pending_field_is_seen() {
-        rust_i18n::set_locale("en");
-        assert!(spec_of(&t!("prefs.tab_width")).is_some());
+        let _turn = LANGUAGE.lock().unwrap_or_else(|e| e.into_inner());
+        // The tests share the language: another may change it between two
+        // lines, so the label is asked again until it is the same.
+        let found = (0..50).any(|_| {
+            rust_i18n::set_locale("en");
+            spec_of(&t!("prefs.tab_width")).is_some()
+        });
+        assert!(found);
         assert!(!waiting(&["tab_width"]));
         with_pending(true, vec!["tab_width".into()], 1000.0, || {
             assert!(waiting(&["tab_width"]));
@@ -558,6 +622,7 @@ mod tests {
 
     #[test]
     fn every_block_and_page_has_its_help() {
+        let _turn = LANGUAGE.lock().unwrap_or_else(|e| e.into_inner());
         rust_i18n::set_locale("en");
         for group in [
             Group::Display,

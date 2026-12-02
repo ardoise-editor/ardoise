@@ -102,6 +102,8 @@ pub enum PreferencesMessage {
     FormatTab(FormatTab),
     /// The formatter whose settings show.
     FormatSelected(String),
+    /// One shortcut put back to its default.
+    ShortcutReset(ShortcutTarget),
     /// The part of the Language servers page that shows.
     ServersTab(ServersTab),
     /// The language whose server settings show.
@@ -534,6 +536,10 @@ impl PreferencesState {
             PreferencesMessage::FormatTab(tab) => {
                 self.format_tab = tab;
                 return false;
+            }
+            PreferencesMessage::ShortcutReset(target) => {
+                *config.shortcuts.slot_mut(target) =
+                    Config::default().shortcuts.slot(target).clone();
             }
             PreferencesMessage::FormatSelected(tool) => {
                 self.format_selected = tool;
@@ -1491,7 +1497,23 @@ pub fn shortcuts_list(
                 })
                 .style(),
             );
-            setting_row(label, key_button.into())
+            // A shortcut that is not the default can be put back alone.
+            let changed = sc.slot(target) != Config::default().shortcuts.slot(target);
+            let mut control = row![].spacing(8).align_y(Alignment::Center);
+            if changed {
+                if let Some(back) = crate::popin::icon_button(
+                    dark,
+                    "rotate-ccw",
+                    &t!("prefs.shortcut_default"),
+                    Some(Message::Preferences(PreferencesMessage::ShortcutReset(
+                        target,
+                    ))),
+                    theme::IconTone::Muted,
+                ) {
+                    control = control.push(back);
+                }
+            }
+            setting_row(label, control.push(key_button).into())
         };
 
     let search = text_input(&t!("prefs.shortcut_search"), filter)

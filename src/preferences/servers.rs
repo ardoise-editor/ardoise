@@ -235,6 +235,7 @@ fn table<'a>(dark: bool, status: &ServerStatus) -> Element<'a, Message> {
                 t!("prefs.servers_intro").to_string(),
                 None,
             ),
+            super::help::immediate(dark),
         ]
         .spacing(8)
         .align_y(Alignment::Center),

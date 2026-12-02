@@ -1112,7 +1112,7 @@ impl ArdoiseApp {
             Row::Setting(i) => {
                 let setting = &SETTINGS[i];
                 let on = (setting.get)(&self.config);
-                let task = self.handle(Message::Preferences((setting.set)(!on)));
+                let task = self.handle(Message::SettingNow((setting.set)(!on)));
                 self.config.save();
                 self.everywhere_refresh();
                 self.everywhere.selected = index;
@@ -1635,16 +1635,27 @@ impl ArdoiseApp {
                 .style(ghost(self.everywhere.filter_open)),
             );
         }
-        // A picto with its tooltip: the words did not fit beside the tabs.
-        let export = crate::popin::icon_button(
-            dark,
-            "panel-bottom",
-            &t!("everywhere.export"),
-            self.everywhere_exportable()
-                .then_some(Message::EverywhereExport),
-            se_theme::IconTone::Outline,
-        )
-        .unwrap_or_else(|| Space::new().into());
+        // A small outline button: its picto, and its words.
+        let export: Element<Message> = {
+            let mut line = row![].spacing(6).align_y(Alignment::Center);
+            if let Some(glyph) = crate::popin::glyph("panel-bottom", 14.0) {
+                line = line.push(glyph);
+            }
+            let b = button(line.push(text(t!("everywhere.export").to_string()).size(12.5)))
+                .padding([5, 10])
+                .on_press_maybe(
+                    self.everywhere_exportable()
+                        .then_some(Message::EverywhereExport),
+                )
+                .style(
+                    se_theme::IconButton {
+                        dark,
+                        tone: se_theme::IconTone::Outline,
+                    }
+                    .style(),
+                );
+            se_theme::in_popin(|| b).into()
+        };
         header = header.push(export);
         header = header.push(crate::popin::close_button(dark, Message::CloseOverlay));
 

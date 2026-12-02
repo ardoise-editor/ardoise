@@ -283,6 +283,7 @@ fn draw<'a>(
             focus,
             submit_back,
             cancel,
+            browse,
         } => {
             let shown = plugins.input_text(key, id, value);
             let (k, field) = (key.clone(), id.clone());
@@ -349,6 +350,29 @@ fn draw<'a>(
                     field = iced::widget::stack![
                         field,
                         container(eye)
+                            .width(Length::Fill)
+                            .align_x(iced::alignment::Horizontal::Right)
+                            .padding(iced::Padding {
+                                top: 1.0,
+                                right: 1.0,
+                                ..iced::Padding::ZERO
+                            })
+                    ]
+                    .into();
+                }
+            }
+            // A folder button inside the field, at its right.
+            if let Some(action) = browse {
+                if let Some(folder) = crate::popin::icon_button(
+                    dark,
+                    "folder-open",
+                    &t!("plugins.browse"),
+                    Some(ui(key, action, None)),
+                    se_theme::IconTone::Muted,
+                ) {
+                    field = iced::widget::stack![
+                        field,
+                        container(folder)
                             .width(Length::Fill)
                             .align_x(iced::alignment::Horizontal::Right)
                             .padding(iced::Padding {
@@ -785,7 +809,11 @@ fn list_row<'a>(item: &'a Item, selected: bool, dark: bool, on: Message) -> Elem
     let p = se_theme::palette(dark);
     let mut line = row![
         glyph(&item.icon, p.muted),
-        text(item.label.as_str()).size(13)
+        text(item.label.as_str()).size(13).color(if item.dim {
+            se_theme::muted_strong(dark).scale_alpha(0.6)
+        } else {
+            p.text
+        })
     ]
     .spacing(6)
     .align_y(Alignment::Center);

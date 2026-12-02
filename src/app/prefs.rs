@@ -29,19 +29,28 @@ impl ArdoiseApp {
         msg: crate::preferences::PreferencesMessage,
     ) -> Task<Message> {
         if !self.show_preferences {
-            let before = self.config.clone();
-            self.preferences.update(msg, &mut self.config);
-            let keys = draft::changed(&before, &self.config);
-            if keys.is_empty() {
-                return Task::none();
-            }
-            self.config_dirty = true;
-            return self.settings_changed(&keys);
+            return self.setting_now(msg);
         }
         let mut draft = std::mem::take(&mut self.preferences.draft);
         self.preferences.update(msg, &mut draft);
         self.preferences.draft = draft;
         Task::none()
+    }
+
+    /// A setting changed from a menu or from Search everywhere: it acts at
+    /// once, whether the Preferences are open or not (the draft follows).
+    pub(super) fn setting_now(
+        &mut self,
+        msg: crate::preferences::PreferencesMessage,
+    ) -> Task<Message> {
+        let before = self.config.clone();
+        self.preferences.update(msg, &mut self.config);
+        let keys = draft::changed(&before, &self.config);
+        if keys.is_empty() {
+            return Task::none();
+        }
+        self.config_dirty = true;
+        self.settings_changed(&keys)
     }
 
     /// What the fields set going once they have changed in the settings.
