@@ -723,6 +723,20 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_on_the_command_line_becomes_a_project_and_not_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "x").unwrap();
+        let mut app = ArdoiseApp::blank(Config::default());
+        let _ = app.update(Message::FolderGiven(dir.path().to_path_buf()));
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        assert_eq!(app.projects.roots, vec![root.clone()]);
+        assert!(!app.status_is_error);
+        // Given again, or from inside, it is not added twice.
+        let _ = app.update(Message::FolderGiven(root.clone()));
+        assert_eq!(app.projects.roots.len(), 1);
+    }
+
+    #[test]
     fn nothing_is_hidden_for_git_once_its_plugin_is_gone() {
         let (mut app, _dir) = app_with_project();
         // The settings say to hide, but the plugin is not there.

@@ -1,5 +1,10 @@
 # Journal des modifications
 
+## [Non publié]
+
+### Ajouté
+- `ardoise <dossier>` ouvre le dossier comme projet, au lieu d’échouer avec « ce n’est pas un fichier ordinaire ».
+
 ## [2.17.0] - 2026-12-01
 
 ### Ajouté

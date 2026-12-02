@@ -475,6 +475,8 @@ pub enum Message {
     /// Asks for a folder to add to the sidebar as a project.
     AddProject,
     ProjectPicked(Option<PathBuf>),
+    /// A folder named on the command line.
+    FolderGiven(PathBuf),
     /// Opens or closes a folder of the tree.
     ToggleProjectFolder(PathBuf),
     /// Takes a project out of the sidebar (nothing is deleted).
@@ -3250,6 +3252,16 @@ impl ArdoiseApp {
                 Task::none()
             }
             Message::ProjectPicked(None) => Task::none(),
+            Message::FolderGiven(dir) => {
+                let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
+                if self.projects.add(dir.clone()) {
+                    self.save_projects();
+                } else if self.projects.roots.iter().any(|r| dir.starts_with(r)) {
+                    self.projects.open(&dir);
+                    self.save_projects();
+                }
+                self.open_panel(&docks::PanelId::Projects)
+            }
             Message::ToggleProjectFolder(dir) => {
                 self.tree_focus = true;
                 self.projects.selected = Some(dir.clone());
@@ -8457,9 +8469,14 @@ impl ArdoiseApp {
         Task::none()
     }
 
-    /// Opens a file named on the command line, at its line when it has one.
+    /// Opens a file named on the command line, at its line when it has one, or
+    /// a folder as a project.
     fn open_target(&self, target: crate::ipc::Target) -> Task<Message> {
         let path = target.path.clone();
+        // A folder becomes a project; it is not read as a file.
+        if path.is_dir() {
+            return Task::done(Message::FolderGiven(path));
+        }
         Task::perform(read_file(path, true), move |result| {
             Message::TargetOpened(target.clone(), result)
         })
