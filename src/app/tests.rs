@@ -2414,6 +2414,16 @@ mod look_tests {
                     draft.show_minimap = !draft.show_minimap;
                 }
             }
+            "plugin_diff" => {
+                use ardoise_plugin::ui::{column, diff, text};
+                let key = panel("database");
+                let patch = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,4 +1,5 @@\n one\n-two\n+2\n+two and a half\n three\n four\n";
+                app.plugins.set_view(
+                    key.clone(),
+                    column([text("Local history"), diff("d", patch).on_rollback("back")]),
+                );
+                app.plugins.sidebar = Some(key);
+            }
             "prefs_page" => {
                 use crate::preferences::PrefsPage as P;
                 app.open_preferences();

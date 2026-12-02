@@ -283,6 +283,16 @@ impl Tools {
     };
 }
 
+/// A diff drawn for a plugin (see [`Node::Diff`]).
+pub struct PluginDiff {
+    pub key: PanelKey,
+    pub id: String,
+    pub patch: String,
+    /// The action its arrows send to the plugin.
+    pub rollback: Option<String>,
+    pub viewer: crate::diff_view::Viewer,
+}
+
 #[derive(Default)]
 pub struct Plugins {
     pub installed: Vec<Installed>,
@@ -378,6 +388,9 @@ pub struct Plugins {
     /// The text of the editors of the panels, and the value each had in the
     /// last render.
     pub editors: HashMap<(PanelKey, String), (iced::widget::text_editor::Content, String)>,
+    /// The diff a panel of a plugin shows (one at a time: the one of the last
+    /// panel that has a `Diff` node).
+    pub diff: Option<PluginDiff>,
     /// The items of the status bar: (plugin, item).
     pub status: BTreeMap<(String, String), StatusParams>,
     /// The plugins that stopped by themselves, and why.
@@ -482,6 +495,7 @@ impl Plugins {
     /// Keeps what a panel shows; the fields the plugin changed take its
     /// text, the others keep what was typed.
     pub fn set_view(&mut self, key: PanelKey, root: Node) {
+        self.follow_diff(&key, &root);
         let mut now = HashMap::new();
         collect_inputs(&root, &mut now);
         let before = self.rendered_inputs.remove(&key).unwrap_or_default();
@@ -764,6 +778,77 @@ pub fn key_matches(spec: &str, key: &str, ctrl: bool, alt: bool, shift: bool) ->
         && has("shift") == shift
 }
 
+/// The first diff of a tree of nodes: (id, patch, action of its arrows).
+fn find_diff(node: &Node) -> Option<(&str, &str, Option<&str>)> {
+    match node {
+        Node::Diff {
+            id,
+            patch,
+            rollback,
+        } => Some((id, patch, rollback.as_deref())),
+        Node::Column { children, .. } | Node::Row { children, .. } => {
+            children.iter().find_map(find_diff)
+        }
+        Node::Scroll { child, .. } => find_diff(child),
+        _ => None,
+    }
+}
+
+impl Plugins {
+    /// The diff of a panel follows what the plugin renders: new when its
+    /// patch changes, gone when the panel no longer has one.
+    fn follow_diff(&mut self, key: &PanelKey, root: &Node) {
+        let Some((id, patch, rollback)) = find_diff(root) else {
+            if self.diff.as_ref().is_some_and(|d| d.key == *key) {
+                self.diff = None;
+            }
+            return;
+        };
+        let same = self
+            .diff
+            .as_ref()
+            .is_some_and(|d| d.key == *key && d.id == id && d.patch == patch);
+        if same {
+            if let Some(d) = &mut self.diff {
+                d.rollback = rollback.map(str::to_string);
+            }
+            return;
+        }
+        let parsed = crate::diff::parse::parse_diff(patch)
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+        // The block the arrows are on and the side-by-side choice stay.
+        let (side_by_side, change) = self
+            .diff
+            .as_ref()
+            .filter(|d| d.key == *key)
+            .map_or((true, 0), |d| (d.viewer.side_by_side, d.viewer.change));
+        let mut viewer = crate::diff_view::Viewer::default();
+        viewer.side_by_side = side_by_side;
+        viewer.show(
+            crate::diff_view::Entry {
+                // The arrows of a block put it back in the file.
+                source: crate::diff::Source::Tree("HEAD".into()),
+                change: crate::diff::Change {
+                    path: parsed.path.clone(),
+                    from: None,
+                },
+                staged: false,
+            },
+            parsed,
+        );
+        viewer.change = change.min(viewer.changes().saturating_sub(1));
+        self.diff = Some(PluginDiff {
+            key: key.clone(),
+            id: id.to_string(),
+            patch: patch.to_string(),
+            rollback: rollback.map(str::to_string),
+            viewer,
+        });
+    }
+}
+
 fn collect_editors(
     node: &Node,
     out: &mut Vec<(String, String, Option<ardoise_plugin::ui::EditorSelection>)>,
@@ -942,5 +1027,30 @@ mod tests {
         );
         assert!(key_matches("Cmd+S", "s", true, false, false));
         assert!(!key_matches("", "", false, false, false));
+    }
+
+    #[test]
+    fn the_diff_of_a_panel_follows_what_the_plugin_renders() {
+        use ardoise_plugin::ui::{column, diff, text};
+        let key = ("a.history".to_string(), "history".to_string());
+        let patch =
+            "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,3 +1,3 @@\n one\n-two\n+2\n three\n";
+        let mut plugins = Plugins::default();
+        plugins.set_view(key.clone(), column([diff("d", patch).on_rollback("back")]));
+        let d = plugins.diff.as_ref().expect("a diff");
+        assert_eq!(d.viewer.changes(), 1);
+        assert_eq!(d.rollback.as_deref(), Some("back"));
+        // The side chosen stays when the patch changes.
+        plugins.diff.as_mut().unwrap().viewer.side_by_side = false;
+        let more = patch.replace("-two\n+2\n", "-two\n+2\n+2b\n");
+        plugins.set_view(key.clone(), column([diff("d", more)]));
+        let d = plugins.diff.as_ref().unwrap();
+        assert!(!d.viewer.side_by_side);
+        assert_eq!(d.rollback, None);
+        // Another panel's render leaves it; its own render without one drops it.
+        plugins.set_view(("b".into(), "p".into()), text("x"));
+        assert!(plugins.diff.is_some());
+        plugins.set_view(key, text("nothing"));
+        assert!(plugins.diff.is_none());
     }
 }

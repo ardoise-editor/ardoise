@@ -281,6 +281,8 @@ pub enum Message {
     /// A group of tabs folded or opened; the color of a project.
     /// The arrows and the picks of the diff of a comparison.
     CompareDiff(DiffNav),
+    /// The diff a plugin shows in a panel.
+    PluginDiff(DiffNav),
     TabGroupToggle(Option<PathBuf>),
     TabGroupClose(Option<PathBuf>),
     ProjectColor(PathBuf, usize),
@@ -1544,6 +1546,7 @@ impl ArdoiseApp {
                     | Message::WindowResized(..)
                     | Message::WindowFocus(_)
                     | Message::DiffTab(DiffNav::Pick(_) | DiffNav::Scrolled(..))
+                    | Message::PluginDiff(DiffNav::Pick(_) | DiffNav::Scrolled(..))
             );
         let edits_text = !passive && !matches!(&message, Message::EditorAction(a) if !a.is_edit());
         // The preview and the split copies follow the text only when it
@@ -2491,6 +2494,7 @@ impl Message {
     fn is_background(&self) -> bool {
         match self {
             Message::CompareDiff(DiffNav::Scrolled(..)) => true,
+            Message::PluginDiff(DiffNav::Scrolled(..)) => true,
             Message::Plugin(msg) => matches!(
                 msg,
                 crate::plugins::PluginMsg::Incoming(_)
@@ -3592,6 +3596,7 @@ impl ArdoiseApp {
                 Task::none()
             }
             Message::CompareDiff(nav) => self.compare_diff_nav(nav),
+            Message::PluginDiff(nav) => self.plugin_diff_nav(nav),
             Message::TabGroupClose(project) => {
                 let targets = self.tabs_of(&project);
                 self.folded_tabs.remove(&project);

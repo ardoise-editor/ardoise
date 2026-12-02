@@ -82,6 +82,32 @@ impl Nav {
         }
     }
 
+    /// The diff a plugin shows in a panel: it reads, and its arrows put a
+    /// block back.
+    pub fn plugin() -> Nav {
+        use crate::app::DiffNav;
+        let on = |nav: DiffNav| Message::PluginDiff(nav);
+        Nav {
+            prev_change: on(DiffNav::PrevChange),
+            next_change: on(DiffNav::NextChange),
+            prev_file: on(DiffNav::PrevFile),
+            next_file: on(DiffNav::NextFile),
+            toggle_side: on(DiffNav::ToggleSide),
+            rollback: Some(|block| Message::PluginDiff(DiffNav::Apply(block))),
+            toggle_compare: None,
+            open_file: None,
+            pick: |p| Message::PluginDiff(DiffNav::Pick(p)),
+            copy: on(DiffNav::CopyPicked),
+            select_all: on(DiffNav::PickAll),
+            scrolled: |top, height| Message::PluginDiff(DiffNav::Scrolled(top, height)),
+            stage_block: |_| Message::PluginDiff(DiffNav::CopyPicked),
+            stage_selection: on(DiffNav::CopyPicked),
+            toggle_blanks: on(DiffNav::ToggleBlanks),
+            cycle_context: on(DiffNav::CycleContext),
+            reading_options: false,
+        }
+    }
+
     /// The diff of a comparison: it only reads.
     pub fn compare() -> Nav {
         use crate::app::DiffNav;
