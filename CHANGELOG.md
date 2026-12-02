@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.17.1] - 2026-12-02
+
+### Added
+- `ardoise <folder>` opens the folder as a project, instead of failing with “not an ordinary file”.
+
 ## [2.17.0] - 2026-12-01
 
 ### Added
