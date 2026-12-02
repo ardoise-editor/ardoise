@@ -93,6 +93,10 @@ pub enum PreferencesMessage {
     ThemeSet(bool),
     /// The “?” was pressed: its bubble is the answer, nothing else happens.
     Help,
+    /// A setting of the Lint page.
+    Lint(crate::lint::Setting),
+    /// The part of the Lint page that shows.
+    LintTab(LintTab),
     HideIgnoredToggled(bool),
     SpellLanguageSet(String),
     /// An abbreviation of an action removed: the action, the abbreviation.
@@ -111,6 +115,15 @@ pub enum PreferencesMessage {
     SettingsSearch(String),
     /// What the search of the plugins looks for.
     PluginFilter(String),
+}
+
+/// The parts of the Lint page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LintTab {
+    #[default]
+    General,
+    Colors,
+    Linters,
 }
 
 /// The pages of the navigation column.
@@ -219,6 +232,7 @@ pub struct PreferencesState {
     /// The settings as they were when the window opened (or last applied).
     pub baseline: Config,
     pub page: PrefsPage,
+    pub lint_tab: LintTab,
     /// The plugin whose settings are the page, on `PrefsPage::PluginSettings`.
     pub plugin_page: Option<String>,
     pub scratch_draft: String,
@@ -242,6 +256,7 @@ impl PreferencesState {
             draft: config.clone(),
             baseline: config.clone(),
             page: PrefsPage::Editor,
+            lint_tab: LintTab::default(),
             plugin_page: None,
             scratch_draft: config.scratch_dir.clone(),
             exclude_draft: config.projects_exclude.join(", "),
@@ -443,6 +458,11 @@ impl PreferencesState {
                 self.scratch_draft = config.scratch_dir.clone();
             }
             PreferencesMessage::Help => return false,
+            PreferencesMessage::Lint(setting) => crate::lint::apply_setting(config, setting),
+            PreferencesMessage::LintTab(tab) => {
+                self.lint_tab = tab;
+                return false;
+            }
             PreferencesMessage::ThemeSet(dark) => config.dark_mode = dark,
             PreferencesMessage::HideIgnoredToggled(on) => config.projects_hide_ignored = on,
             PreferencesMessage::SpellLanguageSet(code) => config.spell_language = code,
@@ -707,7 +727,7 @@ impl PreferencesState {
                 PrefsPage::Shortcuts => {
                     shortcuts_list(dark, config, capturing, plugin_state, &self.shortcut_filter)
                 }
-                PrefsPage::Lint => lint_page(config, dark, plugin_state),
+                PrefsPage::Lint => lint_page(config, dark, plugin_state, self.lint_tab),
                 PrefsPage::Formatting => formatting::page(config, dark, &servers.formatting),
                 PrefsPage::Servers => column![
                     groups::blocks(settings, &[Group::Completion], dark, false),
@@ -1461,8 +1481,13 @@ fn lint_page<'a>(
     config: &Config,
     dark: bool,
     plugins: &'a crate::plugins::Plugins,
+    tab: LintTab,
 ) -> Element<'a, Message> {
     use crate::lint::Setting;
+    // A setting of this page waits in the draft.
+    fn lint(setting: Setting) -> Message {
+        Message::Preferences(PreferencesMessage::Lint(setting))
+    }
     let p = theme::palette(dark);
     let general = card_of_rows(
         dark,
@@ -1472,7 +1497,7 @@ fn lint_page<'a>(
                 switch(
                     dark,
                     config.lint_enabled,
-                    Message::Lint(Setting::Enabled(!config.lint_enabled)),
+                    lint(Setting::Enabled(!config.lint_enabled)),
                 ),
             ),
             setting_row(
@@ -1480,7 +1505,7 @@ fn lint_page<'a>(
                 switch(
                     dark,
                     config.lint_highlight,
-                    Message::Lint(Setting::Highlight(!config.lint_highlight)),
+                    lint(Setting::Highlight(!config.lint_highlight)),
                 ),
             ),
             setting_row(
@@ -1488,13 +1513,13 @@ fn lint_page<'a>(
                 switch(
                     dark,
                     config.lint_on_open,
-                    Message::Lint(Setting::OnOpen(!config.lint_on_open)),
+                    lint(Setting::OnOpen(!config.lint_on_open)),
                 ),
             ),
             setting_row(
                 t!("lint.trigger").to_string(),
                 pick_list(crate::lint::Trigger::ALL, Some(config.lint_trigger), |t| {
-                    Message::Lint(Setting::Trigger(t))
+                    lint(Setting::Trigger(t))
                 })
                 .padding([6, 12])
                 .width(260)
@@ -1506,7 +1531,7 @@ fn lint_page<'a>(
             setting_row(
                 t!("lint.level").to_string(),
                 pick_list(crate::lint::Level::ALL, Some(config.lint_level), |l| {
-                    Message::Lint(Setting::Level(l))
+                    lint(Setting::Level(l))
                 })
                 .padding([6, 12])
                 .width(260)
@@ -1518,7 +1543,7 @@ fn lint_page<'a>(
             setting_row(
                 t!("lint.fix_level").to_string(),
                 pick_list(crate::lint::Level::ALL, Some(config.lint_fix_level), |l| {
-                    Message::Lint(Setting::FixLevel(l))
+                    lint(Setting::FixLevel(l))
                 })
                 .padding([6, 12])
                 .width(260)
@@ -1532,7 +1557,7 @@ fn lint_page<'a>(
                 switch(
                     dark,
                     config.lint_fix_on_save,
-                    Message::Lint(Setting::FixOnSave(!config.lint_fix_on_save)),
+                    lint(Setting::FixOnSave(!config.lint_fix_on_save)),
                 ),
             ),
         ],
@@ -1566,7 +1591,7 @@ fn lint_page<'a>(
                     pick_list(
                         crate::lint::Marking::ALL,
                         Some(crate::lint::marking(config, severity)),
-                        move |m| Message::Lint(Setting::Marking(severity, m)),
+                        move |m| lint(Setting::Marking(severity, m)),
                     )
                     .padding([5, 10])
                     .width(210)
@@ -1584,7 +1609,7 @@ fn lint_page<'a>(
                         }
                     }),
                     iced::widget::text_input(&placeholder, &typed)
-                        .on_input(move |t| Message::Lint(Setting::Color(severity, t)))
+                        .on_input(move |t| lint(Setting::Color(severity, t)))
                         .size(12.5)
                         .padding([5, 8])
                         .width(120)
@@ -1597,20 +1622,48 @@ fn lint_page<'a>(
         })
         .collect(),
     );
-    let mut page = column![general, colors].spacing(14);
-    // The settings of the plugin, drawn as it sends them.
-    if let Some(linter) = plugins.linter() {
-        if let (Some(panel), Some(body)) = (
-            plugins.settings_panel(linter.id()),
-            plugin_settings_body(plugins, linter.id(), dark),
-        ) {
-            page = page.push(
-                text(panel.title.get(&rust_i18n::locale()).to_string())
-                    .size(14)
-                    .font(theme::UI_SEMIBOLD)
-                    .color(p.text),
-            );
-            page = page.push(container(body).padding([4, 4]).width(Length::Fill));
+    // Three parts: the general settings, the colors, the linters (which the
+    // plugin draws as it sends them).
+    let tabs = row([
+        (LintTab::General, t!("lint.tab_general")),
+        (LintTab::Colors, t!("lint.tab_colors")),
+        (LintTab::Linters, t!("lint.tab_linters")),
+    ]
+    .into_iter()
+    .map(|(which, label)| {
+        let on = which == tab;
+        column![
+            button(text(label.to_string()).size(13))
+                .padding([7, 14])
+                .on_press(Message::Preferences(PreferencesMessage::LintTab(which)))
+                .style(theme::PopinTab { dark, open: on }.style()),
+            container(Space::new().height(2))
+                .width(Length::Fill)
+                .style(theme::popin_tab_line(dark, on)),
+        ]
+        .into()
+    })
+    .collect::<Vec<Element<Message>>>())
+    .spacing(4);
+    let mut page = column![tabs].spacing(14).width(Length::Fill);
+    match tab {
+        LintTab::General => page = page.push(general),
+        LintTab::Colors => page = page.push(colors),
+        LintTab::Linters => {
+            if let Some(linter) = plugins.linter() {
+                if let (Some(panel), Some(body)) = (
+                    plugins.settings_panel(linter.id()),
+                    plugin_settings_body(plugins, linter.id(), dark),
+                ) {
+                    page = page.push(
+                        text(panel.title.get(&rust_i18n::locale()).to_string())
+                            .size(14)
+                            .font(theme::UI_SEMIBOLD)
+                            .color(p.text),
+                    );
+                    page = page.push(container(body).padding([4, 4]).width(Length::Fill));
+                }
+            }
         }
     }
     page.into()

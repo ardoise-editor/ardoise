@@ -95,6 +95,9 @@ fn list<'a>(
         .into()
 }
 
+/// How a button of the table is drawn.
+type ButtonStyle = Box<dyn Fn(&iced::Theme, button::Status) -> button::Style>;
+
 /// The state of a choice, as a pill.
 fn state<'a>(
     dark: bool,
@@ -145,10 +148,9 @@ fn action<'a>(dark: bool, tool: &str, status: &FormattingStatus) -> Element<'a, 
     let Some(info) = catalog::tool(tool) else {
         return nothing();
     };
-    let small =
-        |label: String, style: Box<dyn Fn(&iced::Theme, button::Status) -> button::Style>| {
-            button(text(label).size(12)).padding([5, 12]).style(style)
-        };
+    let small = |label: String, style: ButtonStyle| {
+        button(text(label).size(12)).padding([5, 12]).style(style)
+    };
     if status.installing.contains(info.id) {
         return text(t!("prefs.server_installing").to_string())
             .size(12)

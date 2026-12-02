@@ -255,7 +255,6 @@
   "formatting.none": "None",
   "formatting.installed": "installed",
   "formatting.not_installed": "not installed",
-  "formatting.from_project": "the project’s own",
   "formatting.needs_dprint_json": "needs a dprint.json",
   "formatting.why_project_choice": "chosen for this project",
   "formatting.why_project_file": "this project has %{file}",
@@ -996,5 +995,15 @@
   "formatting.state_manual": "Manual",
   "formatting.state_off": "Off",
   "formatting.state_project": "Project’s own",
-  "formatting.how_to": "How to install"
+  "formatting.how_to": "How to install",
+  "lint.tab_general": "General",
+  "lint.tab_colors": "Colors",
+  "lint.tab_linters": "Linters",
+  "help.lint_enabled": "Looks for problems in the files you open with the linters of their language, and lists them.",
+  "help.lint_highlight": "Underlines the problems in the text, in the colors of the Colors tab.",
+  "help.lint_on_open": "Checks a file as soon as it is opened, without waiting for a change or a save.",
+  "help.lint_trigger": "When the check runs: while you type, when you save, or only when you ask.",
+  "help.lint_level": "The least serious problems shown. Below it, they are left out of the list and the underlines.",
+  "help.lint_fix_level": "What “fix them all” puts right: only the safe fixes, or the others as well.",
+  "help.lint_fix_on_save": "Puts right, when a file is saved, the problems that have a fix."
 }

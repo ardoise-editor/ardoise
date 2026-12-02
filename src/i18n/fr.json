@@ -255,7 +255,6 @@
   "formatting.none": "Aucun",
   "formatting.installed": "installé",
   "formatting.not_installed": "non installé",
-  "formatting.from_project": "celui du projet",
   "formatting.needs_dprint_json": "dprint.json requis",
   "formatting.why_project_choice": "choisi pour ce projet",
   "formatting.why_project_file": "ce projet contient %{file}",
@@ -996,5 +995,15 @@
   "formatting.state_manual": "Manuel",
   "formatting.state_off": "Désactivé",
   "formatting.state_project": "Du projet",
-  "formatting.how_to": "Comment l’installer"
+  "formatting.how_to": "Comment l’installer",
+  "lint.tab_general": "Général",
+  "lint.tab_colors": "Couleurs",
+  "lint.tab_linters": "Linters",
+  "help.lint_enabled": "Cherche des problèmes dans les fichiers ouverts avec les linters de leur langage, et les liste.",
+  "help.lint_highlight": "Souligne les problèmes dans le texte, avec les couleurs de l’onglet Couleurs.",
+  "help.lint_on_open": "Vérifie un fichier dès son ouverture, sans attendre une modification ou un enregistrement.",
+  "help.lint_trigger": "Le moment de la vérification : pendant la frappe, à l’enregistrement, ou seulement sur demande.",
+  "help.lint_level": "Les problèmes les moins graves qui sont montrés. En dessous, ils sont laissés de côté dans la liste et les soulignements.",
+  "help.lint_fix_level": "Ce que « tout corriger » met en ordre : seulement les corrections sûres, ou aussi les autres.",
+  "help.lint_fix_on_save": "Corrige, à l’enregistrement d’un fichier, les problèmes qui ont une correction."
 }

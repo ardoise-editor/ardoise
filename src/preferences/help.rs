@@ -24,6 +24,41 @@ pub struct Spec {
 
 pub const SPECS: &[Spec] = &[
     Spec {
+        fields: &["lint_enabled"],
+        label: || t!("lint.enabled").to_string(),
+        body: || t!("help.lint_enabled").to_string(),
+    },
+    Spec {
+        fields: &["lint_highlight"],
+        label: || t!("lint.highlight").to_string(),
+        body: || t!("help.lint_highlight").to_string(),
+    },
+    Spec {
+        fields: &["lint_on_open"],
+        label: || t!("lint.on_open").to_string(),
+        body: || t!("help.lint_on_open").to_string(),
+    },
+    Spec {
+        fields: &["lint_trigger"],
+        label: || t!("lint.trigger").to_string(),
+        body: || t!("help.lint_trigger").to_string(),
+    },
+    Spec {
+        fields: &["lint_level"],
+        label: || t!("lint.level").to_string(),
+        body: || t!("help.lint_level").to_string(),
+    },
+    Spec {
+        fields: &["lint_fix_level"],
+        label: || t!("lint.fix_level").to_string(),
+        body: || t!("help.lint_fix_level").to_string(),
+    },
+    Spec {
+        fields: &["lint_fix_on_save"],
+        label: || t!("lint.fix_on_save").to_string(),
+        body: || t!("help.lint_fix_on_save").to_string(),
+    },
+    Spec {
         fields: &["font_size"],
         label: || t!("prefs.font_size").to_string(),
         body: || t!("help.font_size").to_string(),

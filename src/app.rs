@@ -3189,11 +3189,7 @@ impl ArdoiseApp {
                     Task::none()
                 }
             }
-            Message::Lint(setting) => {
-                crate::lint::apply_setting(&mut self.config, setting);
-                self.config_dirty = true;
-                Task::none()
-            }
+            Message::Lint(setting) => self.prefs_update(PreferencesMessage::Lint(setting)),
             Message::LintDone(generation, key, outcome) => {
                 self.lint_done(generation, key, outcome);
                 Task::none()

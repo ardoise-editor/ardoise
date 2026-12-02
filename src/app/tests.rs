@@ -2445,6 +2445,22 @@ mod look_tests {
                     .insert("prettier", crate::formatter::install::Place::Editor);
                 app.servers.formatting.removable.insert("prettier");
             }
+            "prefs_lint" => {
+                let manifest = ardoise_plugin::manifest::Manifest::parse(
+                    r#"{"id": "ardoise.lint", "name": "Lint", "version": "1.0.0", "api": 1, "command": ["bin/none"], "contributes": {"linter": {"extensions": ["rs"]}}}"#,
+                )
+                .unwrap();
+                app.plugins.installed.push(crate::plugins::Installed {
+                    manifest,
+                    dir: PathBuf::from("/nowhere"),
+                    origin: Default::default(),
+                });
+                app.open_preferences();
+                app.preferences.page = crate::preferences::PrefsPage::Lint;
+                if std::env::var("COLORS").is_ok() {
+                    app.preferences.lint_tab = crate::preferences::LintTab::Colors;
+                }
+            }
             "prefs_git" => {
                 for id in ["ardoise.git", "ardoise.spell"] {
                     let manifest = ardoise_plugin::manifest::Manifest::parse(&format!(

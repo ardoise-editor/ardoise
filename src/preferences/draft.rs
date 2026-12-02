@@ -44,7 +44,17 @@ pub fn fields(page: PrefsPage) -> &'static [&'static str] {
         PrefsPage::Appearance => &["dark_mode", "high_contrast"],
         PrefsPage::Snippets => &["snippets"],
         PrefsPage::Shortcuts => &["shortcuts"],
-        PrefsPage::Lint => &[],
+        PrefsPage::Lint => &[
+            "lint_enabled",
+            "lint_highlight",
+            "lint_on_open",
+            "lint_trigger",
+            "lint_level",
+            "lint_fix_level",
+            "lint_fix_on_save",
+            "lint_markings",
+            "lint_colors",
+        ],
         PrefsPage::Formatting => &["formatters", "project_formatters", "prettier"],
         PrefsPage::Servers => &[
             "completion_enabled",
@@ -67,7 +77,7 @@ pub fn fields(page: PrefsPage) -> &'static [&'static str] {
 pub fn resettable(page: PrefsPage) -> bool {
     !matches!(
         page,
-        PrefsPage::Snippets | PrefsPage::Plugins | PrefsPage::PluginSettings | PrefsPage::Lint
+        PrefsPage::Snippets | PrefsPage::Plugins | PrefsPage::PluginSettings
     )
 }
 
