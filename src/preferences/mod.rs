@@ -1451,16 +1451,7 @@ pub fn shortcuts_list(
                 .color(theme::muted_strong(dark)),
         );
     }
-    page.push(
-        text(if capturing.is_some() {
-            t!("shortcuts.capturing").to_string()
-        } else {
-            t!("shortcuts.click_to_rebind").to_string()
-        })
-        .size(11.5)
-        .color(theme::muted_strong(dark)),
-    )
-    .into()
+    page.into()
 }
 
 /// The shortcuts of the plugins, by plugin: its group shows once it is
