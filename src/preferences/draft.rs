@@ -80,13 +80,20 @@ pub fn fields(page: PrefsPage) -> &'static [&'static str] {
     }
 }
 
+/// The settings the editor keeps for a plugin, shown on its page: what a
+/// Reset there puts back (the plugin puts back its own).
+pub fn plugin_fields(plugin: &str) -> &'static [&'static str] {
+    match plugin {
+        crate::plugins::migrate::GIT => &["everywhere_git", "projects_hide_ignored"],
+        crate::plugins::migrate::SPELL => &["spell_check", "spell_language"],
+        _ => &[],
+    }
+}
+
 /// What Reset leaves alone on a page: the lists the user wrote, which have
 /// no default to go back to.
 pub fn resettable(page: PrefsPage) -> bool {
-    !matches!(
-        page,
-        PrefsPage::Snippets | PrefsPage::Plugins | PrefsPage::PluginSettings
-    )
+    !matches!(page, PrefsPage::Snippets | PrefsPage::Plugins)
 }
 
 fn value(config: &Config) -> serde_json::Value {
@@ -121,6 +128,11 @@ pub fn take(config: &mut Config, from: &Config, keys: &[&str]) {
     if let Ok(next) = serde_json::from_value(serde_json::Value::Object(now)) {
         *config = next;
     }
+}
+
+/// The settings of a plugin's page back to the defaults, in the draft.
+pub fn reset_plugin(draft: &mut Config, plugin: &str) {
+    take(draft, &Config::default(), plugin_fields(plugin));
 }
 
 /// The page back to the defaults, in the draft.

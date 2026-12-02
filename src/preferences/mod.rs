@@ -518,7 +518,10 @@ impl PreferencesState {
                 if !draft::resettable(page) {
                     return false;
                 }
-                draft::reset(config, page);
+                match (page, self.plugin_page.as_deref()) {
+                    (PrefsPage::PluginSettings, Some(id)) => draft::reset_plugin(config, id),
+                    _ => draft::reset(config, page),
+                }
                 self.exclude_draft = config.projects_exclude.join(", ");
                 self.scratch_draft = config.scratch_dir.clone();
             }
