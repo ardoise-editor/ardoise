@@ -6089,6 +6089,10 @@ impl ArdoiseApp {
     fn set_status(&mut self, message: impl ToString, is_error: bool) {
         self.status_message = message.to_string();
         self.status_is_error = is_error;
+        // The status bar is behind the Preferences: the window says it too.
+        if self.show_preferences {
+            self.preferences.notice = Some((message.to_string(), is_error));
+        }
         self.server_offer = None;
         self.format_offer = None;
     }

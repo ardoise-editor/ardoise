@@ -473,4 +473,24 @@ mod tests {
         // Put back as it was.
         crate::lsp::set_server_settings(Default::default());
     }
+
+    #[test]
+    fn what_the_editor_says_while_the_window_is_open_shows_in_its_footer() {
+        let mut app = open();
+        app.set_status("Installed", false);
+        let (words, error) = app.preferences.notice.clone().expect("a notice");
+        assert_eq!((words.as_str(), error), ("Installed", false));
+        app.set_status("It failed", true);
+        assert!(app.preferences.notice.as_ref().is_some_and(|n| n.1));
+        // Opened again, the window starts without it.
+        let _ = app.update(Message::TogglePreferences);
+        app.set_status("Outside", false);
+        assert!(app
+            .preferences
+            .notice
+            .as_ref()
+            .is_none_or(|n| n.0 != "Outside"));
+        app.open_preferences();
+        assert!(app.preferences.notice.is_none());
+    }
 }
