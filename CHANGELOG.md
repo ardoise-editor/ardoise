@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [2.18.0] - 2026-12-02
 
 ### Added
 - Preferences: nothing changes until Apply. A coral dot marks the settings changed and the pages that have some; the footer counts them and has Cancel, Apply and Close (the cross and Esc close like Close). Reset at the top of each page puts that page's defaults in the draft.

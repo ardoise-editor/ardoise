@@ -1,6 +1,6 @@
 # Journal des modifications
 
-## [Non publié]
+## [2.18.0] - 2026-12-02
 
 ### Ajouté
 - Préférences : rien ne change avant Appliquer. Un point corail marque les réglages modifiés et les onglets qui en ont ; le pied compte les modifications et propose Annuler, Appliquer et Fermer (la croix et Échap ferment comme Fermer). Réinitialiser, en haut de chaque onglet, met les valeurs par défaut de l’onglet dans le brouillon.
