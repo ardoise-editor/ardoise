@@ -128,6 +128,12 @@ pub enum PluginMsg {
     /// Something done in a panel: the plugin, the panel, the action and
     /// what the control holds.
     Ui(String, String, String, Option<Value>),
+    /// The line of a split of a panel pressed: the plugin, the panel, the
+    /// split, its length along the drag, its share, whether it is vertical.
+    SplitStart(String, String, String, f32, f32, bool),
+    /// The pointer moved (x, y), or the button was let go.
+    SplitMove(f32, f32),
+    SplitEnd,
     /// The menu of a button opened or closed: the plugin, the panel, the
     /// button (none: whichever is open closes).
     Dropdown(Option<(String, String, String)>),
@@ -287,6 +293,41 @@ impl Tools {
     };
 }
 
+/// The line of a split being dragged: which one, how long the split is
+/// along the drag, its share when the drag began, where the pointer was.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SplitDrag {
+    pub key: PanelKey,
+    pub id: String,
+    pub length: f32,
+    pub ratio: f32,
+    pub vertical: bool,
+    pub anchor: Option<f32>,
+}
+
+impl Plugins {
+    /// The share of a split: the one dragged to, else the plugin's.
+    pub fn split_ratio(&self, key: &PanelKey, id: Option<&str>, asked: f32) -> f32 {
+        id.and_then(|id| self.split_ratios.get(&(key.clone(), id.to_string())))
+            .copied()
+            .unwrap_or(asked)
+            .clamp(0.1, 0.9)
+    }
+
+    /// The pointer moved while a split is dragged (its x, or its y for a
+    /// split one above the other).
+    pub fn split_moved(&mut self, x: f32, y: f32) {
+        let Some(drag) = &mut self.split_drag else {
+            return;
+        };
+        let at = if drag.vertical { y } else { x };
+        let anchor = *drag.anchor.get_or_insert(at);
+        let ratio = (drag.ratio + (at - anchor) / drag.length.max(1.0)).clamp(0.1, 0.9);
+        self.split_ratios
+            .insert((drag.key.clone(), drag.id.clone()), ratio);
+    }
+}
+
 /// A diff drawn for a plugin (see [`Node::Diff`]).
 pub struct PluginDiff {
     pub key: PanelKey,
@@ -394,6 +435,10 @@ pub struct Plugins {
     pub diff: Option<PluginDiff>,
     /// The menu of a button that is open: (panel, button).
     pub dropdown: Option<(PanelKey, String)>,
+    /// The shares the user dragged the splits of the panels to.
+    pub split_ratios: HashMap<(PanelKey, String), f32>,
+    /// A split being dragged.
+    pub split_drag: Option<SplitDrag>,
     /// The items of the status bar: (plugin, item).
     pub status: BTreeMap<(String, String), StatusParams>,
     /// The plugins that stopped by themselves, and why.
@@ -1198,5 +1243,28 @@ mod tests {
         for dark in [true, false] {
             let _ = crate::plugins::render::view(&plugins, &key, &page, dark);
         }
+    }
+
+    #[test]
+    fn a_split_dragged_keeps_its_share_within_bounds() {
+        let key = ("a.git".to_string(), "git".to_string());
+        let mut plugins = Plugins::default();
+        assert_eq!(plugins.split_ratio(&key, Some("log"), 0.4), 0.4);
+        plugins.split_drag = Some(SplitDrag {
+            key: key.clone(),
+            id: "log".into(),
+            length: 1000.0,
+            ratio: 0.4,
+            vertical: false,
+            anchor: None,
+        });
+        // The first move is where the drag starts from.
+        plugins.split_moved(500.0, 0.0);
+        plugins.split_moved(700.0, 0.0);
+        assert!((plugins.split_ratio(&key, Some("log"), 0.4) - 0.6).abs() < 1e-4);
+        plugins.split_moved(5000.0, 0.0);
+        assert_eq!(plugins.split_ratio(&key, Some("log"), 0.4), 0.9);
+        // A split with no id is the plugin's.
+        assert_eq!(plugins.split_ratio(&key, None, 0.3), 0.3);
     }
 }

@@ -1845,6 +1845,21 @@ impl ArdoiseApp {
                 },
             ));
         }
+        if self.plugins.split_drag.is_some() {
+            subscriptions.push(iced::event::listen_with(
+                |event, _status, _window| match event {
+                    iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+                        Some(Message::Plugin(crate::plugins::PluginMsg::SplitMove(
+                            position.x, position.y,
+                        )))
+                    }
+                    iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                        iced::mouse::Button::Left,
+                    )) => Some(Message::Plugin(crate::plugins::PluginMsg::SplitEnd)),
+                    _ => None,
+                },
+            ));
+        }
         if self.panel_resizing.is_some() {
             subscriptions.push(iced::event::listen_with(
                 |event, _status, _window| match event {

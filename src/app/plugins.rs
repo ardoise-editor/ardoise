@@ -1221,6 +1221,25 @@ impl ArdoiseApp {
 
     pub(super) fn plugin_update(&mut self, msg: PluginMsg) -> Task<Message> {
         match msg {
+            PluginMsg::SplitStart(plugin, panel, id, length, ratio, vertical) => {
+                self.plugins.split_drag = Some(crate::plugins::SplitDrag {
+                    key: (plugin, panel),
+                    id,
+                    length,
+                    ratio,
+                    vertical,
+                    anchor: None,
+                });
+                Task::none()
+            }
+            PluginMsg::SplitMove(x, y) => {
+                self.plugins.split_moved(x, y);
+                Task::none()
+            }
+            PluginMsg::SplitEnd => {
+                self.plugins.split_drag = None;
+                Task::none()
+            }
             PluginMsg::Dropdown(which) => {
                 let which = which.map(|(plugin, panel, button)| ((plugin, panel), button));
                 self.plugins.dropdown = if self.plugins.dropdown == which {

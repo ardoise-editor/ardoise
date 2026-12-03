@@ -708,33 +708,93 @@ fn draw<'a>(
             second,
             vertical,
             ratio,
+            id,
         } => {
-            // The share of each part, in hundredths.
-            let first_part = (ratio.clamp(0.1, 0.9) * 100.0).round() as u16;
-            let a = container(draw(plugins, key, first, dark, depth + 1));
-            let b = container(draw(plugins, key, second, dark, depth + 1));
-            let rule = container(Space::new().width(1).height(1)).style(se_theme::rule(dark));
-            if *vertical {
-                column![
-                    a.width(Length::Fill)
-                        .height(Length::FillPortion(first_part)),
-                    rule.width(Length::Fill),
-                    b.width(Length::Fill)
-                        .height(Length::FillPortion(100 - first_part)),
-                ]
-                .height(Length::Fill)
-                .into()
-            } else {
-                row![
-                    a.height(Length::Fill)
-                        .width(Length::FillPortion(first_part)),
-                    rule.height(Length::Fill),
-                    b.height(Length::Fill)
-                        .width(Length::FillPortion(100 - first_part)),
-                ]
-                .width(Length::Fill)
-                .into()
-            }
+            let ratio = plugins.split_ratio(key, id.as_deref(), *ratio);
+            // The share of each part, in thousandths.
+            let first_part = (ratio * 1000.0).round() as u16;
+            let vertical = *vertical;
+            let parts = move |a: Element<'a, Message>,
+                              b: Element<'a, Message>,
+                              line: Element<'a, Message>|
+                  -> Element<'a, Message> {
+                if vertical {
+                    column![
+                        container(a)
+                            .width(Length::Fill)
+                            .height(Length::FillPortion(first_part)),
+                        line,
+                        container(b)
+                            .width(Length::Fill)
+                            .height(Length::FillPortion(1000 - first_part)),
+                    ]
+                    .height(Length::Fill)
+                    .into()
+                } else {
+                    row![
+                        container(a)
+                            .height(Length::Fill)
+                            .width(Length::FillPortion(first_part)),
+                        line,
+                        container(b)
+                            .height(Length::Fill)
+                            .width(Length::FillPortion(1000 - first_part)),
+                    ]
+                    .width(Length::Fill)
+                    .into()
+                }
+            };
+            let rule = move |dark: bool| {
+                let line = container(Space::new().width(1).height(1)).style(se_theme::rule(dark));
+                if vertical {
+                    line.width(Length::Fill)
+                } else {
+                    line.height(Length::Fill)
+                }
+            };
+            let Some(id) = id.clone() else {
+                return parts(
+                    draw(plugins, key, first, dark, depth + 1),
+                    draw(plugins, key, second, dark, depth + 1),
+                    rule(dark).into(),
+                );
+            };
+            // A line that can be dragged: a wider band around it takes the
+            // pointer.
+            let key = key.clone();
+            iced::widget::responsive(move |size| {
+                let length = if vertical { size.height } else { size.width };
+                let start = Message::Plugin(PluginMsg::SplitStart(
+                    key.0.clone(),
+                    key.1.clone(),
+                    id.clone(),
+                    length,
+                    ratio,
+                    vertical,
+                ));
+                let band = container(rule(dark))
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill);
+                let band = if vertical {
+                    band.width(Length::Fill).height(7)
+                } else {
+                    band.width(7).height(Length::Fill)
+                };
+                let handle =
+                    iced::widget::mouse_area(band)
+                        .on_press(start)
+                        .interaction(if vertical {
+                            iced::mouse::Interaction::ResizingVertically
+                        } else {
+                            iced::mouse::Interaction::ResizingHorizontally
+                        });
+                parts(
+                    draw(plugins, &key, first, dark, depth + 1),
+                    draw(plugins, &key, second, dark, depth + 1),
+                    handle.into(),
+                )
+            })
+            .into()
         }
         Node::Scroll {
             child,
