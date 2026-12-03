@@ -341,7 +341,7 @@ fn draw<'a>(
             let b = button(shown)
                 .padding([5, 12])
                 .on_press_maybe(enabled.then(|| ui(key, action, None)))
-                .style(button_look(style, dark, false));
+                .style(button_look(style, dark, false, on_card(plugins, key)));
             b.into()
         }
         Node::Input {
@@ -1265,7 +1265,31 @@ fn framed_region(regions: &[[usize; 2]], line: usize) -> Option<(usize, usize)> 
 }
 
 /// How a button of a plugin looks, lit or not.
+/// Whether `key` is drawn in a dialog: on its raised card, whose colour is
+/// that of the frame of a button.
+fn on_card(plugins: &Plugins, key: &PanelKey) -> bool {
+    plugins.dialogs.iter().any(|(k, _)| k == key)
+}
+
+/// The look of a button; on a dialog's card, its frame is marked more (the
+/// usual one has the card's colour, and would not be seen).
 fn button_look(
+    style: ButtonStyle,
+    dark: bool,
+    lit: bool,
+    card: bool,
+) -> impl Fn(&iced::Theme, iced::widget::button::Status) -> iced::widget::button::Style {
+    move |theme: &iced::Theme, status| {
+        let mut look = plain_look(style, dark, lit)(theme, status);
+        let framed = matches!(style, ButtonStyle::Outline | ButtonStyle::Danger) && !lit;
+        if card && framed && status == iced::widget::button::Status::Active {
+            look.border.color = se_theme::palette(dark).border_strong;
+        }
+        look
+    }
+}
+
+fn plain_look(
     style: ButtonStyle,
     dark: bool,
     lit: bool,
@@ -1351,7 +1375,7 @@ fn rich_button<'a>(
     let main: Element<'a, Message> = button(inside)
         .padding(padding)
         .on_press_maybe(press)
-        .style(button_look(style, dark, active))
+        .style(button_look(style, dark, active, on_card(plugins, key)))
         .into();
     let tip = tooltip.as_deref().unwrap_or(label).to_string();
     let main = se_theme::with_tip(dark, main, tip);
@@ -1392,7 +1416,7 @@ fn rich_button<'a>(
         )
         .padding([5, 5])
         .on_press_maybe(enabled.then(|| toggle.clone()))
-        .style(button_look(style, dark, active));
+        .style(button_look(style, dark, active, on_card(plugins, key)));
         row![main, arrow].spacing(1).into()
     };
     let list = menu_card(key, menu, None, dark);
