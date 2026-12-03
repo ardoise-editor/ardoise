@@ -102,6 +102,7 @@ fn ref_pill<'a>(label: &str, tone: Tone, dark: bool) -> Element<'a, Message> {
     container(
         text(label.to_string())
             .size(11.5)
+            .wrapping(iced::widget::text::Wrapping::None)
             .shaping(iced::widget::text::Shaping::Advanced),
     )
     .padding([1, 7])
@@ -117,7 +118,6 @@ pub fn view<'a>(
     menu: &'a [MenuItem],
     dark: bool,
 ) -> Element<'a, Message> {
-    let p = se_theme::palette(dark);
     let lanes = rows
         .iter()
         .flat_map(|r| {
@@ -130,6 +130,39 @@ pub fn view<'a>(
         .map_or(1, |m| m + 1)
         .min(24);
     let width = lanes as f32 * LANE + 6.0;
+    let key = key.clone();
+    iced::widget::responsive(move |size| {
+        // A narrow list drops the author, then the date: the subject first.
+        let with_author = size.width >= 760.0;
+        let with_date = size.width >= 520.0;
+        rows_view(
+            &key,
+            id,
+            rows,
+            selected,
+            menu,
+            dark,
+            width,
+            with_author,
+            with_date,
+        )
+    })
+    .into()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rows_view<'a>(
+    key: &PanelKey,
+    id: &'a str,
+    rows: &'a [CommitRow],
+    selected: Option<&'a str>,
+    menu: &'a [MenuItem],
+    dark: bool,
+    width: f32,
+    with_author: bool,
+    with_date: bool,
+) -> Element<'a, Message> {
+    let p = se_theme::palette(dark);
     column(rows.iter().map(|r| {
         let picked = selected == Some(r.id.as_str());
         let ink = if r.dim { p.muted } else { p.text };
@@ -153,22 +186,26 @@ pub fn view<'a>(
                 .color(ink)
                 .wrapping(iced::widget::text::Wrapping::None),
         );
-        line = line
-            .push(container(middle).width(Length::Fill).clip(true))
-            .push(
+        line = line.push(container(middle).width(Length::Fill).clip(true));
+        if with_author {
+            line = line.push(
                 text(r.author.clone())
                     .size(12)
                     .color(p.muted)
                     .wrapping(iced::widget::text::Wrapping::None)
                     .width(Length::Fixed(120.0)),
-            )
-            .push(
+            );
+        }
+        if with_date {
+            line = line.push(
                 text(r.date.clone())
                     .size(12)
                     .color(p.muted)
                     .wrapping(iced::widget::text::Wrapping::None)
                     .width(Length::Fixed(88.0)),
-            )
+            );
+        }
+        line = line
             .push(
                 text(r.hash.clone())
                     .font(se_theme::MONO)
