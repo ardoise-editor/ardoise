@@ -1132,7 +1132,26 @@ impl ArdoiseApp {
             }
         };
         let viewer = &mut d.viewer;
+        // Past the first or the last change of the file: the plugin's list
+        // gives the file next to it (the viewer has only the one shown).
+        let (at, count) = d.node.files.unwrap_or((0, 1));
         match nav {
+            DiffNav::NextChange if viewer.change + 1 >= viewer.changes() => {
+                if at + 1 < count {
+                    tell(d, &d.node.navigate, Value::String("next".into()));
+                    Task::none()
+                } else {
+                    viewer.scroll_to_change()
+                }
+            }
+            DiffNav::PrevChange if viewer.change == 0 => {
+                if at > 0 {
+                    tell(d, &d.node.navigate, Value::String("prev".into()));
+                    Task::none()
+                } else {
+                    viewer.scroll_to_change()
+                }
+            }
             DiffNav::NextChange => viewer.next_change(),
             DiffNav::PrevChange => viewer.prev_change(),
             DiffNav::Pick(pick) => {

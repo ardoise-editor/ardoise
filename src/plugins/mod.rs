@@ -4,6 +4,7 @@
 //! processes that speak JSON-RPC ([`host`]); what their panels show is
 //! drawn by [`render`].
 
+mod commit_graph;
 mod field;
 pub mod grid;
 pub mod host;

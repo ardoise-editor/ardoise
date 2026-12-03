@@ -107,7 +107,7 @@ fn has_form(node: &Node, depth: usize) -> bool {
     }
 }
 
-fn ui(key: &PanelKey, action: &str, value: Option<Value>) -> Message {
+pub(super) fn ui(key: &PanelKey, action: &str, value: Option<Value>) -> Message {
     Message::Plugin(PluginMsg::Ui(
         key.0.clone(),
         key.1.clone(),
@@ -697,6 +697,12 @@ fn draw<'a>(
             }
             _ => Space::new().into(),
         },
+        Node::Commits {
+            id,
+            rows,
+            selected,
+            menu,
+        } => super::commit_graph::view(key, id, rows, selected.as_deref(), menu, dark),
         Node::Split {
             first,
             second,
@@ -814,7 +820,7 @@ fn pill<'a>(dark: bool, label: &str, tone: Tone) -> Element<'a, Message> {
     .into()
 }
 
-fn tone_of(tone: Tone) -> se_theme::Tone {
+pub(super) fn tone_of(tone: Tone) -> se_theme::Tone {
     match tone {
         Tone::Quiet => se_theme::Tone::Quiet,
         Tone::Good => se_theme::Tone::Good,
