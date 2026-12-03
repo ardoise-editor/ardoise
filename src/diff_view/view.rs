@@ -334,6 +334,67 @@ fn cell<'a>(
         .into()
 }
 
+/// The problems on line `n` (from 1) of the file the right side is, as the
+/// characters they cover in `raw` once shown (tabs as four spaces), their
+/// colors, and what they say.
+pub(super) fn problem_marks(
+    problems: &[super::Problem],
+    n: Option<u32>,
+    raw: &str,
+) -> (Vec<(usize, usize, Color)>, Vec<String>) {
+    let Some(line) = n.and_then(|n| (n as usize).checked_sub(1)) else {
+        return Default::default();
+    };
+    // Where each byte of the line is, shown.
+    let mut at = Vec::with_capacity(raw.len() + 1);
+    let mut shown = 0;
+    for (byte, c) in raw.char_indices() {
+        at.resize(byte + 1, shown);
+        shown += if c == '\t' { 4 } else { 1 };
+    }
+    at.resize(raw.len() + 1, shown);
+    let place = |byte: usize| at[byte.min(raw.len())];
+    let mut marks = Vec::new();
+    let mut said = Vec::new();
+    for p in problems.iter().filter(|p| p.line == line) {
+        let start = place(p.col);
+        let end = p.end_col.map_or(shown, place).max(start);
+        // A problem with no width marks the character it is on.
+        let end = if end == start {
+            (start + 1).min(shown)
+        } else {
+            end
+        };
+        if start < end {
+            marks.push((start, end, p.color));
+        }
+        said.push(p.message.clone());
+    }
+    (marks, said)
+}
+
+/// A number of the right side, in the color of its line's problem, which
+/// it says when pointed at.
+fn number_with<'a>(
+    n: Option<u32>,
+    color: Color,
+    said: Vec<String>,
+    dark: bool,
+) -> Element<'a, Message> {
+    let shown = number(n, color);
+    if said.is_empty() {
+        return shown;
+    }
+    iced::widget::tooltip(
+        shown,
+        container(text(said.join("\n")).size(12))
+            .padding([4, 8])
+            .style(se_theme::tooltip(dark)),
+        iced::widget::tooltip::Position::Top,
+    )
+    .into()
+}
+
 fn number<'a>(n: Option<u32>, color: Color) -> Element<'a, Message> {
     container(
         text(n.map(|n| n.to_string()).unwrap_or_default())
@@ -527,6 +588,7 @@ fn shown_text<'a>(
     prefix: &str,
     text_value: &str,
     base: &[Option<Color>],
+    marks: &[(usize, usize, Color)],
     picked: Option<(usize, usize)>,
     words: &[(usize, usize)],
     columns: usize,
@@ -541,7 +603,10 @@ fn shown_text<'a>(
         iced::widget::text::Wrapping::None
     };
     let line_height = iced::widget::text::LineHeight::Absolute(iced::Pixels(ROW_HEIGHT));
-    if picked.is_none() && words.is_empty() {
+    // Plain only with nothing to show in it: no part picked, no word
+    // changed, no syntax color (a line of context keeps its colors).
+    if picked.is_none() && words.is_empty() && marks.is_empty() && base.iter().all(Option::is_none)
+    {
         return text(format!(
             "{prefix}{}",
             broken(&chars, 0..chars.len(), columns)
@@ -555,7 +620,18 @@ fn shown_text<'a>(
     }
     // Each character is plain, in a changed word, or picked (which wins), and
     // has the color of its syntax: runs of the same look are one span.
-    let tint = |i: usize| base.get(i).copied().flatten().unwrap_or(color);
+    // A problem's characters: underlined, in its color.
+    let mark = |i: usize| {
+        marks
+            .iter()
+            .find(|&&(a, b, _)| (a..b).contains(&i))
+            .map(|m| m.2)
+    };
+    let tint = |i: usize| {
+        mark(i)
+            .or_else(|| base.get(i).copied().flatten())
+            .unwrap_or(color)
+    };
     let look = |i: usize| -> (u8, Color) {
         let kind = if picked.is_some_and(|(a, b)| (a..b).contains(&i)) {
             2
@@ -578,7 +654,8 @@ fn shown_text<'a>(
         let piece = plain(
             format!("{head}{}", broken(&chars, start..end, columns)),
             tone,
-        );
+        )
+        .underline(mark(start).is_some());
         spans.push(match kind {
             2 => piece.background(highlight),
             1 => piece.background(word_color),
@@ -611,6 +688,8 @@ struct Body<'a> {
     stage: Option<StageButton>,
     /// The syntax colors of the lines.
     syntax: Option<std::sync::Arc<syntax::Spans>>,
+    /// The problems of the file the right side is.
+    problems: std::sync::Arc<Vec<super::Problem>>,
     layout: std::sync::Arc<DiffLayout>,
     /// Characters per line of a side (side by side).
     columns: usize,
@@ -661,6 +740,7 @@ fn body<'a>(args: Body<'a>) -> Element<'a, Message> {
         rollback,
         stage,
         syntax,
+        problems,
         layout,
         columns,
         select,
@@ -844,22 +924,19 @@ fn body<'a>(args: Body<'a>) -> Element<'a, Message> {
                                 columns,
                                 chars: std::sync::Arc::new(chars),
                             };
+                            // The right side is the file now: its problems.
+                            let (marks, said) = match line {
+                                Some(l) if !old => problem_marks(&problems, n, &l.text),
+                                _ => Default::default(),
+                            };
+                            let tone = marks.first().map_or(c.number, |m| m.2);
                             let cell = container(row![
-                                container(
-                                    text(n.map(|n| n.to_string()).unwrap_or_default())
-                                        .size(FONT - 1.0)
-                                        .font(se_theme::MONO)
-                                        .color(c.number),
-                                )
-                                .width(Length::Fixed(NUMBER_W))
-                                .padding([0, 6])
-                                .align_x(iced::alignment::Horizontal::Right)
-                                .height(Length::Fixed(ROW_HEIGHT))
-                                .align_y(iced::alignment::Vertical::Center),
+                                number_with(n, tone, said, dark),
                                 container(shown_text(
                                     "",
                                     &text_value,
                                     &line.map(|l| syntax_of(l, &text_value)).unwrap_or_default(),
+                                    &marks,
                                     picked,
                                     &words,
                                     columns,
@@ -977,10 +1054,18 @@ fn body<'a>(args: Body<'a>) -> Element<'a, Message> {
                         }
                         _ => Vec::new(),
                     };
+                    // A line of the file now (not one taken out): its problems.
+                    let (marks, said) = if line.tag == Tag::Removed {
+                        Default::default()
+                    } else {
+                        problem_marks(&problems, line.new_no, &line.text)
+                    };
+                    let tone = marks.first().map_or(c.number, |m| m.2);
                     let code_cell = container(shown_text(
                         &format!("{marker} "),
                         &shown,
                         &syntax_of(line, &shown),
+                        &marks,
                         select.span(i, None, len),
                         &words,
                         0,
@@ -1000,7 +1085,7 @@ fn body<'a>(args: Body<'a>) -> Element<'a, Message> {
                             background,
                             row![
                                 number(line.old_no, c.number),
-                                number(line.new_no, c.number),
+                                number_with(line.new_no, tone, said, dark),
                                 code_cell,
                             ]
                             .into(),
@@ -1358,6 +1443,7 @@ pub fn view<'a>(viewer: &'a Viewer, nav: &Nav, dark: bool, empty: String) -> Ele
                 rollback,
                 stage,
                 syntax,
+                problems: viewer.problems.clone(),
                 columns: 0,
                 select,
                 top: viewer.view_top.get(),
@@ -1469,6 +1555,33 @@ fn is_revision(rev: &str) -> bool {
 mod tests {
     use super::*;
     use crate::diff::parse::parse_diff;
+
+    #[test]
+    fn a_problem_marks_its_characters_on_its_line_of_the_file_now() {
+        let red = Color::from_rgb(1.0, 0.0, 0.0);
+        let problem = |line, col, end_col| super::super::Problem {
+            line,
+            col,
+            end_col,
+            color: red,
+            message: "ESLint: no".into(),
+        };
+        let problems = [
+            problem(2, 1, Some(4)),
+            problem(4, 0, Some(0)),
+            problem(5, 2, None),
+        ];
+        // Line 3 (from 1) is line 2 of the problems; a tab is four columns.
+        let (marks, said) = problem_marks(&problems, Some(3), "\tabcd");
+        assert_eq!(marks, [(4, 7, red)]);
+        assert_eq!(said, ["ESLint: no"]);
+        // No width: the character it is on. Going on below: to the end.
+        assert_eq!(problem_marks(&problems, Some(5), "xy").0, [(0, 1, red)]);
+        assert_eq!(problem_marks(&problems, Some(6), "abcdef").0, [(2, 6, red)]);
+        // Another line, or no line of the file now: nothing.
+        assert!(problem_marks(&problems, Some(1), "abc").0.is_empty());
+        assert!(problem_marks(&problems, None, "abc").1.is_empty());
+    }
 
     fn diff_with_a_long_line() -> FileDiff {
         let long = "x".repeat(200);

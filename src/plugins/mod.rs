@@ -861,6 +861,8 @@ pub struct DiffNode {
     pub options: Option<String>,
     /// What the diff is of: a pill on its line of arrows.
     pub badge: Option<ardoise_plugin::ui::Badge>,
+    /// The file its right side is, as on the disk now.
+    pub file: Option<std::path::PathBuf>,
 }
 
 /// The first diff of a tree of nodes.
@@ -878,6 +880,7 @@ fn find_diff(node: &Node) -> Option<DiffNode> {
             context,
             options,
             badge,
+            file,
         } => Some(DiffNode {
             id: id.clone(),
             patch: patch.clone(),
@@ -890,6 +893,7 @@ fn find_diff(node: &Node) -> Option<DiffNode> {
             context: *context,
             options: options.clone(),
             badge: badge.clone(),
+            file: file.clone(),
         }),
         Node::Column { children, .. } | Node::Row { children, .. } => {
             children.iter().find_map(find_diff)

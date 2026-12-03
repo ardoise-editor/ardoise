@@ -431,6 +431,13 @@ pub enum Message {
     Lint(crate::lint::Setting),
     /// A run of the linters is done (its generation, the text it read).
     LintDone(u64, lint::Key, lint::Outcome),
+    /// What the linters found in a file a diff shows: the file, when it was
+    /// written, the problems.
+    DiffLintDone(
+        PathBuf,
+        Option<std::time::SystemTime>,
+        Vec<crate::lint::Diagnostic>,
+    ),
     /// The pointer rests on a problem (and where its card goes), or left it.
     LintHover(Option<(usize, iced::Point)>),
     /// Completion: the shortcut, what a server told about it, its answer,
@@ -894,6 +901,7 @@ pub struct ArdoiseApp {
     /// The folders added as projects, shown as trees in the sidebar.
     projects: crate::projects::Projects,
     lint: lint::LintState,
+    diff_lint: lint::DiffLint,
     completion: completion::CompletionState,
     /// The editor split in two panes, if it is.
     split: Option<split::Split>,
@@ -1249,6 +1257,7 @@ impl ArdoiseApp {
                 config.projects_exclude.clone(),
             ),
             lint: lint::LintState::default(),
+            diff_lint: lint::DiffLint::default(),
             completion: completion::CompletionState::default(),
             split: None,
             sidebar: SidebarState::new(),
@@ -1604,7 +1613,7 @@ impl ArdoiseApp {
         let marks_task = self.after_message(edits_text);
         self.track_mru();
         let preview_task = self.settle_preview();
-        let lint_task = self.lint_tick();
+        let lint_task = Task::batch([self.lint_tick(), self.diff_lint_tick()]);
         let command = Task::batch([command, marks_task, lint_task, preview_task]);
         if !typing {
             self.refresh_preview();
@@ -2529,6 +2538,7 @@ impl Message {
             // What comes by itself (answers, timers) or from the pointer
             // merely passing over something: an open menu stays open.
             Message::LintDone(..)
+            | Message::DiffLintDone(..)
             | Message::LintFixesLoaded(..)
             | Message::LintCloseCheck(_)
             | Message::LintHover(_)
@@ -3255,6 +3265,10 @@ impl ArdoiseApp {
             Message::Lint(setting) => self.prefs_update(PreferencesMessage::Lint(setting)),
             Message::LintDone(generation, key, outcome) => {
                 self.lint_done(generation, key, outcome);
+                Task::none()
+            }
+            Message::DiffLintDone(path, stamp, found) => {
+                self.diff_lint_done(path, stamp, found);
                 Task::none()
             }
             Message::LintHover(over) => self.lint_hover(over),
