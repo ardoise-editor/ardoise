@@ -1,6 +1,6 @@
 # Journal des modifications
 
-## [Non publié]
+## [2.19.0] - 2026-12-03
 
 ### Ajouté
 - Les plugins peuvent afficher un diff dans un panneau, dessiné comme ceux de l’éditeur, avec une flèche pour rétablir chaque bloc (SDK des plugins 0.20). L’Historique local s’en sert : le diff depuis la révision choisie s’affiche à côté de la liste, et « Comparer avec maintenant » disparaît.
