@@ -60,6 +60,61 @@ pub fn submenu_of(on: bool, id: SubMenu, label: impl Into<String>) -> Entry {
     }
 }
 
+/// The commands of the plugins in a menu, as (plugin, label, message): those
+/// of a plugin that brings several go in a submenu of its name ("Git ›"),
+/// without the name before each of them ("Git : historique" → "Historique").
+pub fn plugin_groups(commands: Vec<(String, String, Message)>) -> Vec<Entry> {
+    let mut names: Vec<String> = Vec::new();
+    for (name, _, _) in &commands {
+        if !names.contains(name) {
+            names.push(name.clone());
+        }
+    }
+    let mut entries = Vec::new();
+    let mut subs = 0u8;
+    for name in names {
+        let ours: Vec<_> = commands.iter().filter(|(n, _, _)| *n == name).collect();
+        if ours.len() < 2 {
+            entries.extend(
+                ours.iter()
+                    .map(|(_, label, m)| item(label.clone(), m.clone())),
+            );
+            continue;
+        }
+        entries.push(Entry::Sub {
+            id: SubMenu::Plugin(subs),
+            label: name.clone(),
+            enabled: true,
+            entries: ours
+                .iter()
+                .map(|(_, label, m)| item(without_name(label, &name), m.clone()))
+                .collect(),
+        });
+        subs = subs.saturating_add(1);
+    }
+    entries
+}
+
+/// "Git : voir les modifications" in the submenu "Git": "Voir les
+/// modifications".
+fn without_name(label: &str, name: &str) -> String {
+    let rest = label
+        .strip_prefix(name)
+        .map(str::trim_start)
+        .and_then(|r| r.strip_prefix(':'))
+        .map(str::trim_start);
+    match rest {
+        Some(rest) if !rest.is_empty() => {
+            let mut chars = rest.chars();
+            chars
+                .next()
+                .map(|c| c.to_uppercase().chain(chars).collect())
+                .unwrap_or_default()
+        }
+        _ => label.to_string(),
+    }
+}
+
 /// The groups one after the other, a separator between two; an empty one
 /// leaves no trace.
 pub fn grouped(groups: Vec<Vec<Entry>>) -> Vec<Entry> {
@@ -100,11 +155,18 @@ pub fn view(
                 id,
                 label,
                 enabled: true,
-                ..
+                entries: own,
             } => {
                 subs.push(row);
                 if let Some(sub) = open.filter(|sub| sub.id == *id) {
-                    shown = Some((row, submenu_card(sub, dark)));
+                    // A plugin's submenu brings its entries; the others are
+                    // worked out when they open.
+                    let card = if own.is_empty() {
+                        submenu_card(sub, dark)
+                    } else {
+                        plain(own, SUB_WIDTH, dark)
+                    };
+                    shown = Some((row, card));
                 }
                 let message = Message::ContextSub(Some((*id, owner.to_path_buf())));
                 mouse_area(crate::menu_bar::item(
@@ -643,6 +705,34 @@ mod tests {
                 Entry::Sub { label, .. } => format!(">{label}"),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_plugin_with_several_commands_has_its_own_submenu() {
+        let c =
+            |plugin: &str, label: &str| (plugin.to_string(), label.to_string(), Message::KeepTab);
+        let entries = plugin_groups(vec![
+            c("Claude", "Envoyer le fichier à Claude"),
+            c("Git", "Git : voir les modifications du fichier"),
+            c("Git", "Git: History of the File"),
+            c("Historique local", "Historique local : afficher"),
+        ]);
+        assert_eq!(
+            labels(&entries),
+            [
+                "Envoyer le fichier à Claude",
+                ">Git",
+                "Historique local : afficher"
+            ]
+        );
+        let Entry::Sub { entries, id, .. } = &entries[1] else {
+            panic!("no submenu");
+        };
+        assert_eq!(*id, SubMenu::Plugin(0));
+        assert_eq!(
+            labels(entries),
+            ["Voir les modifications du fichier", "History of the File"]
+        );
     }
 
     #[test]

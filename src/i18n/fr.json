@@ -99,7 +99,7 @@
   "panel.at_bottom": "Placer en bas",
   "panel.shown": "Afficher ce panneau",
   "panel.settings": "Réglages du panneau",
-  "panel.minimize": "Réduire",
+  "panel.minimize": "Fermer",
   "panel.errors_title": "Problèmes",
   "panel.errors": "PROBLÈMES",
   "ctx.format_selection": "Formater la sélection",
@@ -189,7 +189,6 @@
   "git.context_n": "Contexte : %{n} lignes (clic pour plus)",
   "git.context_all": "Contexte : le fichier entier",
   "shortcuts.git_branches": "Git : changer de branche",
-  "git.files_position": "%{at}/%{n} fichiers",
   "git.differences": "%{n} différences",
   "git.difference_one": "1 différence",
   "git.blame": "Annoter avec Git Blame",
@@ -1387,5 +1386,8 @@
   "prefs.imported": "%{n} réglages importés : Appliquer les garde",
   "prefs.imported_none": "Rien ne diffère de vos réglages",
   "prefs.import_failed": "Préférences non importées : %{error}",
-  "ctx.spell_suggest": "Orthographe : suggestions…"
+  "ctx.spell_suggest": "Orthographe : suggestions…",
+  "panel.maximize": "Agrandir le panneau au maximum",
+  "panel.restore": "Remettre le panneau à sa hauteur",
+  "git.files_position_short": "%{at} / %{n}"
 }

@@ -83,6 +83,7 @@ fn screen_of(node: &ardoise_plugin::ui::Node) -> Option<&ardoise_plugin::ui::Scr
             children.iter().find_map(screen_of)
         }
         Node::Scroll { child, .. } => screen_of(child),
+        Node::Split { first, second, .. } => screen_of(first).or_else(|| screen_of(second)),
         _ => None,
     }
 }
@@ -1111,13 +1112,46 @@ impl ArdoiseApp {
     }
 
     /// What the arrows and the mouse do in the diff a plugin shows in its
-    /// panel; an arrow on a block asks the plugin to put it back.
+    /// panel; what changes the file, the index or what is shown is asked of
+    /// the plugin.
     pub(super) fn plugin_diff_nav(&mut self, nav: DiffNav) -> Task<Message> {
         let Some(d) = self.plugins.diff.as_mut() else {
             return Task::none();
         };
+        let tell = |d: &crate::plugins::PluginDiff, action: &Option<String>, value: Value| {
+            if let Some(action) = action.clone() {
+                host::notify(
+                    &d.key.0,
+                    methods::UI_EVENT,
+                    UiEvent {
+                        panel: d.key.1.clone(),
+                        action,
+                        value: Some(value),
+                    },
+                );
+            }
+        };
         let viewer = &mut d.viewer;
+        // Past the first or the last change of the file: the plugin's list
+        // gives the file next to it (the viewer has only the one shown).
+        let (at, count) = d.node.files.unwrap_or((0, 1));
         match nav {
+            DiffNav::NextChange if viewer.change + 1 >= viewer.changes() => {
+                if at + 1 < count {
+                    tell(d, &d.node.navigate, Value::String("next".into()));
+                    Task::none()
+                } else {
+                    viewer.scroll_to_change()
+                }
+            }
+            DiffNav::PrevChange if viewer.change == 0 => {
+                if at > 0 {
+                    tell(d, &d.node.navigate, Value::String("prev".into()));
+                    Task::none()
+                } else {
+                    viewer.scroll_to_change()
+                }
+            }
             DiffNav::NextChange => viewer.next_change(),
             DiffNav::PrevChange => viewer.prev_change(),
             DiffNav::Pick(pick) => {
@@ -1143,17 +1177,47 @@ impl ArdoiseApp {
                 viewer.scroll_to_change()
             }
             DiffNav::Apply(block) => {
-                if let Some(action) = d.rollback.clone() {
-                    host::notify(
-                        &d.key.0,
-                        methods::UI_EVENT,
-                        UiEvent {
-                            panel: d.key.1.clone(),
-                            action,
-                            value: Some(Value::String(block.to_string())),
-                        },
-                    );
+                tell(d, &d.node.rollback, Value::String(block.to_string()));
+                Task::none()
+            }
+            DiffNav::StageBlock(block) => {
+                // The patch of the block, as the index takes it.
+                let value = match viewer.index_patch(Some(block)) {
+                    Some((patch, reverse)) => serde_json::json!({
+                        "block": block,
+                        "patch": patch,
+                        "reverse": reverse,
+                    }),
+                    None => serde_json::json!({ "block": block }),
+                };
+                tell(d, &d.node.stage, value);
+                Task::none()
+            }
+            // The plugin opens it: it knows where its files are.
+            DiffNav::OpenFile => {
+                tell(d, &d.node.navigate, Value::String("open".into()));
+                Task::none()
+            }
+            DiffNav::PrevFile | DiffNav::NextFile => {
+                let way = if nav == DiffNav::PrevFile {
+                    "prev"
+                } else {
+                    "next"
+                };
+                tell(d, &d.node.navigate, Value::String(way.into()));
+                Task::none()
+            }
+            DiffNav::ToggleBlanks | DiffNav::CycleContext => {
+                if nav == DiffNav::ToggleBlanks {
+                    viewer.ignore_blanks = !viewer.ignore_blanks;
+                } else {
+                    viewer.cycle_context();
                 }
+                let value = serde_json::json!({
+                    "ignore_blanks": viewer.ignore_blanks,
+                    "context": viewer.context,
+                });
+                tell(d, &d.node.options, value);
                 Task::none()
             }
             _ => Task::none(),
@@ -1162,6 +1226,66 @@ impl ArdoiseApp {
 
     pub(super) fn plugin_update(&mut self, msg: PluginMsg) -> Task<Message> {
         match msg {
+            PluginMsg::SplitStart(plugin, panel, id, length, ratio, vertical) => {
+                self.plugins.split_drag = Some(crate::plugins::SplitDrag {
+                    key: (plugin, panel),
+                    id,
+                    length,
+                    ratio,
+                    vertical,
+                    anchor: None,
+                });
+                Task::none()
+            }
+            PluginMsg::CommitPress(plugin, panel, list, row) => {
+                self.plugins.commit_drag = Some(((plugin, panel), list, row, None));
+                Task::none()
+            }
+            PluginMsg::CommitEnter(plugin, panel, list, row) => {
+                if let Some((key, l, _, over)) = &mut self.plugins.commit_drag {
+                    if key.0 == plugin && key.1 == panel && *l == list {
+                        *over = Some(row);
+                    }
+                }
+                Task::none()
+            }
+            PluginMsg::CommitRelease(plugin, panel, list, row) => {
+                let from = self
+                    .plugins
+                    .commit_drag
+                    .take()
+                    .filter(|(key, l, _, _)| key.0 == plugin && key.1 == panel && *l == list)
+                    .map(|(_, _, from, _)| from);
+                let value = match from {
+                    // Dropped on another row: moved there.
+                    Some(from) if from != row => {
+                        serde_json::json!({"kind": "move", "item": from, "to": row})
+                    }
+                    _ => serde_json::json!({
+                        "item": row,
+                        "ctrl": self.mod_ctrl,
+                        "shift": self.mod_shift,
+                    }),
+                };
+                self.plugin_update(PluginMsg::Ui(plugin, panel, list, Some(value)))
+            }
+            PluginMsg::SplitMove(x, y) => {
+                self.plugins.split_moved(x, y);
+                Task::none()
+            }
+            PluginMsg::SplitEnd => {
+                self.plugins.split_drag = None;
+                Task::none()
+            }
+            PluginMsg::Dropdown(which) => {
+                let which = which.map(|(plugin, panel, button)| ((plugin, panel), button));
+                self.plugins.dropdown = if self.plugins.dropdown == which {
+                    None
+                } else {
+                    which
+                };
+                Task::none()
+            }
             PluginMsg::Incoming(Incoming::Rpc(id, message)) => self.plugin_incoming(id, message),
             PluginMsg::Incoming(Incoming::Crashed(id, why)) => {
                 let name = self
@@ -1243,6 +1367,8 @@ impl ArdoiseApp {
                 Task::none()
             }
             PluginMsg::Ui(plugin, panel, action, value) => {
+                // A choice of a menu of a button closes it.
+                self.plugins.dropdown = None;
                 self.plugin_settings_touched(&plugin, &panel);
                 // Typing in a terminal, or going through its history,
                 // leaves nothing selected there (the editor only keeps it
@@ -2441,11 +2567,27 @@ impl ArdoiseApp {
                     )
                 })
                 .align_y(Alignment::Center),
-            None => row![text(self.plugins.panel_title(key).to_uppercase())
-                .size(10.5)
-                .font(se_theme::UI_MEDIUM)
-                .color(p.muted)]
-            .align_y(Alignment::Center),
+            None => {
+                // Its picto, then its title (the design's "⑂ GIT").
+                let mut head = row![].spacing(6).align_y(Alignment::Center);
+                // Drawn as the bar of panels draws it (a Lucide name, else
+                // a glyph of the Nerd Fonts at its own height).
+                if let Some(icon) = self.plugins.panel_icon(key) {
+                    let g = match crate::popin::lucide(&icon) {
+                        Some(_) => crate::popin::glyph(&icon, 12.0),
+                        None => Some(text(icon).font(iced_fonts::NERD_FONT).size(13)),
+                    };
+                    if let Some(g) = g {
+                        head = head.push(g.color(p.accent));
+                    }
+                }
+                head.push(
+                    text(self.plugins.panel_title(key).to_uppercase())
+                        .size(10.5)
+                        .font(se_theme::UI_MEDIUM)
+                        .color(p.muted),
+                )
+            }
         };
         header
             .push(Space::new().width(Length::Fill))
@@ -2480,6 +2622,7 @@ impl ArdoiseApp {
                     items.push(crate::plugins::MenuItem {
                         menu: *menu,
                         plugin: plugin.id().to_string(),
+                        name: plugin.name(),
                         command: command.id.clone(),
                         label: command.title.get(&locale).to_string(),
                     });
@@ -2577,6 +2720,9 @@ fn editor_read_only(node: &ardoise_plugin::ui::Node, id: &str) -> bool {
             children.iter().any(|c| editor_read_only(c, id))
         }
         Node::Scroll { child, .. } => editor_read_only(child, id),
+        Node::Split { first, second, .. } => {
+            editor_read_only(first, id) || editor_read_only(second, id)
+        }
         _ => false,
     }
 }

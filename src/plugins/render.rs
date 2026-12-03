@@ -100,11 +100,14 @@ fn has_form(node: &Node, depth: usize) -> bool {
             children.iter().any(|c| has_form(c, depth + 1))
         }
         Node::Scroll { child, .. } => has_form(child, depth + 1),
+        Node::Split { first, second, .. } => {
+            has_form(first, depth + 1) || has_form(second, depth + 1)
+        }
         _ => false,
     }
 }
 
-fn ui(key: &PanelKey, action: &str, value: Option<Value>) -> Message {
+pub(super) fn ui(key: &PanelKey, action: &str, value: Option<Value>) -> Message {
     Message::Plugin(PluginMsg::Ui(
         key.0.clone(),
         key.1.clone(),
@@ -163,9 +166,13 @@ fn draw<'a>(
             Alignment::Center
         })
         .into(),
-        Node::Text { text: t, style } => {
+        Node::Text {
+            text: t,
+            style,
+            icon,
+        } => {
             let label = text(t.as_str()).shaping(iced::widget::text::Shaping::Advanced);
-            match style {
+            let drawn: Element<'a, Message> = match style {
                 TextStyle::Normal => label.size(13).color(p.text),
                 TextStyle::Muted => label.size(12).color(se_theme::secondary(dark)),
                 TextStyle::Error => label.size(12.5).color(se_theme::error_color(dark)),
@@ -179,7 +186,23 @@ fn draw<'a>(
                     .font(se_theme::UI_SEMIBOLD)
                     .color(se_theme::muted_strong(dark)),
             }
-            .into()
+            .into();
+            // Its picto before it, in the accent (the title of a branch).
+            let size = if *style == TextStyle::Heading {
+                18.0
+            } else {
+                14.0
+            };
+            match icon
+                .as_deref()
+                .and_then(|name| crate::popin::glyph(name, size))
+            {
+                Some(g) => row![g.color(p.accent), drawn]
+                    .spacing(8)
+                    .align_y(Alignment::Center)
+                    .into(),
+                None => drawn,
+            }
         }
         Node::Card { children, spacing } => container(
             column(
@@ -194,6 +217,40 @@ fn draw<'a>(
         .style(se_theme::plugin_card(dark))
         .into(),
         Node::Badge { text: t, tone } => pill(dark, t, *tone),
+        Node::Divider => {
+            let p = se_theme::palette(dark);
+            row![
+                Space::new().width(4),
+                container(Space::new().width(1).height(20)).style(move |_: &iced::Theme| {
+                    container::Style {
+                        background: Some(iced::Background::Color(p.border)),
+                        ..container::Style::default()
+                    }
+                }),
+                Space::new().width(4),
+            ]
+            .into()
+        }
+        Node::Group { children } => {
+            let p = se_theme::palette(dark);
+            container(
+                row(children
+                    .iter()
+                    .map(|c| draw(plugins, key, c, dark, depth + 1)))
+                .spacing(2)
+                .align_y(Alignment::Center),
+            )
+            .padding(3)
+            .style(move |_: &iced::Theme| container::Style {
+                border: iced::Border {
+                    color: p.border,
+                    width: 1.0,
+                    radius: 6.0.into(),
+                },
+                ..container::Style::default()
+            })
+            .into()
+        }
         Node::Switch {
             id,
             checked,
@@ -217,6 +274,34 @@ fn draw<'a>(
         Node::Help { title, text: t } => {
             crate::preferences::help::button_for(dark, title.clone(), t.clone(), None)
         }
+        Node::Button {
+            label,
+            action,
+            style,
+            enabled,
+            icon,
+            tooltip,
+            show_label,
+            badge,
+            active,
+            menu,
+            ..
+        } if badge.is_some() || *active || !menu.is_empty() => rich_button(
+            plugins,
+            key,
+            node,
+            label,
+            action,
+            *style,
+            *enabled,
+            icon,
+            tooltip,
+            *show_label,
+            badge,
+            *active,
+            menu,
+            dark,
+        ),
         Node::Button {
             label,
             action,
@@ -256,21 +341,7 @@ fn draw<'a>(
             let b = button(shown)
                 .padding([5, 12])
                 .on_press_maybe(enabled.then(|| ui(key, action, None)))
-                .style(move |theme: &iced::Theme, status| match style {
-                    ButtonStyle::Primary => (se_theme::Primary { dark }).style()(theme, status),
-                    ButtonStyle::Accent => (se_theme::Tonal { dark }).style()(theme, status),
-                    ButtonStyle::Outline => (se_theme::Outline { dark }).style()(theme, status),
-                    ButtonStyle::Ghost => (se_theme::GhostButton {
-                        dark,
-                        active: false,
-                    })
-                    .style()(theme, status),
-                    ButtonStyle::Danger => {
-                        let mut look = (se_theme::Outline { dark }).style()(theme, status);
-                        look.text_color = se_theme::error_color(dark);
-                        look
-                    }
-                });
+                .style(button_look(style, dark, false, on_card(plugins, key)));
             b.into()
         }
         Node::Input {
@@ -284,6 +355,7 @@ fn draw<'a>(
             submit_back,
             cancel,
             browse,
+            icon,
         } => {
             let shown = plugins.input_text(key, id, value);
             let (k, field) = (key.clone(), id.clone());
@@ -296,6 +368,16 @@ fn draw<'a>(
                 .padding([6, 10])
                 .size(13)
                 .style(se_theme::Field::new(dark).style());
+            // A picto at its left (the design's magnifier of a search).
+            if let Some(code_point) = icon.as_deref().and_then(crate::popin::lucide) {
+                input = input.icon(iced::widget::text_input::Icon {
+                    font: iced_fonts::LUCIDE_FONT,
+                    code_point,
+                    size: Some(iced::Pixels(13.0)),
+                    spacing: 6.0,
+                    side: iced::widget::text_input::Side::Left,
+                });
+            }
             if let Some(action) = submit {
                 input = input.on_submit(ui(key, action, Some(json!(shown))));
             }
@@ -404,6 +486,7 @@ fn draw<'a>(
             selected,
             placeholder,
             monospace_fonts,
+            width,
         } => {
             let (k, id) = (key.clone(), id.clone());
             let fonts: &[String] = if *monospace_fonts {
@@ -420,6 +503,7 @@ fn draw<'a>(
             .text_size(13)
             .style(se_theme::Select { dark }.style())
             .menu_style(se_theme::Select { dark }.menu_style())
+            .width(width.map_or(Length::Shrink, Length::Fixed))
             .into()
         }
         Node::List {
@@ -428,7 +512,15 @@ fn draw<'a>(
             selected,
         } => column(items.iter().map(|item| {
             let on = selected.as_deref() == Some(item.id.as_str());
-            list_row(item, on, dark, ui(key, id, Some(json!(item.id))))
+            let line = list_row(item, on, dark, ui(key, id, Some(json!(item.id))));
+            if item.menu.is_empty() {
+                return line;
+            }
+            // Its context menu: an item picked sends its action with the row.
+            let (k, entries, row_id) = (key.clone(), item.menu.clone(), item.id.clone());
+            crate::pointer_area::context_menu(line, move || {
+                menu_card(&k, &entries, Some(json!({"item": row_id})), dark)
+            })
         }))
         .width(Length::Fill)
         .into(),
@@ -642,17 +734,139 @@ fn draw<'a>(
             .into(),
         Node::Space { height } => Space::new().height(height.clamp(0.0, 400.0)).into(),
         Node::Diff { id, .. } => match &plugins.diff {
-            Some(d) if d.key == *key && d.id == *id => container(crate::diff_view::view::view(
-                &d.viewer,
-                &crate::diff_view::view::Nav::plugin(),
-                dark,
-                String::new(),
-            ))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into(),
+            Some(d) if d.key == *key && d.node.id == *id => {
+                container(crate::diff_view::view::view(
+                    &d.viewer,
+                    &crate::diff_view::view::Nav {
+                        badge: d
+                            .node
+                            .badge
+                            .as_ref()
+                            .map(|b| (b.text.clone(), tone_of(b.tone))),
+                        ..crate::diff_view::view::Nav::plugin(
+                            d.node.rollback.is_some(),
+                            d.node.options.is_some(),
+                        )
+                    },
+                    dark,
+                    String::new(),
+                ))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
+            }
             _ => Space::new().into(),
         },
+        Node::Commits {
+            id,
+            rows,
+            selected,
+            menu,
+            marked,
+            reorder,
+        } => super::commit_graph::view(
+            plugins,
+            key,
+            id,
+            rows,
+            selected.as_deref(),
+            menu,
+            (marked, *reorder),
+            dark,
+        ),
+        Node::Split {
+            first,
+            second,
+            vertical,
+            ratio,
+            id,
+        } => {
+            let ratio = plugins.split_ratio(key, id.as_deref(), *ratio);
+            // The share of each part, in thousandths.
+            let first_part = (ratio * 1000.0).round() as u16;
+            let vertical = *vertical;
+            let parts = move |a: Element<'a, Message>,
+                              b: Element<'a, Message>,
+                              line: Element<'a, Message>|
+                  -> Element<'a, Message> {
+                if vertical {
+                    column![
+                        container(a)
+                            .width(Length::Fill)
+                            .height(Length::FillPortion(first_part)),
+                        line,
+                        container(b)
+                            .width(Length::Fill)
+                            .height(Length::FillPortion(1000 - first_part)),
+                    ]
+                    .height(Length::Fill)
+                    .into()
+                } else {
+                    row![
+                        container(a)
+                            .height(Length::Fill)
+                            .width(Length::FillPortion(first_part)),
+                        line,
+                        container(b)
+                            .height(Length::Fill)
+                            .width(Length::FillPortion(1000 - first_part)),
+                    ]
+                    .width(Length::Fill)
+                    .into()
+                }
+            };
+            let rule = move |dark: bool| {
+                let line = container(Space::new().width(1).height(1)).style(se_theme::rule(dark));
+                if vertical {
+                    line.width(Length::Fill)
+                } else {
+                    line.height(Length::Fill)
+                }
+            };
+            let Some(id) = id.clone() else {
+                return parts(
+                    draw(plugins, key, first, dark, depth + 1),
+                    draw(plugins, key, second, dark, depth + 1),
+                    rule(dark).into(),
+                );
+            };
+            // A line that can be dragged: a wider band around it takes the
+            // pointer.
+            let key = key.clone();
+            iced::widget::responsive(move |size| {
+                let length = if vertical { size.height } else { size.width };
+                let start = Message::Plugin(PluginMsg::SplitStart(
+                    key.0.clone(),
+                    key.1.clone(),
+                    id.clone(),
+                    length,
+                    ratio,
+                    vertical,
+                ));
+                let band = container(rule(dark))
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill);
+                let band = if vertical {
+                    band.width(Length::Fill).height(7)
+                } else {
+                    band.width(7).height(Length::Fill)
+                };
+                let handle =
+                    iced::widget::mouse_area(band)
+                        .on_press(start)
+                        .interaction(if vertical {
+                            iced::mouse::Interaction::ResizingVertically
+                        } else {
+                            iced::mouse::Interaction::ResizingHorizontally
+                        });
+                parts(
+                    draw(plugins, &key, first, dark, depth + 1),
+                    draw(plugins, &key, second, dark, depth + 1),
+                    handle.into(),
+                )
+            })
+            .into()
+        }
         Node::Scroll {
             child,
             bottom,
@@ -714,6 +928,14 @@ fn completion_list<'a>(open: &'a super::NodeCompletion, dark: bool) -> Element<'
 
 /// One character before a label, in the font of the icons.
 fn glyph(icon: &Option<String>, color: iced::Color) -> Element<'static, Message> {
+    // A Lucide name (`file`, `folder-tree`), else a glyph of the Nerd Fonts.
+    if let Some(lucide) = icon
+        .as_deref()
+        .filter(|i| i.chars().count() > 1)
+        .and_then(|name| crate::popin::glyph(name, 14.0))
+    {
+        return container(lucide.color(color)).width(16).into();
+    }
     match icon {
         Some(icon) => text(icon.clone())
             .font(iced_fonts::NERD_FONT)
@@ -723,6 +945,27 @@ fn glyph(icon: &Option<String>, color: iced::Color) -> Element<'static, Message>
             .into(),
         None => Space::new().width(0).into(),
     }
+}
+
+/// The letter of a file's state (M, A, D…) in a small square of its tone.
+fn status_square<'a>(dark: bool, letter: &str, tone: Tone) -> Element<'a, Message> {
+    let tone = tone_of(tone);
+    container(
+        text(letter.to_string())
+            .font(se_theme::MONO)
+            .size(10.5)
+            .color(se_theme::pill_ink(dark, tone)),
+    )
+    .width(16)
+    .align_x(iced::alignment::Horizontal::Center)
+    .style(move |theme: &iced::Theme| iced::widget::container::Style {
+        border: iced::Border {
+            radius: 3.0.into(),
+            ..iced::Border::default()
+        },
+        ..se_theme::pill(dark, tone)(theme)
+    })
+    .into()
 }
 
 /// A small pill that tells a state.
@@ -737,12 +980,13 @@ fn pill<'a>(dark: bool, label: &str, tone: Tone) -> Element<'a, Message> {
     .into()
 }
 
-fn tone_of(tone: Tone) -> se_theme::Tone {
+pub(super) fn tone_of(tone: Tone) -> se_theme::Tone {
     match tone {
         Tone::Quiet => se_theme::Tone::Quiet,
         Tone::Good => se_theme::Tone::Good,
         Tone::Warn => se_theme::Tone::Warn,
         Tone::Accent => se_theme::Tone::Accent,
+        Tone::Info => se_theme::Tone::Info,
     }
 }
 
@@ -832,10 +1076,33 @@ fn list_row<'a>(item: &'a Item, selected: bool, dark: bool, on: Message) -> Elem
     if let Some(detail) = &item.detail {
         line = line.push(text(detail.as_str()).size(11.5).color(p.muted));
     }
+    // A second line under the label (a stash: its branch and when).
+    let line: iced::widget::Row<'a, Message> = match &item.note {
+        Some(note) => row![column![
+            line,
+            row![
+                Space::new().width(if item.icon.is_some() { 22 } else { 0 }),
+                text(note.as_str())
+                    .size(11.5)
+                    .color(p.muted)
+                    .wrapping(iced::widget::text::Wrapping::None),
+            ],
+        ]
+        .spacing(1)]
+        .align_y(Alignment::Center),
+        None => line,
+    };
+    let mut line = line;
     if let Some(badge) = &item.badge {
-        line =
-            line.push(Space::new().width(Length::Fill))
-                .push(pill(dark, &badge.text, badge.tone));
+        // A file's letter in its square; any other badge, a pill.
+        let mark = if badge.text.chars().count() == 1
+            && badge.text.chars().all(|c| c.is_ascii_uppercase())
+        {
+            status_square(dark, &badge.text, badge.tone)
+        } else {
+            pill(dark, &badge.text, badge.tone)
+        };
+        line = line.push(Space::new().width(Length::Fill)).push(mark);
     }
     button(line)
         .padding([4, 8])
@@ -997,6 +1264,290 @@ fn framed_region(regions: &[[usize; 2]], line: usize) -> Option<(usize, usize)> 
         .copied()
 }
 
+/// How a button of a plugin looks, lit or not.
+/// Whether `key` is drawn in a dialog: on its raised card, whose colour is
+/// that of the frame of a button.
+fn on_card(plugins: &Plugins, key: &PanelKey) -> bool {
+    plugins.dialogs.iter().any(|(k, _)| k == key)
+}
+
+/// The look of a button; on a dialog's card, its frame is marked more (the
+/// usual one has the card's colour, and would not be seen).
+fn button_look(
+    style: ButtonStyle,
+    dark: bool,
+    lit: bool,
+    card: bool,
+) -> impl Fn(&iced::Theme, iced::widget::button::Status) -> iced::widget::button::Style {
+    move |theme: &iced::Theme, status| {
+        let mut look = plain_look(style, dark, lit)(theme, status);
+        let framed = matches!(style, ButtonStyle::Outline | ButtonStyle::Danger) && !lit;
+        if card && framed && status == iced::widget::button::Status::Active {
+            look.border.color = se_theme::palette(dark).border_strong;
+        }
+        look
+    }
+}
+
+fn plain_look(
+    style: ButtonStyle,
+    dark: bool,
+    lit: bool,
+) -> impl Fn(&iced::Theme, iced::widget::button::Status) -> iced::widget::button::Style {
+    move |theme: &iced::Theme, status| match style {
+        ButtonStyle::Primary => (se_theme::Primary { dark }).style()(theme, status),
+        ButtonStyle::Accent => (se_theme::Tonal { dark }).style()(theme, status),
+        ButtonStyle::Outline if lit => (se_theme::Tonal { dark }).style()(theme, status),
+        ButtonStyle::Outline => (se_theme::Outline { dark }).style()(theme, status),
+        ButtonStyle::Ghost => (se_theme::GhostButton { dark, active: lit }).style()(theme, status),
+        ButtonStyle::Danger => {
+            let mut look = (se_theme::Outline { dark }).style()(theme, status);
+            look.text_color = se_theme::error_color(dark);
+            look
+        }
+    }
+}
+
+/// A button with a count on it, drawn lit, or with a menu (opened by the
+/// button itself when it has no action, else by an arrow beside it).
+#[allow(clippy::too_many_arguments)]
+fn rich_button<'a>(
+    plugins: &'a Plugins,
+    key: &PanelKey,
+    _node: &'a Node,
+    label: &'a str,
+    action: &'a str,
+    style: ButtonStyle,
+    enabled: bool,
+    icon: &'a Option<String>,
+    tooltip: &'a Option<String>,
+    show_label: bool,
+    badge: &'a Option<ardoise_plugin::ui::Badge>,
+    active: bool,
+    menu: &'a [ardoise_plugin::ui::MenuItem],
+    dark: bool,
+) -> Element<'a, Message> {
+    let id = format!("{label}|{action}");
+    let open = plugins
+        .dropdown
+        .as_ref()
+        .is_some_and(|(k, b)| k == key && *b == id);
+    let toggle = Message::Plugin(PluginMsg::Dropdown(Some((
+        key.0.clone(),
+        key.1.clone(),
+        id.clone(),
+    ))));
+    let picto = icon
+        .as_deref()
+        .and_then(|name| crate::popin::glyph(name, 16.0));
+    let has_picto = picto.is_some();
+    let mut inside = row![].spacing(6).align_y(Alignment::Center);
+    if let Some(picto) = picto {
+        inside = inside.push(picto);
+    }
+    if show_label || !has_picto {
+        inside = inside.push(text(label).size(12.5));
+    }
+    // A picto alone wears its badge on its corner; a label, beside it.
+    let corner = has_picto && !show_label;
+    if let Some(badge) = badge.as_ref().filter(|_| !corner) {
+        inside = inside.push(pill(dark, &badge.text, badge.tone));
+    }
+    let whole_menu = action.is_empty() && !menu.is_empty();
+    // A picto alone opens its menu without a chevron (the design's "More").
+    if whole_menu && !corner {
+        if let Some(chevron) = crate::popin::glyph("chevron-down", 12.0) {
+            inside = inside.push(chevron);
+        }
+    }
+    let press = if !enabled {
+        None
+    } else if whole_menu {
+        Some(toggle.clone())
+    } else {
+        Some(ui(key, action, None))
+    };
+    let padding = if has_picto && !show_label {
+        [5, 8]
+    } else {
+        [5, 12]
+    };
+    let main: Element<'a, Message> = button(inside)
+        .padding(padding)
+        .on_press_maybe(press)
+        .style(button_look(style, dark, active, on_card(plugins, key)))
+        .into();
+    let tip = tooltip.as_deref().unwrap_or(label).to_string();
+    let main = se_theme::with_tip(dark, main, tip);
+    let main: Element<'a, Message> = match badge.as_ref().filter(|_| corner) {
+        Some(badge) => iced::widget::stack![
+            container(main).padding(iced::Padding {
+                top: 8.0,
+                right: 8.0,
+                bottom: 0.0,
+                left: 0.0
+            }),
+            container(
+                container(
+                    text(badge.text.clone())
+                        .size(10.5)
+                        .wrapping(iced::widget::text::Wrapping::None)
+                )
+                .padding([0, 4])
+                .style(se_theme::corner_badge(dark, tone_of(badge.tone)))
+            )
+            .width(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Right),
+        ]
+        .into(),
+        None => main,
+    };
+    if menu.is_empty() {
+        return main;
+    }
+    // A split button: the arrow beside opens the menu (seen there; a right
+    // click alone would not be found).
+    let under: Element<'a, Message> = if whole_menu {
+        main
+    } else {
+        let arrow = button(
+            crate::popin::glyph("chevron-down", 12.0)
+                .map_or_else(|| Element::from(text("▾").size(11)), Element::from),
+        )
+        .padding([5, 5])
+        .on_press_maybe(enabled.then(|| toggle.clone()))
+        .style(button_look(style, dark, active, on_card(plugins, key)));
+        row![main, arrow].spacing(1).into()
+    };
+    let list = menu_card(key, menu, None, dark);
+    iced_aw::DropDown::new(under, list, open)
+        .width(Length::Fixed(280.0))
+        .on_dismiss(Message::Plugin(PluginMsg::Dropdown(None)))
+        .alignment(iced_aw::drop_down::Alignment::BottomStart)
+        .into()
+}
+
+/// A menu of a plugin: its items with their pictos, the lines between
+/// groups, what cannot be undone in red. `value` goes with each action (the
+/// row it is the menu of).
+pub(super) fn menu_card(
+    key: &PanelKey,
+    entries: &[ardoise_plugin::ui::MenuItem],
+    value: Option<Value>,
+    dark: bool,
+) -> Element<'static, Message> {
+    let p = se_theme::palette(dark);
+    let mut list = column![].spacing(1).padding(6).width(Length::Fixed(280.0));
+    for entry in entries {
+        if entry.separator {
+            list = list.push(crate::menu_bar::separator(dark));
+            continue;
+        }
+        let ink = if !entry.enabled {
+            se_theme::muted_text(dark)
+        } else if entry.danger {
+            se_theme::error_color(dark)
+        } else {
+            p.text
+        };
+        let picto: Element<'static, Message> = match entry
+            .icon
+            .as_deref()
+            .and_then(|name| crate::popin::glyph(name, 14.0))
+        {
+            Some(g) => container(g.color(if entry.danger { ink } else { p.muted }))
+                .width(18)
+                .into(),
+            None => Space::new().width(18).into(),
+        };
+        let mut line = row![
+            picto,
+            text(entry.label.clone())
+                .size(13)
+                .color(ink)
+                .shaping(iced::widget::text::Shaping::Advanced),
+            Space::new().width(Length::Fill),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        if let Some(k) = &entry.key {
+            line = line.push(text(k.clone()).size(11.5).color(se_theme::muted_text(dark)));
+        }
+        let item = button(line)
+            .padding([6, 10])
+            .width(Length::Fill)
+            .on_press_maybe(entry.enabled.then(|| ui(key, &entry.action, value.clone())))
+            .style(
+                (se_theme::MenuItem {
+                    dark,
+                    radius: se_theme::R_SM,
+                    highlighted: false,
+                })
+                .style(),
+            );
+        list = list.push(item);
+    }
+    container(
+        scrollable(list)
+            .height(Length::Shrink)
+            .style(se_theme::Scrollbar { dark }.style()),
+    )
+    .max_height(440)
+    .style(se_theme::card(dark))
+    .into()
+}
+
+/// The box of a row of a tree: on, off or partly.
+fn check_box<'a>(
+    check: ardoise_plugin::ui::Check,
+    dark: bool,
+    on_press: Message,
+) -> Element<'a, Message> {
+    use ardoise_plugin::ui::Check;
+    let p = se_theme::palette(dark);
+    let (fill, mark) = match check {
+        Check::On => (Some(p.accent), Some("check")),
+        Check::Mixed => (Some(p.accent), Some("minus")),
+        Check::Off => (None, None),
+    };
+    let ink = p.accent_ink;
+    let inside: Element<'a, Message> = match mark.and_then(|m| crate::popin::glyph(m, 11.0)) {
+        Some(g) => g.color(ink).into(),
+        None => Space::new().into(),
+    };
+    let border = if fill.is_some() {
+        p.accent
+    } else {
+        p.border_strong
+    };
+    button(
+        container(inside)
+            .width(14)
+            .height(14)
+            .center_x(14)
+            .center_y(14)
+            .style(move |_: &iced::Theme| container::Style {
+                background: fill.map(iced::Background::Color),
+                border: iced::Border {
+                    color: border,
+                    width: 1.0,
+                    radius: 3.0.into(),
+                },
+                ..container::Style::default()
+            }),
+    )
+    .padding([2, 3])
+    .on_press(on_press)
+    .style(
+        (se_theme::GhostButton {
+            dark,
+            active: false,
+        })
+        .style(),
+    )
+    .into()
+}
+
 fn tree_row<'a>(
     key: &PanelKey,
     tree: &str,
@@ -1034,57 +1585,110 @@ fn tree_row<'a>(
     } else {
         Space::new().width(15).into()
     };
-    let mut label = row![
-        glyph(&item.icon, p.muted),
-        text(item.label.as_str()).size(13)
-    ]
-    .spacing(6)
-    .align_y(Alignment::Center);
+    let name = text(item.label.as_str()).size(13);
+    let name = if item.strong {
+        name.font(iced::Font {
+            weight: iced::font::Weight::Bold,
+            ..se_theme::UI
+        })
+    } else {
+        name
+    };
+    let mut label = row![glyph(&item.icon, p.muted), name]
+        .spacing(6)
+        .align_y(Alignment::Center);
     if let Some(detail) = &item.detail {
         label = label.push(text(detail.as_str()).size(11.5).color(p.muted));
     }
-    let line = row![
+    // A heading row: its count as a pill beside the label.
+    if let Some(status) = item.status.as_ref().filter(|_| item.strong) {
+        label = label.push(pill(dark, &status.text, status.tone));
+    }
+    // The letter of its state, at the right (M, A, D…); a longer state
+    // (↑65 ↓4) is a pill beside the label, as the design.
+    if let Some(status) = item.status.as_ref().filter(|_| !item.strong) {
+        label = if status.text.chars().count() == 1 {
+            label
+                .push(Space::new().width(Length::Fill))
+                .push(status_square(dark, &status.text, status.tone))
+        } else {
+            label.push(pill(dark, &status.text, status.tone))
+        };
+    }
+    let mut line = row![
         Space::new().width(level.min(MAX_DEPTH) as f32 * 14.0),
         chevron,
+    ]
+    .align_y(Alignment::Center);
+    if let Some(check) = item.check {
+        line = line.push(check_box(
+            check,
+            dark,
+            ui(key, tree, Some(json!({"item": item.id, "kind": "check"}))),
+        ));
+    }
+    let line = line.push(
         button(label)
             .padding([3, 6])
             .width(Length::Fill)
             .on_press(ui(
                 key,
                 tree,
-                Some(json!({"item": item.id, "kind": "click"}))
+                Some(json!({"item": item.id, "kind": "click"})),
             ))
+            .style(
+                (se_theme::SidebarRow {
+                    dark,
+                    selected: item.selected,
+                })
+                .style(),
+            ),
+    );
+    // Its small buttons, at the right: a picto, its label as a tooltip.
+    let mut line = line;
+    for tool in &item.tools {
+        let picto = tool
+            .icon
+            .as_deref()
+            .and_then(|name| crate::popin::glyph(name, 14.0))
+            .map_or_else(
+                || Element::from(text(tool.label.clone()).size(12)),
+                |g| {
+                    Element::from(g.color(if tool.danger {
+                        se_theme::error_color(dark)
+                    } else {
+                        p.muted
+                    }))
+                },
+            );
+        let b = button(picto)
+            .padding([3, 5])
+            .on_press_maybe(
+                tool.enabled
+                    .then(|| ui(key, &tool.action, Some(json!({"item": item.id})))),
+            )
             .style(
                 (se_theme::GhostButton {
                     dark,
                     active: false,
                 })
-                .style()
-            ),
-    ]
-    .align_y(Alignment::Center);
+                .style(),
+            );
+        line = line.push(iced::widget::tooltip(
+            b,
+            container(text(tool.label.clone()).size(12))
+                .padding([3, 8])
+                .style(se_theme::tooltip(dark)),
+            iced::widget::tooltip::Position::Bottom,
+        ));
+    }
     if item.menu.is_empty() {
         return line.into();
     }
     // Its context menu: an item picked sends its action with the row.
     let (k, items, id) = (key.clone(), item.menu.clone(), item.id.clone());
     crate::pointer_area::context_menu(line, move || {
-        use crate::menu_bar::{disabled_item, item};
-        let mut list = column![].spacing(1).padding(6).width(Length::Fixed(240.0));
-        for entry in &items {
-            list = list.push(if entry.enabled {
-                // A tree has no cursor: keys are for the menus of grids.
-                item(
-                    entry.label.clone(),
-                    None,
-                    dark,
-                    ui(&k, &entry.action, Some(json!({"item": id}))),
-                )
-            } else {
-                disabled_item(entry.label.clone(), dark)
-            });
-        }
-        container(list).style(se_theme::card(dark)).into()
+        menu_card(&k, &items, Some(json!({"item": id})), dark)
     })
 }
 

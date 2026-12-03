@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.20.0] - 2026-12-03
+
+### Added
+- Diffs (Git, in a tab or in a panel, and Local History) show the problems the linters find in the file as it is now, on its side: the text underlined in the color of the problem, the number of the line in that color, the message when the number is pointed at. They follow the Lint settings (off, the levels shown).
+- Right-click menus: the commands of a plugin that brings several go in its own submenu (Git › Compare with a branch…, History…, Annotate…).
+- Plugins (SDK 0.21) can put badges, an active state and menus on buttons, boxes and status letters in trees, menus on the rows of a list, a width on a choice, splits that can be dragged, and diffs of the index with arrows to stage a block. The Git plugin 1.6 uses them for its new panel: toolbar, Changes, Log with its colored lanes, Branches, Stash, the diff in the panel, the tools in a dialog, the interactive rebase drawn, and Git on folders and on the whole project (compare with a branch, the changes, the history).
+
+### Fixed
+- Diffs: the lines that did not change keep the colors of the language (only the lines with a changed word had them).
+- Plugin dialogs: the frame of a button shows on their raised card.
+
 ## [2.19.0] - 2026-12-03
 
 ### Added

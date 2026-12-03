@@ -431,6 +431,13 @@ pub enum Message {
     Lint(crate::lint::Setting),
     /// A run of the linters is done (its generation, the text it read).
     LintDone(u64, lint::Key, lint::Outcome),
+    /// What the linters found in a file a diff shows: the file, when it was
+    /// written, the problems.
+    DiffLintDone(
+        PathBuf,
+        Option<std::time::SystemTime>,
+        Vec<crate::lint::Diagnostic>,
+    ),
     /// The pointer rests on a problem (and where its card goes), or left it.
     LintHover(Option<(usize, iced::Point)>),
     /// Completion: the shortcut, what a server told about it, its answer,
@@ -688,6 +695,8 @@ pub enum Message {
     PanelShown(docks::PanelId, bool),
     /// The "−" of a panel.
     PanelMinimize(docks::PanelId),
+    /// A strip (bottom or top) as tall as it can be, or back as it was.
+    PanelMaximize(crate::config::Dock),
     Undo,
     Redo,
     AutoSave,
@@ -892,6 +901,7 @@ pub struct ArdoiseApp {
     /// The folders added as projects, shown as trees in the sidebar.
     projects: crate::projects::Projects,
     lint: lint::LintState,
+    diff_lint: lint::DiffLint,
     completion: completion::CompletionState,
     /// The editor split in two panes, if it is.
     split: Option<split::Split>,
@@ -934,6 +944,9 @@ pub struct ArdoiseApp {
     /// The height of the bottom panels (Git, terminal, scratch files, bookmarks), and the drag that resizes it: where the
     /// pointer and the height were at its first move.
     panel_height: f32,
+    /// The heights the strips had before they were made as tall as they
+    /// can be (bottom, top): the button puts them back.
+    strip_restore: (Option<f32>, Option<f32>),
     top_height: f32,
     /// The strip being resized.
     panel_resizing: Option<crate::config::Dock>,
@@ -1244,6 +1257,7 @@ impl ArdoiseApp {
                 config.projects_exclude.clone(),
             ),
             lint: lint::LintState::default(),
+            diff_lint: lint::DiffLint::default(),
             completion: completion::CompletionState::default(),
             split: None,
             sidebar: SidebarState::new(),
@@ -1278,6 +1292,7 @@ impl ArdoiseApp {
             right_resizing: false,
             sidebar_resizing: false,
             panel_height: PANEL_HEIGHT,
+            strip_restore: (None, None),
             top_height: PANEL_HEIGHT * 0.7,
             panel_resizing: None,
             panel_drag: None,
@@ -1598,7 +1613,7 @@ impl ArdoiseApp {
         let marks_task = self.after_message(edits_text);
         self.track_mru();
         let preview_task = self.settle_preview();
-        let lint_task = self.lint_tick();
+        let lint_task = Task::batch([self.lint_tick(), self.diff_lint_tick()]);
         let command = Task::batch([command, marks_task, lint_task, preview_task]);
         if !typing {
             self.refresh_preview();
@@ -1835,6 +1850,21 @@ impl ArdoiseApp {
                     iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
                         iced::mouse::Button::Left,
                     )) => Some(Message::Plugin(crate::plugins::PluginMsg::RightResizeEnd)),
+                    _ => None,
+                },
+            ));
+        }
+        if self.plugins.split_drag.is_some() {
+            subscriptions.push(iced::event::listen_with(
+                |event, _status, _window| match event {
+                    iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+                        Some(Message::Plugin(crate::plugins::PluginMsg::SplitMove(
+                            position.x, position.y,
+                        )))
+                    }
+                    iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                        iced::mouse::Button::Left,
+                    )) => Some(Message::Plugin(crate::plugins::PluginMsg::SplitEnd)),
                     _ => None,
                 },
             ));
@@ -2508,6 +2538,7 @@ impl Message {
             // What comes by itself (answers, timers) or from the pointer
             // merely passing over something: an open menu stays open.
             Message::LintDone(..)
+            | Message::DiffLintDone(..)
             | Message::LintFixesLoaded(..)
             | Message::LintCloseCheck(_)
             | Message::LintHover(_)
@@ -3234,6 +3265,10 @@ impl ArdoiseApp {
             Message::Lint(setting) => self.prefs_update(PreferencesMessage::Lint(setting)),
             Message::LintDone(generation, key, outcome) => {
                 self.lint_done(generation, key, outcome);
+                Task::none()
+            }
+            Message::DiffLintDone(path, stamp, found) => {
+                self.diff_lint_done(path, stamp, found);
                 Task::none()
             }
             Message::LintHover(over) => self.lint_hover(over),
@@ -4239,6 +4274,10 @@ impl ArdoiseApp {
             }
             Message::PanelDock(id, dock) => self.move_panel(&id, dock),
             Message::PanelShown(id, shown) => self.set_panel_shown(&id, shown),
+            Message::PanelMaximize(dock) => {
+                self.toggle_maximized(dock);
+                Task::none()
+            }
             Message::PanelMinimize(id) => {
                 self.close_panel(&id);
                 Task::none()
@@ -9217,19 +9256,22 @@ impl ArdoiseApp {
             if is_split {
                 split.push(item(t!("menu.view_split_close"), Message::CloseSplit));
             }
-            let plugins = plugin_menus
-                .iter()
-                .filter(|m| m.menu == ardoise_plugin::manifest::Menu::Editor)
-                .map(|m| {
-                    item(
-                        m.label.clone(),
-                        Message::Plugin(crate::plugins::PluginMsg::Run(
-                            m.plugin.clone(),
-                            m.command.clone(),
-                        )),
-                    )
-                })
-                .collect();
+            let plugins = context_menus::plugin_groups(
+                plugin_menus
+                    .iter()
+                    .filter(|m| m.menu == ardoise_plugin::manifest::Menu::Editor)
+                    .map(|m| {
+                        (
+                            m.name.clone(),
+                            m.label.clone(),
+                            Message::Plugin(crate::plugins::PluginMsg::Run(
+                                m.plugin.clone(),
+                                m.command.clone(),
+                            )),
+                        )
+                    })
+                    .collect(),
+            );
             grouped(vec![
                 // On a misspelled word: its suggestions come first.
                 on_misspelled

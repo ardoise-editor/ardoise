@@ -1161,6 +1161,8 @@ pub enum Tone {
     Accent,
     /// Automatic, absent, off.
     Quiet,
+    /// What comes in: blue.
+    Info,
 }
 
 /// A small pill that tells a state: the ink of the tone on a wash of it.
@@ -1191,6 +1193,28 @@ pub fn pill_ink(dark: bool, tone: Tone) -> Color {
         (Tone::Accent, true) => rgb(0xFF, 0xB7, 0x94),
         (Tone::Accent, false) => p.accent,
         (Tone::Quiet, _) => muted_strong(dark),
+        (Tone::Info, true) => rgb(0x6B, 0xA6, 0xFF),
+        (Tone::Info, false) => rgb(0x2F, 0x6F, 0xD6),
+    }
+}
+
+/// A badge on the corner of a button: the tone itself, the dark ink on it.
+pub fn corner_badge(dark: bool, tone: Tone) -> impl Fn(&Theme) -> container::Style {
+    let p = palette(dark);
+    let wash = match tone {
+        Tone::Accent => p.accent,
+        Tone::Quiet => p.border_strong,
+        _ => pill_ink(dark, tone),
+    };
+    let ink = match tone {
+        Tone::Quiet => p.text,
+        _ => p.accent_ink,
+    };
+    move |_theme: &Theme| container::Style {
+        text_color: Some(ink),
+        background: Some(Background::Color(wash)),
+        border: border(Color::TRANSPARENT, 0.0, 8.0),
+        ..container::Style::default()
     }
 }
 

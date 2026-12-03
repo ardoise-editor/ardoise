@@ -58,6 +58,21 @@ pub struct LintState {
     fix_after_open: Option<PathBuf>,
 }
 
+/// The problems of the files the diffs show (as on the disk), each with
+/// when the file was written when it was looked at.
+#[derive(Default)]
+pub struct DiffLint {
+    found: HashMap<
+        PathBuf,
+        (
+            Option<std::time::SystemTime>,
+            std::sync::Arc<Vec<crate::diff_view::Problem>>,
+        ),
+    >,
+    /// Those being looked at now.
+    running: HashSet<PathBuf>,
+}
+
 fn ext_of(path: &Path) -> String {
     path.extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
@@ -189,44 +204,195 @@ impl ArdoiseApp {
             dirty: self.is_dirty,
             trusted: crate::trust::is_trusted(&key.0),
         };
-        Task::perform(
-            async move {
-                let (mut found, mut failed, mut skipped, mut ran) =
-                    (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-                // Without a linter for it, the language server alone.
-                let mut lsp = linters.is_empty();
-                for (id, name) in &linters {
-                    let answer =
-                        crate::plugins::host::request(id, methods::LINT_RUN, &params, LINT_WAIT)
-                            .await
-                            .and_then(|v| {
-                                serde_json::from_value::<LintResult>(v).map_err(|e| e.to_string())
-                            });
-                    match answer {
-                        Ok(r) => {
-                            found.extend(r.diagnostics.into_iter().map(Diagnostic::from));
-                            failed.extend(r.failed);
-                            skipped.extend(r.skipped);
-                            ran.extend(r.ran);
-                            lsp |= r.language_server;
-                        }
-                        Err(e) => failed.push(format!("{name}: {e}")),
-                    }
-                }
-                if lsp && server {
-                    ran.push(t!("lint.language_server").to_string());
-                    match crate::lsp::diagnostics(&ext, &params.path, &params.text).await {
-                        Ok(mut list) => found.append(&mut list),
-                        Err(e) => failed.push(format!("{ext}: {e}")),
-                    }
-                }
-                found.sort_by_key(|d| (d.line, d.col));
-                (found, failed, skipped, ran)
-            },
-            move |outcome| Message::LintDone(generation, key.clone(), outcome),
-        )
+        Task::perform(run_linters(linters, server, ext, params), move |outcome| {
+            Message::LintDone(generation, key.clone(), outcome)
+        })
     }
 
+    /// The linters of a file that can run now (their plugins started).
+    fn ready_linters(&mut self, path: &Path) -> Vec<(String, String)> {
+        let mut linters = Vec::new();
+        for id in self.linters_for(path) {
+            if self.plugin_ensure(&id) {
+                let name = self.plugins.get(&id).map_or(id.clone(), |p| p.name());
+                linters.push((id, name));
+            }
+        }
+        linters
+    }
+
+    /// The files the diffs on screen show on their right side as they are on
+    /// the disk now: the diff tab in front, and the diff of a plugin's panel.
+    fn diff_files_shown(&self) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        if let Some(tab) = self
+            .current_file
+            .as_ref()
+            .and_then(|p| self.diff_tabs.get(p))
+        {
+            files.extend(tab_file_now(tab));
+        }
+        if let Some(d) = &self.plugins.diff {
+            files.extend(d.node.file.clone());
+        }
+        files
+    }
+
+    /// Looks at the files the diffs show (once per state of the file on the
+    /// disk), and gives each diff the problems of its file.
+    pub(super) fn diff_lint_tick(&mut self) -> Task<Message> {
+        let mut tasks = Vec::new();
+        if self.config.lint_enabled {
+            for path in self.diff_files_shown() {
+                if !self.lint_on_for(&path) || self.diff_lint.running.contains(&path) {
+                    continue;
+                }
+                let stamp = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+                if self
+                    .diff_lint
+                    .found
+                    .get(&path)
+                    .is_some_and(|(s, _)| *s == stamp)
+                {
+                    continue;
+                }
+                let Ok(text) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                self.diff_lint.running.insert(path.clone());
+                let linters = self.ready_linters(&path);
+                let ext = ext_of(&path);
+                let params = LintParams {
+                    trusted: crate::trust::is_trusted(&path),
+                    path: path.clone(),
+                    text,
+                    dirty: false,
+                };
+                // Open with unsaved changes: its language server keeps the
+                // text being edited (it is not told the disk's).
+                let server = lint::server_ready(&ext) && !self.dirty_files().contains(&path);
+                tasks.push(Task::perform(
+                    run_linters(linters, server, ext, params),
+                    move |outcome| Message::DiffLintDone(path.clone(), stamp, outcome.0),
+                ));
+            }
+        }
+        self.give_diff_problems();
+        Task::batch(tasks)
+    }
+
+    /// What the linters found in a file a diff shows.
+    pub(super) fn diff_lint_done(
+        &mut self,
+        path: PathBuf,
+        stamp: Option<std::time::SystemTime>,
+        found: Vec<Diagnostic>,
+    ) {
+        self.diff_lint.running.remove(&path);
+        let mut shown: Vec<&Diagnostic> = found
+            .iter()
+            .filter(|d| self.config.lint_level.shows(d.severity))
+            .collect();
+        // The worst first: a line's number takes its color.
+        shown.sort_by_key(|d| std::cmp::Reverse(d.severity));
+        let problems = shown
+            .into_iter()
+            .map(|d| crate::diff_view::Problem {
+                line: d.line,
+                col: d.col,
+                end_col: (d.end_line == d.line).then_some(d.end_col),
+                color: lint::color(&self.config, d.severity),
+                message: match &d.code {
+                    Some(code) => format!("{} ({}): {}", d.source, code, d.message),
+                    None => format!("{}: {}", d.source, d.message),
+                },
+            })
+            .collect();
+        self.diff_lint
+            .found
+            .insert(path, (stamp, std::sync::Arc::new(problems)));
+        self.give_diff_problems();
+    }
+
+    /// Each diff on screen gets the problems of the file its right side is.
+    fn give_diff_problems(&mut self) {
+        let on = self.config.lint_enabled;
+        let found = &self.diff_lint.found;
+        let of = |file: Option<PathBuf>| {
+            file.filter(|_| on)
+                .and_then(|f| found.get(&f).map(|(_, p)| p.clone()))
+                .unwrap_or_default()
+        };
+        if let Some(tab) = self
+            .current_file
+            .as_ref()
+            .and_then(|p| self.diff_tabs.get_mut(p))
+        {
+            let problems = of(tab_file_now(tab));
+            if tab.viewer.problems != problems {
+                tab.viewer.problems = problems;
+            }
+        }
+        if let Some(d) = self.plugins.diff.as_mut() {
+            let problems = of(d.node.file.clone());
+            if d.viewer.problems != problems {
+                d.viewer.problems = problems;
+            }
+        }
+    }
+}
+
+/// The file a diff tab shows on its right side as on the disk now: that of
+/// its entry in view, when it is put against the working tree.
+fn tab_file_now(tab: &super::DiffTabState) -> Option<PathBuf> {
+    let index = tab.viewer.index?;
+    let entry = tab.viewer.entries.get(index)?;
+    let now = matches!(
+        entry.source,
+        crate::diff::Source::Unstaged | crate::diff::Source::Tree(_)
+    );
+    let (_, _, files) = tab.owner.as_ref()?;
+    files.get(index).cloned().flatten().filter(|_| now)
+}
+
+/// Runs the linters of a file and its language server on a text.
+async fn run_linters(
+    linters: Vec<(String, String)>,
+    server: bool,
+    ext: String,
+    params: LintParams,
+) -> Outcome {
+    let (mut found, mut failed, mut skipped, mut ran) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    // Without a linter for it, the language server alone.
+    let mut lsp = linters.is_empty();
+    for (id, name) in &linters {
+        let answer = crate::plugins::host::request(id, methods::LINT_RUN, &params, LINT_WAIT)
+            .await
+            .and_then(|v| serde_json::from_value::<LintResult>(v).map_err(|e| e.to_string()));
+        match answer {
+            Ok(r) => {
+                found.extend(r.diagnostics.into_iter().map(Diagnostic::from));
+                failed.extend(r.failed);
+                skipped.extend(r.skipped);
+                ran.extend(r.ran);
+                lsp |= r.language_server;
+            }
+            Err(e) => failed.push(format!("{name}: {e}")),
+        }
+    }
+    if lsp && server {
+        ran.push(t!("lint.language_server").to_string());
+        match crate::lsp::diagnostics(&ext, &params.path, &params.text).await {
+            Ok(mut list) => found.append(&mut list),
+            Err(e) => failed.push(format!("{ext}: {e}")),
+        }
+    }
+    found.sort_by_key(|d| (d.line, d.col));
+    (found, failed, skipped, ran)
+}
+
+impl ArdoiseApp {
     pub(super) fn lint_done(&mut self, generation: u64, key: Key, outcome: Outcome) {
         if generation != self.lint.generation || self.lint_key().map(|k| k.0) != Some(key.0.clone())
         {
@@ -1166,6 +1332,58 @@ mod stale_fix_tests {
         app.lint_done(g, key, (vec![], vec![], vec!["kept".into()], vec![]));
         assert_eq!(app.lint.diagnostics.len(), 1);
         assert!(app.lint.diagnostics[0].fixes.is_empty());
+    }
+
+    #[test]
+    fn a_diff_against_the_file_now_shows_the_problems_found_in_it() {
+        let mut app = ArdoiseApp::blank(Config::default());
+        let file = PathBuf::from("/repo/a.ts");
+        let tab_path = PathBuf::from("diff://1/Changes");
+        let entry = |source| crate::diff_view::Entry {
+            source,
+            change: crate::diff::Change {
+                path: "a.ts".into(),
+                from: None,
+            },
+            staged: false,
+        };
+        let mut viewer = crate::diff_view::Viewer::default();
+        viewer.entries = vec![
+            entry(crate::diff::Source::Unstaged),
+            entry(crate::diff::Source::Commit("HEAD".into())),
+        ];
+        viewer.index = Some(0);
+        app.diff_tabs.insert(
+            tab_path.clone(),
+            DiffTabState {
+                viewer,
+                owner: Some((
+                    "ardoise.git".into(),
+                    "diff".into(),
+                    vec![Some(file.clone()), Some(file.clone())],
+                )),
+            },
+        );
+        app.current_file = Some(tab_path.clone());
+        assert_eq!(app.diff_files_shown(), std::slice::from_ref(&file));
+        app.diff_lint_done(
+            file.clone(),
+            None,
+            vec![
+                crate::app::lint::tests::problem(0, 0, 3, Severity::Warning),
+                crate::app::lint::tests::problem(0, 4, 5, Severity::Error),
+            ],
+        );
+        let problems = app.diff_tabs[&tab_path].viewer.problems.clone();
+        assert_eq!(problems.len(), 2);
+        // The worst first, as the number of its line is colored after it.
+        assert_eq!(problems[0].col, 4);
+        assert_eq!(problems[0].message, "Test (rule): m");
+        // A commit's own diff: its right side is not the file now.
+        app.diff_tabs.get_mut(&tab_path).unwrap().viewer.index = Some(1);
+        assert!(app.diff_files_shown().is_empty());
+        app.give_diff_problems();
+        assert!(app.diff_tabs[&tab_path].viewer.problems.is_empty());
     }
 
     #[test]

@@ -10,6 +10,19 @@ use iced::Task;
 use crate::app::Message;
 use crate::diff::{Change, FileDiff, Source};
 
+/// A problem a linter found in the file the right side is (as on the disk
+/// now), as the diff draws it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Problem {
+    /// Its line, from 0, and the bytes it covers there (to the end of the
+    /// line when it goes on below).
+    pub line: usize,
+    pub col: usize,
+    pub end_col: Option<usize>,
+    pub color: iced::Color,
+    pub message: String,
+}
+
 /// A file of the list the viewer walks through.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -62,6 +75,9 @@ pub struct Viewer {
     last_press: Option<(std::time::Instant, Pos)>,
     /// The diff of each file (one per entry).
     pub provided: Option<Vec<FileDiff>>,
+    /// The problems of the file the right side is, as the app last found
+    /// them (none when it is not a file on the disk).
+    pub problems: std::sync::Arc<Vec<Problem>>,
 }
 
 /// A place in the diff: a row and a character of its text (tabs counted as
@@ -177,6 +193,7 @@ impl Default for Viewer {
             dragging: false,
             last_press: None,
             provided: None,
+            problems: std::sync::Arc::default(),
         }
     }
 }

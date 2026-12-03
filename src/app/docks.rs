@@ -527,9 +527,8 @@ impl ArdoiseApp {
             ])
             .collect();
         let gear = button(
-            text('\u{eb51}')
-                .font(iced_fonts::NERD_FONT)
-                .size(13)
+            crate::popin::glyph("settings", 13.0)
+                .unwrap_or_else(|| text("⚙").size(13))
                 .color(p.muted),
         )
         .padding([2, 6])
@@ -546,16 +545,63 @@ impl ArdoiseApp {
         );
         let minimize = se_theme::with_tip(
             dark,
-            button(text("−").size(16).color(p.muted))
-                .padding([0, 7])
-                .on_press(Message::PanelMinimize(id.clone()))
-                .style(ghost()),
+            button(
+                crate::popin::glyph("x", 13.0)
+                    .unwrap_or_else(|| text("−").size(16))
+                    .color(p.muted),
+            )
+            .padding([3, 6])
+            .on_press(Message::PanelMinimize(id.clone()))
+            .style(ghost()),
             t!("panel.minimize").to_string(),
         );
-        row![gear, minimize]
-            .spacing(2)
-            .align_y(Alignment::Center)
-            .into()
+        let dock = current;
+        let strip = matches!(dock, Dock::Top | Dock::Bottom);
+        let mut controls = row![].spacing(2).align_y(Alignment::Center);
+        if strip {
+            let big = self.maximized(dock);
+            // As the design: the strip's own picto, lit while it is tall.
+            let (icon, tip) = if big {
+                ("panel-bottom", t!("panel.restore"))
+            } else {
+                ("panel-bottom", t!("panel.maximize"))
+            };
+            let picto: Element<'static, Message> = crate::popin::glyph(icon, 13.0)
+                .map_or_else(|| text("□").size(13).into(), |g| g.color(p.muted).into());
+            controls = controls.push(se_theme::with_tip(
+                dark,
+                button(picto)
+                    .padding([3, 6])
+                    .on_press(Message::PanelMaximize(dock))
+                    .style((se_theme::GhostButton { dark, active: big }).style()),
+                tip.to_string(),
+            ));
+        }
+        controls.push(gear).push(minimize).into()
+    }
+
+    /// A strip as tall as it can be, or back to the height it had.
+    pub(super) fn toggle_maximized(&mut self, dock: Dock) {
+        let most = (self.config.window_height * 0.85).max(super::PANEL_MIN_HEIGHT);
+        let (height, restore) = match dock {
+            Dock::Top => (&mut self.top_height, &mut self.strip_restore.1),
+            _ => (&mut self.panel_height, &mut self.strip_restore.0),
+        };
+        match restore.take() {
+            Some(before) => *height = before,
+            None => {
+                *restore = Some(*height);
+                *height = most;
+            }
+        }
+    }
+
+    /// Whether a strip is as tall as it can be (its button says so).
+    fn maximized(&self, dock: Dock) -> bool {
+        match dock {
+            Dock::Top => self.strip_restore.1.is_some(),
+            _ => self.strip_restore.0.is_some(),
+        }
     }
 
     /// How wide the columns and how tall the strips are: those asked for,
@@ -861,5 +907,17 @@ mod tests {
         let (top, bottom) = app.strip_heights();
         assert!(top > 0.0 && bottom > 0.0);
         assert!(top + bottom <= 700.0 - 130.0 - EDITOR_LEAST_HEIGHT + 0.01);
+    }
+
+    #[test]
+    fn a_strip_is_made_as_tall_as_it_can_be_and_put_back() {
+        let mut app = ArdoiseApp::blank(Config::default());
+        let before = app.panel_height;
+        let _ = app.update(Message::PanelMaximize(Dock::Bottom));
+        assert!(app.panel_height > before);
+        assert!(app.maximized(Dock::Bottom) && !app.maximized(Dock::Top));
+        let _ = app.update(Message::PanelMaximize(Dock::Bottom));
+        assert_eq!(app.panel_height, before);
+        assert!(!app.maximized(Dock::Bottom));
     }
 }

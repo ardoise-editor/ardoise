@@ -1,5 +1,16 @@
 # Journal des modifications
 
+## [2.20.0] - 2026-12-03
+
+### Ajouté
+- Les diffs (Git, en onglet ou dans un panneau, et Historique local) affichent les problèmes que les linters trouvent dans le fichier tel qu’il est maintenant, de son côté : le texte souligné dans la couleur du problème, le numéro de la ligne dans cette couleur, le message au survol du numéro. Ils suivent les réglages de Lint (désactivé, niveaux affichés).
+- Menus du clic droit : les commandes d’un plugin qui en apporte plusieurs vont dans son propre sous-menu (Git › Comparer avec une branche…, Historique…, Annoter…).
+- Les plugins (SDK 0.21) peuvent mettre des pastilles, un état actif et des menus sur les boutons, des cases et des lettres d’état dans les arbres, des menus sur les lignes d’une liste, une largeur sur une liste de choix, des séparations qu’on déplace, et des diffs de l’index avec des flèches pour indexer un bloc. Le plugin Git 1.6 s’en sert pour son nouveau panneau : barre d’outils, Modifications, Log avec ses couloirs colorés, Branches, Remisages, le diff dans le panneau, les outils dans une fenêtre, le rebase interactif dessiné, et Git sur les dossiers et sur tout le projet (comparer avec une branche, les modifications, l’historique).
+
+### Corrigé
+- Diffs : les lignes qui n’ont pas changé gardent les couleurs du langage (seules les lignes avec un mot modifié les avaient).
+- Fenêtres des plugins : le cadre d’un bouton se voit sur leur carte surélevée.
+
 ## [2.19.0] - 2026-12-03
 
 ### Ajouté
