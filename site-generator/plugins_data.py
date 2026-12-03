@@ -186,7 +186,7 @@ PLUGINS = [
   groups=[
    (("Panneau « Historique local : afficher »", "The “Local History: Show” panel"), [
      ("Ouvrez-le depuis la recherche d'actions et les menus de l'éditeur, d'un fichier et d'un dossier.", "Open it from the search for actions and the menus of the editor, of a file and of a folder."),
-     ("Les révisions du fichier ou du dossier, les plus récentes d'abord, avec leurs labels ; choisissez-en une pour la comparer à l'état actuel, la remettre en place (ou une seule de ses modifications), ou l'enregistrer comme patch.", "The revisions of the file or folder, latest first, with the labels; pick one to compare it with now, put it back (or one of its changes), or save it as a patch.")]),
+     ("Les révisions du fichier ou du dossier, les plus récentes d'abord, avec leurs labels ; choisissez-en une : ce qui a changé depuis s'affiche à côté, côte à côte, avec une flèche pour rétablir chaque modification ; elle peut aussi être remise en place entière ou enregistrée comme patch.", "The revisions of the file or folder, latest first, with the labels; pick one: what changed since shows beside it, side by side, with an arrow to put each change back; it can also be put back whole or saved as a patch.")]),
    (("Labels", "Labels"), [
      ("« Poser un label » marque un instant : revenir à un label remet en place tous les fichiers du dossier.", "“Put label” marks a moment: going back to a label puts back every file of the folder.")]),
    (("Stockage", "Storage"), [
