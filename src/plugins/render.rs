@@ -1379,13 +1379,10 @@ fn rich_button<'a>(
     if menu.is_empty() {
         return main;
     }
-    // A split button: the arrow beside opens the menu; a picto alone opens
-    // it with a right click (no chevron, as the design).
+    // A split button: the arrow beside opens the menu (seen there; a right
+    // click alone would not be found).
     let under: Element<'a, Message> = if whole_menu {
         main
-    } else if corner {
-        let open = toggle.clone();
-        iced::widget::mouse_area(main).on_right_press(open).into()
     } else {
         let arrow = button(
             crate::popin::glyph("chevron-down", 12.0)
@@ -1581,11 +1578,16 @@ fn tree_row<'a>(
     if let Some(status) = item.status.as_ref().filter(|_| item.strong) {
         label = label.push(pill(dark, &status.text, status.tone));
     }
-    // The letter of its state, at the right (M, A, D…).
+    // The letter of its state, at the right (M, A, D…); a longer state
+    // (↑65 ↓4) is a pill beside the label, as the design.
     if let Some(status) = item.status.as_ref().filter(|_| !item.strong) {
-        label = label
-            .push(Space::new().width(Length::Fill))
-            .push(status_square(dark, &status.text, status.tone));
+        label = if status.text.chars().count() == 1 {
+            label
+                .push(Space::new().width(Length::Fill))
+                .push(status_square(dark, &status.text, status.tone))
+        } else {
+            label.push(pill(dark, &status.text, status.tone))
+        };
     }
     let mut line = row![
         Space::new().width(level.min(MAX_DEPTH) as f32 * 14.0),

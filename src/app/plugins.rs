@@ -2570,12 +2570,16 @@ impl ArdoiseApp {
             None => {
                 // Its picto, then its title (the design's "⑂ GIT").
                 let mut head = row![].spacing(6).align_y(Alignment::Center);
-                if let Some(g) = self
-                    .plugins
-                    .panel_icon(key)
-                    .and_then(|icon| crate::popin::glyph(&icon, 12.0))
-                {
-                    head = head.push(g.color(p.accent));
+                // Drawn as the bar of panels draws it (a Lucide name, else
+                // a glyph of the Nerd Fonts at its own height).
+                if let Some(icon) = self.plugins.panel_icon(key) {
+                    let g = match crate::popin::lucide(&icon) {
+                        Some(_) => crate::popin::glyph(&icon, 12.0),
+                        None => Some(text(icon).font(iced_fonts::NERD_FONT).size(13)),
+                    };
+                    if let Some(g) = g {
+                        head = head.push(g.color(p.accent));
+                    }
                 }
                 head.push(
                     text(self.plugins.panel_title(key).to_uppercase())
