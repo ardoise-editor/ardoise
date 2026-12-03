@@ -290,21 +290,7 @@ fn rows_view<'a>(
         }
         let (k, entries, row_id) = (key.clone(), menu.to_vec(), r.id.clone());
         crate::pointer_area::context_menu(line, move || {
-            use crate::menu_bar::{disabled_item, item};
-            let mut list = column![].spacing(1).padding(6).width(Length::Fixed(260.0));
-            for entry in &entries {
-                list = list.push(if entry.enabled {
-                    item(
-                        entry.label.clone(),
-                        entry.key.clone(),
-                        dark,
-                        ui(&k, &entry.action, Some(json!({"item": row_id}))),
-                    )
-                } else {
-                    disabled_item(entry.label.clone(), dark)
-                });
-            }
-            container(list).style(se_theme::card(dark)).into()
+            super::render::menu_card(&k, &entries, Some(json!({"item": row_id})), dark)
         })
     }))
     .width(Length::Fill)

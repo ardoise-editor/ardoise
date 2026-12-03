@@ -452,21 +452,7 @@ fn draw<'a>(
             // Its context menu: an item picked sends its action with the row.
             let (k, entries, row_id) = (key.clone(), item.menu.clone(), item.id.clone());
             crate::pointer_area::context_menu(line, move || {
-                use crate::menu_bar::{disabled_item, item};
-                let mut list = column![].spacing(1).padding(6).width(Length::Fixed(260.0));
-                for entry in &entries {
-                    list = list.push(if entry.enabled {
-                        item(
-                            entry.label.clone(),
-                            entry.key.clone(),
-                            dark,
-                            ui(&k, &entry.action, Some(json!({"item": row_id}))),
-                        )
-                    } else {
-                        disabled_item(entry.label.clone(), dark)
-                    });
-                }
-                container(list).style(se_theme::card(dark)).into()
+                menu_card(&k, &entries, Some(json!({"item": row_id})), dark)
             })
         }))
         .width(Length::Fill)
@@ -1255,23 +1241,82 @@ fn rich_button<'a>(
         .style(button_look(style, dark, active));
         row![main, arrow].spacing(1).into()
     };
-    let mut list = column![].spacing(1).padding(6).width(Length::Fixed(240.0));
-    for entry in menu {
-        list = list.push(if entry.enabled {
-            crate::menu_bar::item(
-                entry.label.clone(),
-                entry.key.clone(),
-                dark,
-                ui(key, &entry.action, None),
-            )
-        } else {
-            crate::menu_bar::disabled_item(entry.label.clone(), dark)
-        });
-    }
-    iced_aw::DropDown::new(under, container(list).style(se_theme::card(dark)), open)
+    let list = menu_card(key, menu, None, dark);
+    iced_aw::DropDown::new(under, list, open)
+        .width(Length::Fixed(280.0))
         .on_dismiss(Message::Plugin(PluginMsg::Dropdown(None)))
         .alignment(iced_aw::drop_down::Alignment::BottomStart)
         .into()
+}
+
+/// A menu of a plugin: its items with their pictos, the lines between
+/// groups, what cannot be undone in red. `value` goes with each action (the
+/// row it is the menu of).
+pub(super) fn menu_card(
+    key: &PanelKey,
+    entries: &[ardoise_plugin::ui::MenuItem],
+    value: Option<Value>,
+    dark: bool,
+) -> Element<'static, Message> {
+    let p = se_theme::palette(dark);
+    let mut list = column![].spacing(1).padding(6).width(Length::Fixed(280.0));
+    for entry in entries {
+        if entry.separator {
+            list = list.push(crate::menu_bar::separator(dark));
+            continue;
+        }
+        let ink = if !entry.enabled {
+            se_theme::muted_text(dark)
+        } else if entry.danger {
+            se_theme::error_color(dark)
+        } else {
+            p.text
+        };
+        let picto: Element<'static, Message> = match entry
+            .icon
+            .as_deref()
+            .and_then(|name| crate::popin::glyph(name, 14.0))
+        {
+            Some(g) => container(g.color(if entry.danger { ink } else { p.muted }))
+                .width(18)
+                .into(),
+            None => Space::new().width(18).into(),
+        };
+        let mut line = row![
+            picto,
+            text(entry.label.clone())
+                .size(13)
+                .color(ink)
+                .shaping(iced::widget::text::Shaping::Advanced),
+            Space::new().width(Length::Fill),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        if let Some(k) = &entry.key {
+            line = line.push(text(k.clone()).size(11.5).color(se_theme::muted_text(dark)));
+        }
+        let item = button(line)
+            .padding([6, 10])
+            .width(Length::Fill)
+            .on_press_maybe(entry.enabled.then(|| ui(key, &entry.action, value.clone())))
+            .style(
+                (se_theme::MenuItem {
+                    dark,
+                    radius: se_theme::R_SM,
+                    highlighted: false,
+                })
+                .style(),
+            );
+        list = list.push(item);
+    }
+    container(
+        scrollable(list)
+            .height(Length::Shrink)
+            .style(se_theme::Scrollbar { dark }.style()),
+    )
+    .max_height(440)
+    .style(se_theme::card(dark))
+    .into()
 }
 
 /// The box of a row of a tree: on, off or partly.
@@ -1415,22 +1460,7 @@ fn tree_row<'a>(
     // Its context menu: an item picked sends its action with the row.
     let (k, items, id) = (key.clone(), item.menu.clone(), item.id.clone());
     crate::pointer_area::context_menu(line, move || {
-        use crate::menu_bar::{disabled_item, item};
-        let mut list = column![].spacing(1).padding(6).width(Length::Fixed(240.0));
-        for entry in &items {
-            list = list.push(if entry.enabled {
-                // A tree has no cursor: keys are for the menus of grids.
-                item(
-                    entry.label.clone(),
-                    None,
-                    dark,
-                    ui(&k, &entry.action, Some(json!({"item": id}))),
-                )
-            } else {
-                disabled_item(entry.label.clone(), dark)
-            });
-        }
-        container(list).style(se_theme::card(dark)).into()
+        menu_card(&k, &items, Some(json!({"item": id})), dark)
     })
 }
 
