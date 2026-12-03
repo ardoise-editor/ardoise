@@ -2424,6 +2424,22 @@ mod look_tests {
                 );
                 app.plugins.sidebar = Some(key);
             }
+            "history_panel" => {
+                let manifest = ardoise_plugin::manifest::Manifest::parse(
+                    r#"{"id": "ardoise.history", "name": "Local History", "version": "1.0.0", "api": 1,
+                        "command": ["bin/none"],
+                        "contributes": {"panels": [{"id": "history", "title": "Local History", "icon": "H", "location": "bottom"}]}}"#,
+                )
+                .unwrap();
+                app.plugins.installed.push(crate::plugins::Installed {
+                    manifest,
+                    dir: PathBuf::from("/nowhere"),
+                    origin: Default::default(),
+                });
+                let key = ("ardoise.history".to_string(), "history".to_string());
+                app.plugins.set_view(key.clone(), node("history.json"));
+                app.plugins.bottom = Some(key);
+            }
             "prefs_page" => {
                 use crate::preferences::PrefsPage as P;
                 app.open_preferences();
