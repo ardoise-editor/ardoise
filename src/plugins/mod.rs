@@ -541,6 +541,14 @@ impl Plugins {
     }
 
     /// The title of a panel, in the language of the interface.
+    /// The picto a panel declares (a Nerd Fonts glyph or a Lucide name).
+    pub fn panel_icon(&self, key: &PanelKey) -> Option<String> {
+        self.get(&key.0)
+            .and_then(|p| p.manifest.contributes.panels.iter().find(|x| x.id == key.1))
+            .and_then(|panel| panel.icon.clone())
+            .filter(|icon| !icon.is_empty())
+    }
+
     pub fn panel_title(&self, key: &PanelKey) -> String {
         self.get(&key.0)
             .and_then(|p| p.manifest.contributes.panels.iter().find(|x| x.id == key.1))
@@ -849,6 +857,8 @@ pub struct DiffNode {
     pub ignore_blanks: bool,
     pub context: Option<u32>,
     pub options: Option<String>,
+    /// What the diff is of: a pill on its line of arrows.
+    pub badge: Option<ardoise_plugin::ui::Badge>,
 }
 
 /// The first diff of a tree of nodes.
@@ -865,6 +875,7 @@ fn find_diff(node: &Node) -> Option<DiffNode> {
             ignore_blanks,
             context,
             options,
+            badge,
         } => Some(DiffNode {
             id: id.clone(),
             patch: patch.clone(),
@@ -876,6 +887,7 @@ fn find_diff(node: &Node) -> Option<DiffNode> {
             ignore_blanks: *ignore_blanks,
             context: *context,
             options: options.clone(),
+            badge: badge.clone(),
         }),
         Node::Column { children, .. } | Node::Row { children, .. } => {
             children.iter().find_map(find_diff)

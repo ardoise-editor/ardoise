@@ -1193,6 +1193,11 @@ impl ArdoiseApp {
                 tell(d, &d.node.stage, value);
                 Task::none()
             }
+            // The plugin opens it: it knows where its files are.
+            DiffNav::OpenFile => {
+                tell(d, &d.node.navigate, Value::String("open".into()));
+                Task::none()
+            }
             DiffNav::PrevFile | DiffNav::NextFile => {
                 let way = if nav == DiffNav::PrevFile {
                     "prev"
@@ -2562,11 +2567,23 @@ impl ArdoiseApp {
                     )
                 })
                 .align_y(Alignment::Center),
-            None => row![text(self.plugins.panel_title(key).to_uppercase())
-                .size(10.5)
-                .font(se_theme::UI_MEDIUM)
-                .color(p.muted)]
-            .align_y(Alignment::Center),
+            None => {
+                // Its picto, then its title (the design's "⑂ GIT").
+                let mut head = row![].spacing(6).align_y(Alignment::Center);
+                if let Some(g) = self
+                    .plugins
+                    .panel_icon(key)
+                    .and_then(|icon| crate::popin::glyph(&icon, 12.0))
+                {
+                    head = head.push(g.color(p.accent));
+                }
+                head.push(
+                    text(self.plugins.panel_title(key).to_uppercase())
+                        .size(10.5)
+                        .font(se_theme::UI_MEDIUM)
+                        .color(p.muted),
+                )
+            }
         };
         header
             .push(Space::new().width(Length::Fill))

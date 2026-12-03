@@ -99,15 +99,26 @@ impl Program<Message> for Graph {
 
 /// The colored pill of a branch or a tag.
 fn ref_pill<'a>(label: &str, tone: Tone, dark: bool) -> Element<'a, Message> {
-    container(
+    // A tag (amber) has its tag; a branch, local or remote, its branch.
+    let picto = if tone == Tone::Warn {
+        "tag"
+    } else {
+        "git-branch"
+    };
+    let mut inside = row![].spacing(4).align_y(Alignment::Center);
+    if let Some(g) = crate::popin::glyph(picto, 11.0) {
+        inside = inside.push(g);
+    }
+    inside = inside.push(
         text(label.to_string())
             .size(11.5)
             .wrapping(iced::widget::text::Wrapping::None)
             .shaping(iced::widget::text::Shaping::Advanced),
-    )
-    .padding([1, 7])
-    .style(se_theme::pill(dark, super::render::tone_of(tone)))
-    .into()
+    );
+    container(inside)
+        .padding([1, 7])
+        .style(se_theme::pill(dark, super::render::tone_of(tone)))
+        .into()
 }
 
 /// How the rows are drawn.
@@ -156,8 +167,8 @@ pub fn view<'a>(
         let look = Look {
             dark,
             width,
-            with_author: size.width >= 760.0,
-            with_date: size.width >= 520.0,
+            with_author: size.width >= 560.0,
+            with_date: size.width >= 420.0,
             marked,
             reorder,
             over: over.clone(),
@@ -285,10 +296,12 @@ fn rows_view<'a>(
                     )
                     .into()
             };
-        if menu.is_empty() {
+        // The row's own menu, else the list's.
+        let entries = if r.menu.is_empty() { menu } else { &r.menu[..] };
+        if entries.is_empty() {
             return line;
         }
-        let (k, entries, row_id) = (key.clone(), menu.to_vec(), r.id.clone());
+        let (k, entries, row_id) = (key.clone(), entries.to_vec(), r.id.clone());
         crate::pointer_area::context_menu(line, move || {
             super::render::menu_card(&k, &entries, Some(json!({"item": row_id})), dark)
         })

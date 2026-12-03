@@ -56,6 +56,8 @@ pub struct Nav {
     pub cycle_context: Message,
     /// Those two are offered (Git reads the diff again for them).
     pub reading_options: bool,
+    /// What the diff is of, a pill on the line of arrows.
+    pub badge: Option<(String, se_theme::Tone)>,
 }
 
 impl Nav {
@@ -79,6 +81,7 @@ impl Nav {
             toggle_blanks: Message::DiffTab(DiffNav::ToggleBlanks),
             cycle_context: Message::DiffTab(DiffNav::CycleContext),
             reading_options: true,
+            badge: None,
         }
     }
 
@@ -95,7 +98,7 @@ impl Nav {
             toggle_side: on(DiffNav::ToggleSide),
             rollback: rollback.then_some(|block| Message::PluginDiff(DiffNav::Apply(block))),
             toggle_compare: None,
-            open_file: None,
+            open_file: Some(on(DiffNav::OpenFile)),
             pick: |p| Message::PluginDiff(DiffNav::Pick(p)),
             copy: on(DiffNav::CopyPicked),
             select_all: on(DiffNav::PickAll),
@@ -105,6 +108,7 @@ impl Nav {
             toggle_blanks: on(DiffNav::ToggleBlanks),
             cycle_context: on(DiffNav::CycleContext),
             reading_options,
+            badge: None,
         }
     }
 
@@ -130,6 +134,7 @@ impl Nav {
             toggle_blanks: on(DiffNav::ToggleBlanks),
             cycle_context: on(DiffNav::CycleContext),
             reading_options: false,
+            badge: None,
         }
     }
 }
@@ -670,8 +675,16 @@ fn body<'a>(args: Body<'a>) -> Element<'a, Message> {
     // In front of each row: the buttons of the block it opens (stage, roll back).
     let column_w = arrows_w(rollback.is_some(), stage.is_some());
     let small = |label: &'static str, tip: String, msg: Message| -> Element<'a, Message> {
+        let picto: Element<'a, Message> =
+            match crate::popin::lucide(label).and_then(|_| crate::popin::glyph(label, 13.0)) {
+                Some(g) => g.color(se_theme::palette(dark).muted).into(),
+                None => text(label)
+                    .size(13)
+                    .color(se_theme::palette(dark).muted)
+                    .into(),
+            };
         iced::widget::tooltip(
-            button(text(label).size(13).color(se_theme::palette(dark).muted))
+            button(picto)
                 .padding([0, 4])
                 .height(Length::Fixed(ROW_HEIGHT))
                 .on_press(msg)
@@ -698,13 +711,17 @@ fn body<'a>(args: Body<'a>) -> Element<'a, Message> {
                 t!("git.stage_block")
             };
             buttons.push(small(
-                if undo { "−" } else { "+" },
+                if undo { "minus" } else { "plus" },
                 tip.to_string(),
                 make(b),
             ));
         }
         if let Some(make) = rollback {
-            buttons.push(small("↶", t!("git.rollback_block").to_string(), make(b)));
+            buttons.push(small(
+                "undo-2",
+                t!("git.rollback_block").to_string(),
+                make(b),
+            ));
         }
         buttons
     };
@@ -728,6 +745,24 @@ fn body<'a>(args: Body<'a>) -> Element<'a, Message> {
             .filter(|colors| colors.len() == shown.chars().count())
             .unwrap_or_default()
     };
+    // A hunk with one change only: its buttons sit on its header, at the
+    // right (the design); a hunk of several keeps them on each change.
+    let alone = |blocks: &[Option<usize>], hunks: &[usize]| -> Vec<(usize, usize)> {
+        let mut found = Vec::new();
+        for (n, &at) in hunks.iter().enumerate() {
+            let end = hunks.get(n + 1).copied().unwrap_or(blocks.len());
+            let mut seen: Vec<usize> = blocks[(at + 1).min(end)..end]
+                .iter()
+                .flatten()
+                .copied()
+                .collect();
+            seen.dedup();
+            if let [b] = seen[..] {
+                found.push((at, b));
+            }
+        }
+        found
+    };
     let starts = |blocks: &[Option<usize>], i: usize| -> Option<usize> {
         match blocks.get(i).copied().flatten() {
             Some(b) if i == 0 || blocks.get(i - 1).copied().flatten() != Some(b) => Some(b),
@@ -738,6 +773,14 @@ fn body<'a>(args: Body<'a>) -> Element<'a, Message> {
     let truncated = if side_by_side {
         let side = diff.side_rows();
         let blocks = &layout.blocks;
+        let hunks: Vec<usize> = side
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| matches!(r, SideRow::Hunk(_)))
+            .map(|(i, _)| i)
+            .collect();
+        let alone = alone(blocks, &hunks);
+        let on_header = |b: usize| alone.iter().any(|(_, x)| *x == b);
         let heights = &layout.heights;
         let (first, last, before, after) = visible(&layout.pixels, top, height);
         rows.push(Space::new().height(before).into());
@@ -747,14 +790,27 @@ fn body<'a>(args: Body<'a>) -> Element<'a, Message> {
             let tall = Length::Fixed(lines as f32 * ROW_HEIGHT);
             match row_ {
                 SideRow::Hunk(header) => rows.push(
-                    container(code(header.to_string(), p.muted))
-                        .width(Length::Fill)
-                        .height(Length::Fixed(ROW_HEIGHT))
-                        .style(move |_: &iced::Theme| iced::widget::container::Style {
-                            background: Some(iced::Background::Color(c.hunk)),
-                            ..Default::default()
-                        })
-                        .into(),
+                    container(
+                        row![
+                            code(header.to_string(), p.muted),
+                            Space::new().width(Length::Fill)
+                        ]
+                        .extend(
+                            alone
+                                .iter()
+                                .find(|(at, _)| *at == i)
+                                .map(|(_, b)| block_buttons(*b))
+                                .unwrap_or_default(),
+                        )
+                        .align_y(Alignment::Center),
+                    )
+                    .width(Length::Fill)
+                    .height(Length::Fixed(ROW_HEIGHT))
+                    .style(move |_: &iced::Theme| iced::widget::container::Style {
+                        background: Some(iced::Background::Color(c.hunk)),
+                        ..Default::default()
+                    })
+                    .into(),
                 ),
                 SideRow::Pair(left, right) => {
                     let (left_words, right_words) = match (left, right) {
@@ -826,7 +882,9 @@ fn body<'a>(args: Body<'a>) -> Element<'a, Message> {
                         };
                     // The buttons of a change sit between the sides: stage it, or
                     // carry it across.
-                    let middle: Element<'a, Message> = match starts(blocks, i) {
+                    let middle: Element<'a, Message> = match starts(blocks, i)
+                        .filter(|b| !on_header(*b))
+                    {
                         Some(b) if column_w > 0.0 => {
                             let mut buttons = Vec::new();
                             if let Some((make, undo)) = stage {
@@ -836,7 +894,7 @@ fn body<'a>(args: Body<'a>) -> Element<'a, Message> {
                                     t!("git.stage_block")
                                 };
                                 buttons.push(small(
-                                    if undo { "−" } else { "+" },
+                                    if undo { "minus" } else { "plus" },
                                     tip.to_string(),
                                     make(b),
                                 ));
@@ -865,6 +923,14 @@ fn body<'a>(args: Body<'a>) -> Element<'a, Message> {
     } else {
         let flat = diff.rows();
         let blocks = &layout.blocks;
+        let hunks: Vec<usize> = flat
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| matches!(r, Row::Hunk(_)))
+            .map(|(i, _)| i)
+            .collect();
+        let alone = alone(blocks, &hunks);
+        let on_header = |b: usize| alone.iter().any(|(_, x)| *x == b);
         let width = NUMBER_W * 2.0 + 16.0 + layout.longest.max(40) as f32 * CHAR_W + 24.0;
         let partners = &layout.partners;
         let (first, last, before, after) = visible(&layout.pixels, top, height);
@@ -874,7 +940,7 @@ fn body<'a>(args: Body<'a>) -> Element<'a, Message> {
             match row_ {
                 Row::Hunk(header) => rows.push(with_arrow(
                     cell(Some(c.hunk), code(header.to_string(), p.muted), width),
-                    None,
+                    alone.iter().find(|(at, _)| *at == i).map(|(_, b)| *b),
                 )),
                 Row::Line(line) => {
                     let (background, marker) = match (line.tag, now) {
@@ -944,7 +1010,10 @@ fn body<'a>(args: Body<'a>) -> Element<'a, Message> {
                         true,
                         at,
                     );
-                    rows.push(with_arrow(line_cell, starts(blocks, i)));
+                    rows.push(with_arrow(
+                        line_cell,
+                        starts(blocks, i).filter(|b| !on_header(*b)),
+                    ));
                 }
             }
         }
@@ -994,7 +1063,13 @@ fn tool_button<'a>(
     active: bool,
     dark: bool,
 ) -> Element<'a, Message> {
-    let mut b = button(text(label).size(13).font(se_theme::MONO)).padding([2, 8]);
+    // A Lucide name is its picto; anything else, as written.
+    let face: Element<'a, Message> =
+        match crate::popin::lucide(label).and_then(|_| crate::popin::glyph(label, 15.0)) {
+            Some(g) => g.into(),
+            None => text(label).size(13).font(se_theme::MONO).into(),
+        };
+    let mut b = button(face).padding([4, 7]);
     if let Some(m) = on_press {
         b = b.on_press(m);
     }
@@ -1041,17 +1116,23 @@ pub fn view<'a>(viewer: &'a Viewer, nav: &Nav, dark: bool, empty: String) -> Ele
         Some(label) => text_button(label, &nav.toggle_compare),
         None => Space::new().into(),
     };
-    let open_button = if has_file {
-        text_button(t!("git.open_file").to_string(), &nav.open_file)
-    } else {
-        Space::new().into()
+    let open_button: Element<Message> = match (&nav.open_file, has_file) {
+        (Some(open), true) => iced::widget::tooltip(
+            tool_button("external-link", Some(open.clone()), false, dark),
+            container(text(t!("git.open_file").to_string()).size(12))
+                .padding([3, 8])
+                .style(se_theme::tooltip(dark)),
+            iced::widget::tooltip::Position::Bottom,
+        )
+        .into(),
+        _ => Space::new().into(),
     };
     // Blanks and context: only where Git reads the diff again for them.
     let reading: Element<Message> = if nav.reading_options {
         row![
             iced::widget::tooltip(
                 tool_button(
-                    "␣",
+                    "space",
                     Some(nav.toggle_blanks.clone()),
                     viewer.ignore_blanks,
                     dark
@@ -1070,7 +1151,7 @@ pub fn view<'a>(viewer: &'a Viewer, nav: &Nav, dark: bool, empty: String) -> Ele
             ),
             iced::widget::tooltip(
                 tool_button(
-                    "⇕",
+                    "unfold-vertical",
                     Some(nav.cycle_context.clone()),
                     viewer.context != 3,
                     dark
@@ -1094,22 +1175,88 @@ pub fn view<'a>(viewer: &'a Viewer, nav: &Nav, dark: bool, empty: String) -> Ele
     } else {
         Space::new().into()
     };
+    // As the design: the files, the changes, how many, which file and what
+    // it is of; then what is added and removed, and how it is read.
+    let divider = || {
+        container(Space::new().width(1).height(16)).style(move |_: &iced::Theme| container::Style {
+            background: Some(iced::Background::Color(p.border)),
+            ..container::Style::default()
+        })
+    };
+    let path: Element<Message> = match viewer.current() {
+        Some(entry) => {
+            let full = match &entry.change.from {
+                Some(from) => format!("{from} → {}", entry.change.path),
+                None => entry.change.path.clone(),
+            };
+            let (dir, name) = match full.rsplit_once('/') {
+                Some((d, n)) => (format!("{d}/"), n.to_string()),
+                None => (String::new(), full),
+            };
+            row![
+                text(dir)
+                    .size(12)
+                    .color(p.muted)
+                    .wrapping(iced::widget::text::Wrapping::None),
+                text(name)
+                    .size(12)
+                    .color(p.text)
+                    .font(iced::Font {
+                        weight: iced::font::Weight::Bold,
+                        ..se_theme::UI
+                    })
+                    .wrapping(iced::widget::text::Wrapping::None),
+            ]
+            .into()
+        }
+        None => Space::new().into(),
+    };
+    let badge: Element<Message> = match &nav.badge {
+        Some((label, tone)) => container(
+            text(label.clone())
+                .size(11.5)
+                .wrapping(iced::widget::text::Wrapping::None),
+        )
+        .padding([1, 7])
+        .style(se_theme::pill(dark, *tone))
+        .into(),
+        None => Space::new().into(),
+    };
     let toolbar = row![
-        arrow("↑", &nav.prev_change, has_file),
-        arrow("↓", &nav.next_change, has_file),
-        Space::new().width(10),
-        arrow("←", &nav.prev_file, viewer.index.is_some_and(|i| i > 0)),
-        text(t!("git.files_position", at = at, n = count).to_string())
+        arrow(
+            "chevron-left",
+            &nav.prev_file,
+            viewer.index.is_some_and(|i| i > 0)
+        ),
+        text(t!("git.files_position_short", at = at, n = count).to_string())
             .size(12)
             .color(p.accent),
         arrow(
-            "→",
+            "chevron-right",
             &nav.next_file,
             viewer.index.is_some_and(|i| i + 1 < count)
         ),
+        Space::new().width(4),
+        divider(),
+        Space::new().width(4),
+        arrow("arrow-up", &nav.prev_change, has_file),
+        arrow("arrow-down", &nav.next_change, has_file),
+        Space::new().width(4),
+        text(if changes == 1 {
+            t!("git.difference_one").to_string()
+        } else {
+            t!("git.differences", n = changes).to_string()
+        })
+        .size(12)
+        .color(p.muted)
+        .wrapping(iced::widget::text::Wrapping::None),
+        Space::new().width(4),
+        divider(),
+        Space::new().width(4),
+        container(path).clip(true),
+        badge,
         Space::new().width(Length::Fill),
         compare_button,
-        open_button,
         text(format!("+{added}"))
             .size(12)
             .font(se_theme::MONO)
@@ -1118,49 +1265,51 @@ pub fn view<'a>(viewer: &'a Viewer, nav: &Nav, dark: bool, empty: String) -> Ele
             .size(12)
             .font(se_theme::MONO)
             .color(se_theme::error_color(dark)),
-        Space::new().width(6),
-        text(if changes == 1 {
-            t!("git.difference_one").to_string()
-        } else {
-            t!("git.differences", n = changes).to_string()
-        })
-        .size(12)
-        .color(p.muted),
         Space::new().width(8),
-        iced::widget::tooltip(
-            tool_button(
-                "▥",
-                Some(nav.toggle_side.clone()),
-                viewer.side_by_side,
-                dark
-            ),
-            container(
-                text(if viewer.side_by_side {
-                    t!("git.view_unified").to_string()
-                } else {
-                    t!("git.view_side").to_string()
-                })
-                .size(12)
-            )
-            .padding([3, 8])
-            .style(se_theme::tooltip(dark)),
-            iced::widget::tooltip::Position::Bottom,
-        ),
+        // Side by side or one column: two buttons in one frame.
+        container(
+            row![
+                iced::widget::tooltip(
+                    tool_button(
+                        "columns-2",
+                        (!viewer.side_by_side).then(|| nav.toggle_side.clone()),
+                        viewer.side_by_side,
+                        dark
+                    ),
+                    container(text(t!("git.view_side").to_string()).size(12))
+                        .padding([3, 8])
+                        .style(se_theme::tooltip(dark)),
+                    iced::widget::tooltip::Position::Bottom,
+                ),
+                iced::widget::tooltip(
+                    tool_button(
+                        "rows-2",
+                        viewer.side_by_side.then(|| nav.toggle_side.clone()),
+                        !viewer.side_by_side,
+                        dark
+                    ),
+                    container(text(t!("git.view_unified").to_string()).size(12))
+                        .padding([3, 8])
+                        .style(se_theme::tooltip(dark)),
+                    iced::widget::tooltip::Position::Bottom,
+                ),
+            ]
+            .spacing(1)
+        )
+        .padding(1)
+        .style(move |_: &iced::Theme| container::Style {
+            border: iced::Border {
+                color: p.border,
+                width: 1.0,
+                radius: 6.0.into(),
+            },
+            ..container::Style::default()
+        }),
         reading,
+        open_button,
     ]
     .spacing(4)
     .align_y(Alignment::Center);
-
-    let header: Element<Message> = match viewer.current() {
-        Some(entry) => {
-            let mut label = entry.change.path.clone();
-            if let Some(from) = &entry.change.from {
-                label = format!("{from} → {label}");
-            }
-            text(label).size(12).color(p.muted).into()
-        }
-        None => Space::new().into(),
-    };
 
     let content: Element<Message> = match (&viewer.diff, viewer.current()) {
         (Some(Ok(diff)), Some(_)) if diff.binary => centered(t!("git.binary").to_string(), dark),
@@ -1294,7 +1443,6 @@ pub fn view<'a>(viewer: &'a Viewer, nav: &Nav, dark: bool, empty: String) -> Ele
 
     column![
         container(toolbar).padding([6, 8]),
-        container(header).padding([0, 10]),
         container(Space::new().height(1))
             .width(Length::Fill)
             .style(se_theme::rule(dark)),

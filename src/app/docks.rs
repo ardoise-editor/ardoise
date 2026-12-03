@@ -527,9 +527,8 @@ impl ArdoiseApp {
             ])
             .collect();
         let gear = button(
-            text('\u{eb51}')
-                .font(iced_fonts::NERD_FONT)
-                .size(13)
+            crate::popin::glyph("settings", 13.0)
+                .unwrap_or_else(|| text("⚙").size(13))
                 .color(p.muted),
         )
         .padding([2, 6])
@@ -546,10 +545,14 @@ impl ArdoiseApp {
         );
         let minimize = se_theme::with_tip(
             dark,
-            button(text("−").size(16).color(p.muted))
-                .padding([0, 7])
-                .on_press(Message::PanelMinimize(id.clone()))
-                .style(ghost()),
+            button(
+                crate::popin::glyph("x", 13.0)
+                    .unwrap_or_else(|| text("−").size(16))
+                    .color(p.muted),
+            )
+            .padding([3, 6])
+            .on_press(Message::PanelMinimize(id.clone()))
+            .style(ghost()),
             t!("panel.minimize").to_string(),
         );
         let dock = current;
@@ -557,10 +560,11 @@ impl ArdoiseApp {
         let mut controls = row![].spacing(2).align_y(Alignment::Center);
         if strip {
             let big = self.maximized(dock);
+            // As the design: the strip's own picto, lit while it is tall.
             let (icon, tip) = if big {
-                ("minimize-2", t!("panel.restore"))
+                ("panel-bottom", t!("panel.restore"))
             } else {
-                ("maximize-2", t!("panel.maximize"))
+                ("panel-bottom", t!("panel.maximize"))
             };
             let picto: Element<'static, Message> = crate::popin::glyph(icon, 13.0)
                 .map_or_else(|| text("□").size(13).into(), |g| g.color(p.muted).into());
@@ -569,7 +573,7 @@ impl ArdoiseApp {
                 button(picto)
                     .padding([3, 6])
                     .on_press(Message::PanelMaximize(dock))
-                    .style(ghost()),
+                    .style((se_theme::GhostButton { dark, active: big }).style()),
                 tip.to_string(),
             ));
         }
