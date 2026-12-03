@@ -73,6 +73,9 @@ fn editor_completes(node: &Node, id: &str) -> bool {
             children.iter().any(|c| editor_completes(c, id))
         }
         Node::Scroll { child, .. } => editor_completes(child, id),
+        Node::Split { first, second, .. } => {
+            editor_completes(first, id) || editor_completes(second, id)
+        }
         _ => false,
     }
 }

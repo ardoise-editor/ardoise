@@ -2424,6 +2424,24 @@ mod look_tests {
                 );
                 app.plugins.sidebar = Some(key);
             }
+            "git_panel" => {
+                let manifest = ardoise_plugin::manifest::Manifest::parse(
+                    r#"{"id": "ardoise.git", "name": "Git", "version": "1.0.0", "api": 1,
+                        "command": ["bin/none"],
+                        "contributes": {"panels": [{"id": "git", "title": "Git", "icon": "G", "location": "bottom"}]}}"#,
+                )
+                .unwrap();
+                app.plugins.installed.push(crate::plugins::Installed {
+                    manifest,
+                    dir: PathBuf::from("/nowhere"),
+                    origin: Default::default(),
+                });
+                let key = ("ardoise.git".to_string(), "git".to_string());
+                let file = std::env::var("PANEL_JSON").unwrap_or_else(|_| "git.json".into());
+                app.plugins.set_view(key.clone(), node(&file));
+                app.plugins.bottom = Some(key);
+                app.panel_height = height * 0.62;
+            }
             "history_panel" => {
                 let manifest = ardoise_plugin::manifest::Manifest::parse(
                     r#"{"id": "ardoise.history", "name": "Local History", "version": "1.0.0", "api": 1,

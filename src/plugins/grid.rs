@@ -65,6 +65,7 @@ pub fn all(node: &Node) -> Vec<&Grid> {
             children.iter().flat_map(all).collect()
         }
         Node::Scroll { child, .. } => all(child),
+        Node::Split { first, second, .. } => all(first).into_iter().chain(all(second)).collect(),
         _ => Vec::new(),
     }
 }
@@ -109,6 +110,7 @@ pub fn find<'a>(node: &'a Node, id: &str) -> Option<&'a Grid> {
             children.iter().find_map(|c| find(c, id))
         }
         Node::Scroll { child, .. } => find(child, id),
+        Node::Split { first, second, .. } => find(first, id).or_else(|| find(second, id)),
         _ => None,
     }
 }

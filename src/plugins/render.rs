@@ -100,6 +100,9 @@ fn has_form(node: &Node, depth: usize) -> bool {
             children.iter().any(|c| has_form(c, depth + 1))
         }
         Node::Scroll { child, .. } => has_form(child, depth + 1),
+        Node::Split { first, second, .. } => {
+            has_form(first, depth + 1) || has_form(second, depth + 1)
+        }
         _ => false,
     }
 }

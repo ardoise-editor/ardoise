@@ -756,6 +756,8 @@ pub fn keyed_button(node: &Node, key: &str, ctrl: bool, alt: bool, shift: bool) 
             .iter()
             .find_map(|c| keyed_button(c, key, ctrl, alt, shift)),
         Node::Scroll { child, .. } => keyed_button(child, key, ctrl, alt, shift),
+        Node::Split { first, second, .. } => keyed_button(first, key, ctrl, alt, shift)
+            .or_else(|| keyed_button(second, key, ctrl, alt, shift)),
         Node::Footer { start, end } => start
             .iter()
             .chain(end)
@@ -923,6 +925,15 @@ fn collect_editors(
             }
         }
         Node::Scroll { child, .. } => collect_editors(child, out),
+        Node::Split { first, second, .. } => {
+            collect_editors(first, out);
+            collect_editors(second, out);
+        }
+        Node::Card { children, .. } => {
+            for child in children {
+                collect_editors(child, out);
+            }
+        }
         _ => {}
     }
 }
@@ -938,6 +949,15 @@ fn collect_inputs(node: &Node, out: &mut HashMap<String, String>) {
             }
         }
         Node::Scroll { child, .. } => collect_inputs(child, out),
+        Node::Split { first, second, .. } => {
+            collect_inputs(first, out);
+            collect_inputs(second, out);
+        }
+        Node::Card { children, .. } => {
+            for child in children {
+                collect_inputs(child, out);
+            }
+        }
         _ => {}
     }
 }

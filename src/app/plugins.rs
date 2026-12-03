@@ -83,6 +83,7 @@ fn screen_of(node: &ardoise_plugin::ui::Node) -> Option<&ardoise_plugin::ui::Scr
             children.iter().find_map(screen_of)
         }
         Node::Scroll { child, .. } => screen_of(child),
+        Node::Split { first, second, .. } => screen_of(first).or_else(|| screen_of(second)),
         _ => None,
     }
 }
@@ -2627,6 +2628,9 @@ fn editor_read_only(node: &ardoise_plugin::ui::Node, id: &str) -> bool {
             children.iter().any(|c| editor_read_only(c, id))
         }
         Node::Scroll { child, .. } => editor_read_only(child, id),
+        Node::Split { first, second, .. } => {
+            editor_read_only(first, id) || editor_read_only(second, id)
+        }
         _ => false,
     }
 }
