@@ -91,6 +91,8 @@ pub fn tab_of(path: &std::path::Path) -> Option<(String, String)> {
 pub struct MenuItem {
     pub menu: ardoise_plugin::manifest::Menu,
     pub plugin: String,
+    /// The name of the plugin, its submenu's when it brings several.
+    pub name: String,
     pub command: String,
     pub label: String,
 }

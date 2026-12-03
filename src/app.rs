@@ -9242,19 +9242,22 @@ impl ArdoiseApp {
             if is_split {
                 split.push(item(t!("menu.view_split_close"), Message::CloseSplit));
             }
-            let plugins = plugin_menus
-                .iter()
-                .filter(|m| m.menu == ardoise_plugin::manifest::Menu::Editor)
-                .map(|m| {
-                    item(
-                        m.label.clone(),
-                        Message::Plugin(crate::plugins::PluginMsg::Run(
-                            m.plugin.clone(),
-                            m.command.clone(),
-                        )),
-                    )
-                })
-                .collect();
+            let plugins = context_menus::plugin_groups(
+                plugin_menus
+                    .iter()
+                    .filter(|m| m.menu == ardoise_plugin::manifest::Menu::Editor)
+                    .map(|m| {
+                        (
+                            m.name.clone(),
+                            m.label.clone(),
+                            Message::Plugin(crate::plugins::PluginMsg::Run(
+                                m.plugin.clone(),
+                                m.command.clone(),
+                            )),
+                        )
+                    })
+                    .collect(),
+            );
             grouped(vec![
                 // On a misspelled word: its suggestions come first.
                 on_misspelled

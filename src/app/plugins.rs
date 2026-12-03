@@ -2622,6 +2622,7 @@ impl ArdoiseApp {
                     items.push(crate::plugins::MenuItem {
                         menu: *menu,
                         plugin: plugin.id().to_string(),
+                        name: plugin.name(),
                         command: command.id.clone(),
                         label: command.title.get(&locale).to_string(),
                     });

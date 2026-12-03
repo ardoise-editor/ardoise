@@ -247,12 +247,12 @@ impl SidebarState {
                 let in_project = projects.roots.iter().any(|r| path.starts_with(r));
                 let bookmarked = marked.contains(path);
                 let full_path = path.clone();
-                let file_menus: Vec<(String, Message)> = plugin_menus
+                let file_menus: Vec<(String, String, Message)> = plugin_menus
                     .iter()
                     .filter(|m| {
                         m.menu == crate::plugins::Menu::File && !crate::app::is_untitled(path)
                     })
-                    .map(|m| (m.label.clone(), m.message(path)))
+                    .map(|m| (m.name.clone(), m.label.clone(), m.message(path)))
                     .collect();
                 let row_with_menu = crate::app::context_menus::on_right_click(
                     row_button,
@@ -523,12 +523,9 @@ fn chevron_button<'a>(
         .into()
 }
 
-/// The entries the plugins add to a menu: (label, what it sends).
-fn plugin_entries(menus: &[(String, Message)]) -> Vec<crate::menus::Entry> {
-    menus
-        .iter()
-        .map(|(label, message)| crate::app::context_menus::item(label.clone(), message.clone()))
-        .collect()
+/// The entries the plugins add to a menu: (plugin, label, what it sends).
+fn plugin_entries(menus: &[(String, String, Message)]) -> Vec<crate::menus::Entry> {
+    crate::app::context_menus::plugin_groups(menus.to_vec())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -658,10 +655,10 @@ fn project_tree<'a>(
                     } else {
                         crate::plugins::Menu::File
                     };
-                    let ours: Vec<(String, Message)> = plugin_menus
+                    let ours: Vec<(String, String, Message)> = plugin_menus
                         .iter()
                         .filter(|m| m.menu == kind)
-                        .map(|m| (m.label.clone(), m.message(&menu_path)))
+                        .map(|m| (m.name.clone(), m.label.clone(), m.message(&menu_path)))
                         .collect();
                     crate::app::context_menus::tree_entries(
                         &crate::app::context_menus::TreeLine {

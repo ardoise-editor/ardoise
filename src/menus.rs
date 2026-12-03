@@ -27,6 +27,9 @@ pub enum SubMenu {
     EditProblems,
     EditBookmarks,
     EditFold,
+    /// The commands of a plugin that brings several (the n-th such group
+    /// of the menu): "Git ›".
+    Plugin(u8),
 }
 
 /// A label with its tick, or the room of one.
