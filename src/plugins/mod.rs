@@ -131,6 +131,11 @@ pub enum PluginMsg {
     /// The line of a split of a panel pressed: the plugin, the panel, the
     /// split, its length along the drag, its share, whether it is vertical.
     SplitStart(String, String, String, f32, f32, bool),
+    /// A row of a history that can be reordered: pressed, the pointer over
+    /// it, let go on it (the plugin, the panel, the list, the row).
+    CommitPress(String, String, String, String),
+    CommitEnter(String, String, String, String),
+    CommitRelease(String, String, String, String),
     /// The pointer moved (x, y), or the button was let go.
     SplitMove(f32, f32),
     SplitEnd,
@@ -439,6 +444,9 @@ pub struct Plugins {
     pub split_ratios: HashMap<(PanelKey, String), f32>,
     /// A split being dragged.
     pub split_drag: Option<SplitDrag>,
+    /// A row of a history being dragged: (panel, list, row), and the row
+    /// the pointer is over.
+    pub commit_drag: Option<(PanelKey, String, String, Option<String>)>,
     /// The items of the status bar: (plugin, item).
     pub status: BTreeMap<(String, String), StatusParams>,
     /// The plugins that stopped by themselves, and why.

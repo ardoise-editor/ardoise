@@ -1232,6 +1232,38 @@ impl ArdoiseApp {
                 });
                 Task::none()
             }
+            PluginMsg::CommitPress(plugin, panel, list, row) => {
+                self.plugins.commit_drag = Some(((plugin, panel), list, row, None));
+                Task::none()
+            }
+            PluginMsg::CommitEnter(plugin, panel, list, row) => {
+                if let Some((key, l, _, over)) = &mut self.plugins.commit_drag {
+                    if key.0 == plugin && key.1 == panel && *l == list {
+                        *over = Some(row);
+                    }
+                }
+                Task::none()
+            }
+            PluginMsg::CommitRelease(plugin, panel, list, row) => {
+                let from = self
+                    .plugins
+                    .commit_drag
+                    .take()
+                    .filter(|(key, l, _, _)| key.0 == plugin && key.1 == panel && *l == list)
+                    .map(|(_, _, from, _)| from);
+                let value = match from {
+                    // Dropped on another row: moved there.
+                    Some(from) if from != row => {
+                        serde_json::json!({"kind": "move", "item": from, "to": row})
+                    }
+                    _ => serde_json::json!({
+                        "item": row,
+                        "ctrl": self.mod_ctrl,
+                        "shift": self.mod_shift,
+                    }),
+                };
+                self.plugin_update(PluginMsg::Ui(plugin, panel, list, Some(value)))
+            }
             PluginMsg::SplitMove(x, y) => {
                 self.plugins.split_moved(x, y);
                 Task::none()

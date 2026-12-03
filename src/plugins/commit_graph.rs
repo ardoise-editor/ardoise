@@ -9,7 +9,7 @@ use iced::{mouse, Alignment, Color, Element, Length, Point, Rectangle, Renderer,
 use serde_json::json;
 
 use super::render::ui;
-use super::PanelKey;
+use super::{PanelKey, PluginMsg};
 use crate::app::Message;
 use crate::theme as se_theme;
 
@@ -110,12 +110,27 @@ fn ref_pill<'a>(label: &str, tone: Tone, dark: bool) -> Element<'a, Message> {
     .into()
 }
 
+/// How the rows are drawn.
+struct Look<'a> {
+    dark: bool,
+    width: f32,
+    with_author: bool,
+    with_date: bool,
+    marked: &'a [String],
+    reorder: bool,
+    /// The row a dragged one would land before.
+    over: Option<String>,
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn view<'a>(
+    plugins: &'a super::Plugins,
     key: &PanelKey,
     id: &'a str,
     rows: &'a [CommitRow],
     selected: Option<&'a str>,
     menu: &'a [MenuItem],
+    (marked, reorder): (&'a [String], bool),
     dark: bool,
 ) -> Element<'a, Message> {
     let lanes = rows
@@ -130,48 +145,48 @@ pub fn view<'a>(
         .map_or(1, |m| m + 1)
         .min(24);
     let width = lanes as f32 * LANE + 6.0;
+    let over = plugins
+        .commit_drag
+        .as_ref()
+        .filter(|(k, list, _, _)| k == key && list == id)
+        .and_then(|(_, _, from, over)| over.clone().filter(|o| o != from));
     let key = key.clone();
     iced::widget::responsive(move |size| {
         // A narrow list drops the author, then the date: the subject first.
-        let with_author = size.width >= 760.0;
-        let with_date = size.width >= 520.0;
-        rows_view(
-            &key,
-            id,
-            rows,
-            selected,
-            menu,
+        let look = Look {
             dark,
             width,
-            with_author,
-            with_date,
-        )
+            with_author: size.width >= 760.0,
+            with_date: size.width >= 520.0,
+            marked,
+            reorder,
+            over: over.clone(),
+        };
+        rows_view(&key, id, rows, selected, menu, &look)
     })
     .into()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn rows_view<'a>(
     key: &PanelKey,
     id: &'a str,
     rows: &'a [CommitRow],
     selected: Option<&'a str>,
     menu: &'a [MenuItem],
-    dark: bool,
-    width: f32,
-    with_author: bool,
-    with_date: bool,
+    look: &Look<'a>,
 ) -> Element<'a, Message> {
+    let dark = look.dark;
     let p = se_theme::palette(dark);
     column(rows.iter().map(|r| {
         let picked = selected == Some(r.id.as_str());
+        let lit = picked || look.marked.contains(&r.id);
         let ink = if r.dim { p.muted } else { p.text };
         let mut line = row![Canvas::new(Graph {
             cell: r.graph.clone(),
             dark,
-            picked,
+            picked: lit,
         })
-        .width(Length::Fixed(width))
+        .width(Length::Fixed(look.width))
         .height(Length::Fixed(ROW))]
         .spacing(6)
         .align_y(Alignment::Center);
@@ -187,7 +202,7 @@ fn rows_view<'a>(
                 .wrapping(iced::widget::text::Wrapping::None),
         );
         line = line.push(container(middle).width(Length::Fill).clip(true));
-        if with_author {
+        if look.with_author {
             line = line.push(
                 text(r.author.clone())
                     .size(12)
@@ -196,7 +211,7 @@ fn rows_view<'a>(
                     .width(Length::Fixed(120.0)),
             );
         }
-        if with_date {
+        if look.with_date {
             line = line.push(
                 text(r.date.clone())
                     .size(12)
@@ -214,18 +229,62 @@ fn rows_view<'a>(
                     .width(Length::Fixed(70.0)),
             )
             .push(Space::new().width(4));
-        let line: Element<'a, Message> = button(line)
-            .padding([0, 4])
-            .width(Length::Fill)
-            .on_press(ui(key, id, Some(json!(r.id))))
-            .style(
-                (se_theme::SidebarRow {
-                    dark,
-                    selected: picked,
-                })
-                .style(),
-            )
-            .into();
+        let line: Element<'a, Message> =
+            if look.reorder {
+                // Pressed, then let go on itself (a click) or on another row (a
+                // move): the editor tells which, with Ctrl and Shift.
+                let msg = |make: fn(String, String, String, String) -> PluginMsg| {
+                    Message::Plugin(make(
+                        key.0.clone(),
+                        key.1.clone(),
+                        id.to_string(),
+                        r.id.clone(),
+                    ))
+                };
+                let landing = look.over.as_deref() == Some(r.id.as_str());
+                let body = container(line).padding([0, 4]).width(Length::Fill).style(
+                    move |theme: &Theme| {
+                        let look = (se_theme::SidebarRow {
+                            dark,
+                            selected: lit,
+                        })
+                        .style()(
+                            theme, iced::widget::button::Status::Active
+                        );
+                        container::Style {
+                            background: look.background,
+                            text_color: Some(look.text_color),
+                            ..container::Style::default()
+                        }
+                    },
+                );
+                // Where the row dragged would land: a line of the accent.
+                let marker = container(Space::new().height(2)).width(Length::Fill).style(
+                    move |_: &Theme| container::Style {
+                        background: landing.then_some(iced::Background::Color(p.accent)),
+                        ..container::Style::default()
+                    },
+                );
+                iced::widget::mouse_area(column![marker, body])
+                    .on_press(msg(PluginMsg::CommitPress))
+                    .on_enter(msg(PluginMsg::CommitEnter))
+                    .on_release(msg(PluginMsg::CommitRelease))
+                    .interaction(mouse::Interaction::Grab)
+                    .into()
+            } else {
+                button(line)
+                    .padding([0, 4])
+                    .width(Length::Fill)
+                    .on_press(ui(key, id, Some(json!(r.id))))
+                    .style(
+                        (se_theme::SidebarRow {
+                            dark,
+                            selected: lit,
+                        })
+                        .style(),
+                    )
+                    .into()
+            };
         if menu.is_empty() {
             return line;
         }
