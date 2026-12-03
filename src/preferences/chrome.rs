@@ -11,9 +11,22 @@ use crate::theme;
 
 /// The footer: what waits at the left, Cancel, Apply and Close at the right.
 /// Cancel and Apply are dimmed while nothing waits.
-pub fn footer(dark: bool, pending: usize) -> Element<'static, Message> {
+pub fn footer(
+    dark: bool,
+    pending: usize,
+    notice: Option<&(String, bool)>,
+) -> Element<'static, Message> {
     let waiting = pending > 0;
-    let said: Element<Message> = if waiting {
+    let said: Element<Message> = if let Some((words, error)) = notice {
+        // What the editor just said, in the window it concerns.
+        let tone = if *error {
+            theme::Tone::Warn
+        } else {
+            theme::Tone::Good
+        };
+        let ink = theme::pill_ink(dark, tone);
+        text(words.clone()).size(12).color(ink).into()
+    } else if waiting {
         let words = if pending == 1 {
             t!("prefs.pending_one").to_string()
         } else {

@@ -296,6 +296,9 @@ pub struct ServerStatus {
 }
 
 pub struct PreferencesState {
+    /// What the editor said (an install done, an error) while the window is
+    /// open: it shows in the footer, where the status bar is hidden behind.
+    pub notice: Option<(String, bool)>,
     /// What the pages show and change: nothing reaches the editor until it
     /// is applied.
     pub draft: Config,
@@ -335,6 +338,7 @@ impl PreferencesState {
             format_selected: "prettier".to_string(),
             servers_tab: ServersTab::default(),
             server_selected: "rust-analyzer".to_string(),
+            notice: None,
             plugin_page: None,
             scratch_draft: config.scratch_dir.clone(),
             exclude_draft: config.projects_exclude.join(", "),
@@ -349,6 +353,7 @@ impl PreferencesState {
 
     /// The window opens: the draft is the settings as they are.
     pub fn begin(&mut self, config: &Config) {
+        self.notice = None;
         self.draft = config.clone();
         self.baseline = config.clone();
         self.scratch_draft = config.scratch_dir.clone();
@@ -1010,7 +1015,11 @@ impl PreferencesState {
                 .width(Length::Fill)
                 .style(theme::popin_rule(dark)),
             row![nav, content].height(Length::Fill),
-            chrome::footer(dark, pending.len() + plugin_state.pending_settings()),
+            chrome::footer(
+                dark,
+                pending.len() + plugin_state.pending_settings(),
+                self.notice.as_ref(),
+            ),
         ])
         .style(theme::popin_card(dark))
         .into()

@@ -1,5 +1,13 @@
 # Journal des modifications
 
+## [Non publié]
+
+### Ajouté
+- Orthographe : un clic droit sur un mot mal orthographié propose « Orthographe : suggestions… » (le raccourci marche toujours).
+
+### Modifié
+- Préférences : ce que l’éditeur dit pendant que la fenêtre est ouverte (une installation faite, une erreur) s’affiche dans son pied, et non derrière elle.
+
 ## [2.18.1] - 2026-12-02
 
 ### Corrigé

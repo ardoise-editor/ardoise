@@ -84,6 +84,19 @@ impl ArdoiseApp {
         self.plugin_ensure(&id).then_some(id)
     }
 
+    /// Whether the caret is on a word the speller marked (the context menu
+    /// then offers its suggestions).
+    pub(super) fn on_misspelled_word(&self) -> bool {
+        if !self.has_speller() {
+            return false;
+        }
+        let (line, col) = self.editor.content.cursor_position();
+        self.spell
+            .marks
+            .iter()
+            .any(|(l, s, e)| *l == line && *s <= col && col <= *e)
+    }
+
     fn has_speller(&self) -> bool {
         self.plugins
             .installed
@@ -585,6 +598,20 @@ mod tests {
         app.config.spell_check = false;
         let _ = app.refresh_spelling();
         assert!(app.spell.marks.is_empty());
+    }
+
+    #[test]
+    fn the_menu_offers_the_suggestions_only_on_a_misspelled_word() {
+        let mut app = app_with("hello wrold\n", true);
+        answer(&mut app, &[(6, 11)]);
+        app.editor.content.select_bytes(0, 8, 0);
+        assert!(app.on_misspelled_word());
+        app.editor.content.select_bytes(0, 2, 0);
+        assert!(!app.on_misspelled_word());
+        // No speller, no entry.
+        let mut bare = app_with("hello wrold\n", false);
+        bare.editor.content.select_bytes(0, 8, 0);
+        assert!(!bare.on_misspelled_word());
     }
 
     #[test]
