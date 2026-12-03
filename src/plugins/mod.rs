@@ -127,6 +127,9 @@ pub enum PluginMsg {
     /// Something done in a panel: the plugin, the panel, the action and
     /// what the control holds.
     Ui(String, String, String, Option<Value>),
+    /// The menu of a button opened or closed: the plugin, the panel, the
+    /// button (none: whichever is open closes).
+    Dropdown(Option<(String, String, String)>),
     /// A field of a panel typed in: the plugin, the panel, the field, the text.
     Input(String, String, String, String),
     /// Enter in an editor of a panel that sends: the plugin, the panel, the
@@ -286,10 +289,7 @@ impl Tools {
 /// A diff drawn for a plugin (see [`Node::Diff`]).
 pub struct PluginDiff {
     pub key: PanelKey,
-    pub id: String,
-    pub patch: String,
-    /// The action its arrows send to the plugin.
-    pub rollback: Option<String>,
+    pub node: DiffNode,
     pub viewer: crate::diff_view::Viewer,
 }
 
@@ -391,6 +391,8 @@ pub struct Plugins {
     /// The diff a panel of a plugin shows (one at a time: the one of the last
     /// panel that has a `Diff` node).
     pub diff: Option<PluginDiff>,
+    /// The menu of a button that is open: (panel, button).
+    pub dropdown: Option<(PanelKey, String)>,
     /// The items of the status bar: (plugin, item).
     pub status: BTreeMap<(String, String), StatusParams>,
     /// The plugins that stopped by themselves, and why.
@@ -778,72 +780,127 @@ pub fn key_matches(spec: &str, key: &str, ctrl: bool, alt: bool, shift: bool) ->
         && has("shift") == shift
 }
 
-/// The first diff of a tree of nodes: (id, patch, action of its arrows).
-fn find_diff(node: &Node) -> Option<(&str, &str, Option<&str>)> {
+/// What a `Diff` node asks (see [`Node::Diff`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DiffNode {
+    pub id: String,
+    pub patch: String,
+    pub rollback: Option<String>,
+    pub mode: ardoise_plugin::protocol::DiffMode,
+    pub stage: Option<String>,
+    pub files: Option<(usize, usize)>,
+    pub navigate: Option<String>,
+    pub ignore_blanks: bool,
+    pub context: Option<u32>,
+    pub options: Option<String>,
+}
+
+/// The first diff of a tree of nodes.
+fn find_diff(node: &Node) -> Option<DiffNode> {
     match node {
         Node::Diff {
             id,
             patch,
             rollback,
-        } => Some((id, patch, rollback.as_deref())),
+            mode,
+            stage,
+            files,
+            navigate,
+            ignore_blanks,
+            context,
+            options,
+        } => Some(DiffNode {
+            id: id.clone(),
+            patch: patch.clone(),
+            rollback: rollback.clone(),
+            mode: *mode,
+            stage: stage.clone(),
+            files: *files,
+            navigate: navigate.clone(),
+            ignore_blanks: *ignore_blanks,
+            context: *context,
+            options: options.clone(),
+        }),
         Node::Column { children, .. } | Node::Row { children, .. } => {
             children.iter().find_map(find_diff)
         }
         Node::Scroll { child, .. } => find_diff(child),
+        Node::Split { first, second, .. } => find_diff(first).or_else(|| find_diff(second)),
+        Node::Card { children, .. } => children.iter().find_map(find_diff),
         _ => None,
     }
 }
 
 impl Plugins {
-    /// The diff of a panel follows what the plugin renders: new when its
-    /// patch changes, gone when the panel no longer has one.
+    /// The diff of a panel follows what the plugin renders: new when what it
+    /// shows changes, gone when the panel no longer has one.
     fn follow_diff(&mut self, key: &PanelKey, root: &Node) {
-        let Some((id, patch, rollback)) = find_diff(root) else {
+        use ardoise_plugin::protocol::DiffMode;
+        let Some(node) = find_diff(root) else {
             if self.diff.as_ref().is_some_and(|d| d.key == *key) {
                 self.diff = None;
             }
             return;
         };
-        let same = self
-            .diff
-            .as_ref()
-            .is_some_and(|d| d.key == *key && d.id == id && d.patch == patch);
-        if same {
+        let same_view = self.diff.as_ref().is_some_and(|d| {
+            d.key == *key
+                && d.node.id == node.id
+                && d.node.patch == node.patch
+                && d.node.mode == node.mode
+                && d.node.files == node.files
+        });
+        if same_view {
             if let Some(d) = &mut self.diff {
-                d.rollback = rollback.map(str::to_string);
+                d.viewer.ignore_blanks = node.ignore_blanks;
+                d.viewer.context = node.context.unwrap_or(d.viewer.context);
+                d.node = node;
             }
             return;
         }
-        let parsed = crate::diff::parse::parse_diff(patch)
+        let parsed = crate::diff::parse::parse_diff(&node.patch)
             .into_iter()
             .next()
             .unwrap_or_default();
-        // The block the arrows are on and the side-by-side choice stay.
-        let (side_by_side, change) = self
-            .diff
-            .as_ref()
-            .filter(|d| d.key == *key)
-            .map_or((true, 0), |d| (d.viewer.side_by_side, d.viewer.change));
+        // The block the arrows are on (for the same file) and the
+        // side-by-side choice stay.
+        let before = self.diff.as_ref().filter(|d| d.key == *key);
+        let side_by_side = before.is_none_or(|d| d.viewer.side_by_side);
+        let change = before
+            .filter(|d| d.node.files == node.files)
+            .map_or(0, |d| d.viewer.change);
+        let source = match node.mode {
+            DiffMode::Unstaged => crate::diff::Source::Unstaged,
+            DiffMode::Staged => crate::diff::Source::Staged,
+            DiffMode::Commit => crate::diff::Source::Commit(String::new()),
+            DiffMode::Against => crate::diff::Source::Tree("HEAD".into()),
+            // A plain diff whose arrows put a block back.
+            DiffMode::Plain if node.rollback.is_some() => crate::diff::Source::Tree("HEAD".into()),
+            DiffMode::Plain => crate::diff::Source::Plain,
+        };
+        let entry = crate::diff_view::Entry {
+            source,
+            change: crate::diff::Change {
+                path: parsed.path.clone(),
+                from: None,
+            },
+            staged: node.mode == DiffMode::Staged,
+        };
         let mut viewer = crate::diff_view::Viewer::default();
         viewer.side_by_side = side_by_side;
-        viewer.show(
-            crate::diff_view::Entry {
-                // The arrows of a block put it back in the file.
-                source: crate::diff::Source::Tree("HEAD".into()),
-                change: crate::diff::Change {
-                    path: parsed.path.clone(),
-                    from: None,
-                },
-                staged: false,
-            },
-            parsed,
-        );
+        viewer.ignore_blanks = node.ignore_blanks;
+        if let Some(context) = node.context {
+            viewer.context = context;
+        }
+        viewer.show(entry.clone(), parsed);
+        // The plugin's list of files: the arrows of the toolbar walk it.
+        if let Some((at, count)) = node.files.filter(|(at, count)| at < count) {
+            viewer.entries = vec![entry; count];
+            viewer.index = Some(at);
+        }
         viewer.change = change.min(viewer.changes().saturating_sub(1));
         self.diff = Some(PluginDiff {
             key: key.clone(),
-            id: id.to_string(),
-            patch: patch.to_string(),
-            rollback: rollback.map(str::to_string),
+            node,
             viewer,
         });
     }
@@ -1039,18 +1096,86 @@ mod tests {
         plugins.set_view(key.clone(), column([diff("d", patch).on_rollback("back")]));
         let d = plugins.diff.as_ref().expect("a diff");
         assert_eq!(d.viewer.changes(), 1);
-        assert_eq!(d.rollback.as_deref(), Some("back"));
+        assert_eq!(d.node.rollback.as_deref(), Some("back"));
         // The side chosen stays when the patch changes.
         plugins.diff.as_mut().unwrap().viewer.side_by_side = false;
         let more = patch.replace("-two\n+2\n", "-two\n+2\n+2b\n");
         plugins.set_view(key.clone(), column([diff("d", more)]));
         let d = plugins.diff.as_ref().unwrap();
         assert!(!d.viewer.side_by_side);
-        assert_eq!(d.rollback, None);
+        assert_eq!(d.node.rollback, None);
         // Another panel's render leaves it; its own render without one drops it.
         plugins.set_view(("b".into(), "p".into()), text("x"));
         assert!(plugins.diff.is_some());
         plugins.set_view(key, text("nothing"));
         assert!(plugins.diff.is_none());
+    }
+
+    #[test]
+    fn a_diff_of_the_index_walks_the_plugins_files_and_keeps_its_options() {
+        use ardoise_plugin::protocol::DiffMode;
+        use ardoise_plugin::ui::diff;
+        let key = ("a.git".to_string(), "git".to_string());
+        let patch =
+            "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,3 +1,3 @@\n one\n-two\n+2\n three\n";
+        let mut plugins = Plugins::default();
+        plugins.set_view(
+            key.clone(),
+            diff("d", patch)
+                .diff_mode(DiffMode::Staged, Some("unstage".into()))
+                .diff_files(3, 26, "file")
+                .diff_options(true, 5, "opts"),
+        );
+        let d = plugins.diff.as_ref().unwrap();
+        assert_eq!(d.viewer.entries.len(), 26);
+        assert_eq!(d.viewer.index, Some(3));
+        assert!(d.viewer.ignore_blanks);
+        assert_eq!(d.viewer.context, 5);
+        assert!(matches!(
+            d.viewer.entries[3].source,
+            crate::diff::Source::Staged
+        ));
+        assert_eq!(d.node.stage.as_deref(), Some("unstage"));
+    }
+
+    #[test]
+    fn the_nodes_of_the_git_panel_draw() {
+        use ardoise_plugin::ui::*;
+        let key = ("a.git".to_string(), "git".to_string());
+        let mut plugins = Plugins::default();
+        let page = column([
+            row([
+                button("Push", "push")
+                    .icon("upload")
+                    .count("↑65", Tone::Accent)
+                    .dropdown([MenuItem::new("Force", "force")]),
+                button("Log", "view:log")
+                    .icon("history")
+                    .with_label()
+                    .active(true),
+                button("More", "")
+                    .icon("ellipsis")
+                    .dropdown([MenuItem::new("Remotes", "remotes")]),
+            ]),
+            split(
+                tree(
+                    "files",
+                    [tree_item("a", "a.rs")
+                        .check(Check::Mixed)
+                        .status("M", Tone::Warn)
+                        .selected(true)],
+                ),
+                list(
+                    "log",
+                    [item("c", "fix").menu([MenuItem::new("Copy", "copy")])],
+                ),
+                0.3,
+            ),
+        ]);
+        plugins.set_view(key.clone(), page.clone());
+        plugins.dropdown = Some((key.clone(), "More|".into()));
+        for dark in [true, false] {
+            let _ = crate::plugins::render::view(&plugins, &key, &page, dark);
+        }
     }
 }

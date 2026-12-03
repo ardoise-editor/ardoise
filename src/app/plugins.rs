@@ -1111,10 +1111,24 @@ impl ArdoiseApp {
     }
 
     /// What the arrows and the mouse do in the diff a plugin shows in its
-    /// panel; an arrow on a block asks the plugin to put it back.
+    /// panel; what changes the file, the index or what is shown is asked of
+    /// the plugin.
     pub(super) fn plugin_diff_nav(&mut self, nav: DiffNav) -> Task<Message> {
         let Some(d) = self.plugins.diff.as_mut() else {
             return Task::none();
+        };
+        let tell = |d: &crate::plugins::PluginDiff, action: &Option<String>, value: Value| {
+            if let Some(action) = action.clone() {
+                host::notify(
+                    &d.key.0,
+                    methods::UI_EVENT,
+                    UiEvent {
+                        panel: d.key.1.clone(),
+                        action,
+                        value: Some(value),
+                    },
+                );
+            }
         };
         let viewer = &mut d.viewer;
         match nav {
@@ -1143,17 +1157,33 @@ impl ArdoiseApp {
                 viewer.scroll_to_change()
             }
             DiffNav::Apply(block) => {
-                if let Some(action) = d.rollback.clone() {
-                    host::notify(
-                        &d.key.0,
-                        methods::UI_EVENT,
-                        UiEvent {
-                            panel: d.key.1.clone(),
-                            action,
-                            value: Some(Value::String(block.to_string())),
-                        },
-                    );
+                tell(d, &d.node.rollback, Value::String(block.to_string()));
+                Task::none()
+            }
+            DiffNav::StageBlock(block) => {
+                tell(d, &d.node.stage, Value::String(block.to_string()));
+                Task::none()
+            }
+            DiffNav::PrevFile | DiffNav::NextFile => {
+                let way = if nav == DiffNav::PrevFile {
+                    "prev"
+                } else {
+                    "next"
+                };
+                tell(d, &d.node.navigate, Value::String(way.into()));
+                Task::none()
+            }
+            DiffNav::ToggleBlanks | DiffNav::CycleContext => {
+                if nav == DiffNav::ToggleBlanks {
+                    viewer.ignore_blanks = !viewer.ignore_blanks;
+                } else {
+                    viewer.cycle_context();
                 }
+                let value = serde_json::json!({
+                    "ignore_blanks": viewer.ignore_blanks,
+                    "context": viewer.context,
+                });
+                tell(d, &d.node.options, value);
                 Task::none()
             }
             _ => Task::none(),
@@ -1162,6 +1192,15 @@ impl ArdoiseApp {
 
     pub(super) fn plugin_update(&mut self, msg: PluginMsg) -> Task<Message> {
         match msg {
+            PluginMsg::Dropdown(which) => {
+                let which = which.map(|(plugin, panel, button)| ((plugin, panel), button));
+                self.plugins.dropdown = if self.plugins.dropdown == which {
+                    None
+                } else {
+                    which
+                };
+                Task::none()
+            }
             PluginMsg::Incoming(Incoming::Rpc(id, message)) => self.plugin_incoming(id, message),
             PluginMsg::Incoming(Incoming::Crashed(id, why)) => {
                 let name = self
@@ -1243,6 +1282,8 @@ impl ArdoiseApp {
                 Task::none()
             }
             PluginMsg::Ui(plugin, panel, action, value) => {
+                // A choice of a menu of a button closes it.
+                self.plugins.dropdown = None;
                 self.plugin_settings_touched(&plugin, &panel);
                 // Typing in a terminal, or going through its history,
                 // leaves nothing selected there (the editor only keeps it

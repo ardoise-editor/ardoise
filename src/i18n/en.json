@@ -1387,5 +1387,7 @@
   "prefs.imported": "%{n} settings brought in: Apply keeps them",
   "prefs.imported_none": "Nothing differs from the settings you have",
   "prefs.import_failed": "Preferences not imported: %{error}",
-  "ctx.spell_suggest": "Spelling: suggestions…"
+  "ctx.spell_suggest": "Spelling: suggestions…",
+  "panel.maximize": "Make the panel as tall as it can be",
+  "panel.restore": "Put the panel back to its height"
 }

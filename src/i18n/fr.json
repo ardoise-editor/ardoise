@@ -1387,5 +1387,7 @@
   "prefs.imported": "%{n} réglages importés : Appliquer les garde",
   "prefs.imported_none": "Rien ne diffère de vos réglages",
   "prefs.import_failed": "Préférences non importées : %{error}",
-  "ctx.spell_suggest": "Orthographe : suggestions…"
+  "ctx.spell_suggest": "Orthographe : suggestions…",
+  "panel.maximize": "Agrandir le panneau au maximum",
+  "panel.restore": "Remettre le panneau à sa hauteur"
 }

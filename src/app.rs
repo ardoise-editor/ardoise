@@ -688,6 +688,8 @@ pub enum Message {
     PanelShown(docks::PanelId, bool),
     /// The "−" of a panel.
     PanelMinimize(docks::PanelId),
+    /// A strip (bottom or top) as tall as it can be, or back as it was.
+    PanelMaximize(crate::config::Dock),
     Undo,
     Redo,
     AutoSave,
@@ -934,6 +936,9 @@ pub struct ArdoiseApp {
     /// The height of the bottom panels (Git, terminal, scratch files, bookmarks), and the drag that resizes it: where the
     /// pointer and the height were at its first move.
     panel_height: f32,
+    /// The heights the strips had before they were made as tall as they
+    /// can be (bottom, top): the button puts them back.
+    strip_restore: (Option<f32>, Option<f32>),
     top_height: f32,
     /// The strip being resized.
     panel_resizing: Option<crate::config::Dock>,
@@ -1278,6 +1283,7 @@ impl ArdoiseApp {
             right_resizing: false,
             sidebar_resizing: false,
             panel_height: PANEL_HEIGHT,
+            strip_restore: (None, None),
             top_height: PANEL_HEIGHT * 0.7,
             panel_resizing: None,
             panel_drag: None,
@@ -4239,6 +4245,10 @@ impl ArdoiseApp {
             }
             Message::PanelDock(id, dock) => self.move_panel(&id, dock),
             Message::PanelShown(id, shown) => self.set_panel_shown(&id, shown),
+            Message::PanelMaximize(dock) => {
+                self.toggle_maximized(dock);
+                Task::none()
+            }
             Message::PanelMinimize(id) => {
                 self.close_panel(&id);
                 Task::none()

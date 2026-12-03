@@ -552,10 +552,52 @@ impl ArdoiseApp {
                 .style(ghost()),
             t!("panel.minimize").to_string(),
         );
-        row![gear, minimize]
-            .spacing(2)
-            .align_y(Alignment::Center)
-            .into()
+        let dock = current;
+        let strip = matches!(dock, Dock::Top | Dock::Bottom);
+        let mut controls = row![].spacing(2).align_y(Alignment::Center);
+        if strip {
+            let big = self.maximized(dock);
+            let (icon, tip) = if big {
+                ("minimize-2", t!("panel.restore"))
+            } else {
+                ("maximize-2", t!("panel.maximize"))
+            };
+            let picto: Element<'static, Message> = crate::popin::glyph(icon, 13.0)
+                .map_or_else(|| text("□").size(13).into(), |g| g.color(p.muted).into());
+            controls = controls.push(se_theme::with_tip(
+                dark,
+                button(picto)
+                    .padding([3, 6])
+                    .on_press(Message::PanelMaximize(dock))
+                    .style(ghost()),
+                tip.to_string(),
+            ));
+        }
+        controls.push(gear).push(minimize).into()
+    }
+
+    /// A strip as tall as it can be, or back to the height it had.
+    pub(super) fn toggle_maximized(&mut self, dock: Dock) {
+        let most = (self.config.window_height * 0.85).max(super::PANEL_MIN_HEIGHT);
+        let (height, restore) = match dock {
+            Dock::Top => (&mut self.top_height, &mut self.strip_restore.1),
+            _ => (&mut self.panel_height, &mut self.strip_restore.0),
+        };
+        match restore.take() {
+            Some(before) => *height = before,
+            None => {
+                *restore = Some(*height);
+                *height = most;
+            }
+        }
+    }
+
+    /// Whether a strip is as tall as it can be (its button says so).
+    fn maximized(&self, dock: Dock) -> bool {
+        match dock {
+            Dock::Top => self.strip_restore.1.is_some(),
+            _ => self.strip_restore.0.is_some(),
+        }
     }
 
     /// How wide the columns and how tall the strips are: those asked for,
@@ -861,5 +903,17 @@ mod tests {
         let (top, bottom) = app.strip_heights();
         assert!(top > 0.0 && bottom > 0.0);
         assert!(top + bottom <= 700.0 - 130.0 - EDITOR_LEAST_HEIGHT + 0.01);
+    }
+
+    #[test]
+    fn a_strip_is_made_as_tall_as_it_can_be_and_put_back() {
+        let mut app = ArdoiseApp::blank(Config::default());
+        let before = app.panel_height;
+        let _ = app.update(Message::PanelMaximize(Dock::Bottom));
+        assert!(app.panel_height > before);
+        assert!(app.maximized(Dock::Bottom) && !app.maximized(Dock::Top));
+        let _ = app.update(Message::PanelMaximize(Dock::Bottom));
+        assert_eq!(app.panel_height, before);
+        assert!(!app.maximized(Dock::Bottom));
     }
 }

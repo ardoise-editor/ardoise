@@ -84,7 +84,7 @@ impl Nav {
 
     /// The diff a plugin shows in a panel: it reads, and its arrows put a
     /// block back.
-    pub fn plugin() -> Nav {
+    pub fn plugin(rollback: bool, reading_options: bool) -> Nav {
         use crate::app::DiffNav;
         let on = |nav: DiffNav| Message::PluginDiff(nav);
         Nav {
@@ -93,18 +93,18 @@ impl Nav {
             prev_file: on(DiffNav::PrevFile),
             next_file: on(DiffNav::NextFile),
             toggle_side: on(DiffNav::ToggleSide),
-            rollback: Some(|block| Message::PluginDiff(DiffNav::Apply(block))),
+            rollback: rollback.then_some(|block| Message::PluginDiff(DiffNav::Apply(block))),
             toggle_compare: None,
             open_file: None,
             pick: |p| Message::PluginDiff(DiffNav::Pick(p)),
             copy: on(DiffNav::CopyPicked),
             select_all: on(DiffNav::PickAll),
             scrolled: |top, height| Message::PluginDiff(DiffNav::Scrolled(top, height)),
-            stage_block: |_| Message::PluginDiff(DiffNav::CopyPicked),
+            stage_block: |block| Message::PluginDiff(DiffNav::StageBlock(block)),
             stage_selection: on(DiffNav::CopyPicked),
             toggle_blanks: on(DiffNav::ToggleBlanks),
             cycle_context: on(DiffNav::CycleContext),
-            reading_options: false,
+            reading_options,
         }
     }
 
