@@ -1110,6 +1110,56 @@ impl ArdoiseApp {
         open
     }
 
+    /// What the arrows and the mouse do in the diff a plugin shows in its
+    /// panel; an arrow on a block asks the plugin to put it back.
+    pub(super) fn plugin_diff_nav(&mut self, nav: DiffNav) -> Task<Message> {
+        let Some(d) = self.plugins.diff.as_mut() else {
+            return Task::none();
+        };
+        let viewer = &mut d.viewer;
+        match nav {
+            DiffNav::NextChange => viewer.next_change(),
+            DiffNav::PrevChange => viewer.prev_change(),
+            DiffNav::Pick(pick) => {
+                viewer.pick(pick);
+                Task::none()
+            }
+            DiffNav::Scrolled(top, height) => {
+                viewer.view_top.set(top as f32);
+                viewer.view_height.set(height as f32);
+                Task::none()
+            }
+            DiffNav::CopyPicked => match viewer.selected_text() {
+                Some(text) => iced::clipboard::write(text),
+                None => Task::none(),
+            },
+            DiffNav::PickAll => {
+                viewer.select_all();
+                Task::none()
+            }
+            DiffNav::ToggleSide => {
+                viewer.side_by_side = !viewer.side_by_side;
+                viewer.selection = None;
+                viewer.scroll_to_change()
+            }
+            DiffNav::Apply(block) => {
+                if let Some(action) = d.rollback.clone() {
+                    host::notify(
+                        &d.key.0,
+                        methods::UI_EVENT,
+                        UiEvent {
+                            panel: d.key.1.clone(),
+                            action,
+                            value: Some(Value::String(block.to_string())),
+                        },
+                    );
+                }
+                Task::none()
+            }
+            _ => Task::none(),
+        }
+    }
+
     pub(super) fn plugin_update(&mut self, msg: PluginMsg) -> Task<Message> {
         match msg {
             PluginMsg::Incoming(Incoming::Rpc(id, message)) => self.plugin_incoming(id, message),

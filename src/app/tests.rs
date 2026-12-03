@@ -2414,6 +2414,32 @@ mod look_tests {
                     draft.show_minimap = !draft.show_minimap;
                 }
             }
+            "plugin_diff" => {
+                use ardoise_plugin::ui::{column, diff, text};
+                let key = panel("database");
+                let patch = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,4 +1,5 @@\n one\n-two\n+2\n+two and a half\n three\n four\n";
+                app.plugins.set_view(
+                    key.clone(),
+                    column([text("Local history"), diff("d", patch).on_rollback("back")]),
+                );
+                app.plugins.sidebar = Some(key);
+            }
+            "history_panel" => {
+                let manifest = ardoise_plugin::manifest::Manifest::parse(
+                    r#"{"id": "ardoise.history", "name": "Local History", "version": "1.0.0", "api": 1,
+                        "command": ["bin/none"],
+                        "contributes": {"panels": [{"id": "history", "title": "Local History", "icon": "H", "location": "bottom"}]}}"#,
+                )
+                .unwrap();
+                app.plugins.installed.push(crate::plugins::Installed {
+                    manifest,
+                    dir: PathBuf::from("/nowhere"),
+                    origin: Default::default(),
+                });
+                let key = ("ardoise.history".to_string(), "history".to_string());
+                app.plugins.set_view(key.clone(), node("history.json"));
+                app.plugins.bottom = Some(key);
+            }
             "prefs_page" => {
                 use crate::preferences::PrefsPage as P;
                 app.open_preferences();

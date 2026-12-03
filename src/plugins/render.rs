@@ -641,6 +641,18 @@ fn draw<'a>(
             .style(se_theme::rule(dark))
             .into(),
         Node::Space { height } => Space::new().height(height.clamp(0.0, 400.0)).into(),
+        Node::Diff { id, .. } => match &plugins.diff {
+            Some(d) if d.key == *key && d.id == *id => container(crate::diff_view::view::view(
+                &d.viewer,
+                &crate::diff_view::view::Nav::plugin(),
+                dark,
+                String::new(),
+            ))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into(),
+            _ => Space::new().into(),
+        },
         Node::Scroll {
             child,
             bottom,

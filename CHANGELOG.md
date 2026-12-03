@@ -1,8 +1,9 @@
 # Changelog
 
-## [Unreleased]
+## [2.19.0] - 2026-12-03
 
 ### Added
+- Plugins can show a diff in a panel, drawn like the editor's own, with an arrow to put each block back (plugin SDK 0.20). Local History uses it: the diff since the revision picked shows beside the list, and “Compare with now” is gone.
 - Spelling: right-click on a misspelled word offers “Spelling: suggestions…” (the shortcut still works).
 
 ### Changed
