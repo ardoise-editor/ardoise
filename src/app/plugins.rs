@@ -1161,7 +1161,16 @@ impl ArdoiseApp {
                 Task::none()
             }
             DiffNav::StageBlock(block) => {
-                tell(d, &d.node.stage, Value::String(block.to_string()));
+                // The patch of the block, as the index takes it.
+                let value = match viewer.index_patch(Some(block)) {
+                    Some((patch, reverse)) => serde_json::json!({
+                        "block": block,
+                        "patch": patch,
+                        "reverse": reverse,
+                    }),
+                    None => serde_json::json!({ "block": block }),
+                };
+                tell(d, &d.node.stage, value);
                 Task::none()
             }
             DiffNav::PrevFile | DiffNav::NextFile => {
