@@ -486,6 +486,7 @@ fn draw<'a>(
             selected,
             placeholder,
             monospace_fonts,
+            width,
         } => {
             let (k, id) = (key.clone(), id.clone());
             let fonts: &[String] = if *monospace_fonts {
@@ -502,6 +503,7 @@ fn draw<'a>(
             .text_size(13)
             .style(se_theme::Select { dark }.style())
             .menu_style(se_theme::Select { dark }.menu_style())
+            .width(width.map_or(Length::Shrink, Length::Fixed))
             .into()
         }
         Node::List {
