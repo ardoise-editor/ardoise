@@ -10,6 +10,7 @@
 - “Settings of the plugin”, in the menu of a plugin's panel (Git, GitHub, GitLab), opens the Preferences on the page of the plugin: nothing happened.
 - Diffs: in a narrow panel, the buttons of the toolbar (side by side, one column, blanks, context, open) can still be clicked; the path of the file gives way.
 - Diffs in the panels of plugins: the one of a panel no longer goes away when another plugin shows its own, and the choice of side by side or one column is kept from one diff to the next.
+- Security: `serde_json` 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650).
 
 ## [2.20.0] - 2026-12-03
 

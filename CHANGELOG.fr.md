@@ -10,6 +10,7 @@
 - « Réglages du plugin », dans le menu du panneau d’un plugin (Git, GitHub, GitLab), ouvre les Préférences sur la page du plugin : rien ne se passait.
 - Diffs : dans un panneau étroit, les boutons de la barre (côte à côte, une colonne, espaces, contexte, ouvrir) restent cliquables ; c’est le chemin du fichier qui laisse la place.
 - Diffs dans les panneaux des plugins : celui d’un panneau ne disparaît plus quand un autre plugin affiche le sien, et le choix côte à côte ou une colonne est gardé d’un diff à l’autre.
+- Sécurité : `serde_json` 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650).
 
 ## [2.20.0] - 2026-12-03
 
