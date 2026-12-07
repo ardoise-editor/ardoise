@@ -139,7 +139,7 @@ dependencies = [
 
 [[package]]
 name = "ardoise"
-version = "2.20.0"
+version = "2.21.0"
 dependencies = [
  "ardoise-plugin",
  "dirs",
@@ -178,8 +178,8 @@ dependencies = [
 
 [[package]]
 name = "ardoise-plugin"
-version = "0.21.0"
-source = "git+https://github.com/ardoise-editor/plugin-sdk?tag=v0.21.0#eeec0c2625b3a686775a962db3f8a49c3d1d86a5"
+version = "0.22.0"
+source = "git+https://github.com/ardoise-editor/plugin-sdk?tag=v0.22.0#c0e9cc81d18b4c692319cfa4e140dcf82946a2bd"
 dependencies = [
  "serde",
  "serde_json",

@@ -181,6 +181,7 @@
   "lint.language_server": "Language server",
   "git.stage_block": "Stage this block",
   "git.unstage_block": "Unstage this block",
+  "git.comment_line": "Comment on this line",
   "git.rollback_block": "Put this block back",
   "git.stage_lines": "Stage the selected lines",
   "git.unstage_lines": "Unstage the selected lines",

@@ -232,9 +232,12 @@ impl ArdoiseApp {
         {
             files.extend(tab_file_now(tab));
         }
-        if let Some(d) = &self.plugins.diff {
-            files.extend(d.node.file.clone());
-        }
+        files.extend(
+            self.plugins
+                .diffs
+                .values()
+                .filter_map(|d| d.node.file.clone()),
+        );
         files
     }
 
@@ -333,7 +336,7 @@ impl ArdoiseApp {
                 tab.viewer.problems = problems;
             }
         }
-        if let Some(d) = self.plugins.diff.as_mut() {
+        for d in self.plugins.diffs.values_mut() {
             let problems = of(d.node.file.clone());
             if d.viewer.problems != problems {
                 d.viewer.problems = problems;

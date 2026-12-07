@@ -98,6 +98,13 @@ fn write_selection(text: String) -> Task<Message> {
     }
 }
 
+/// Whether an address is one of the web.
+fn is_web(url: &str) -> bool {
+    ["https://", "http://"]
+        .iter()
+        .any(|scheme| url.len() > scheme.len() && url.starts_with(scheme))
+}
+
 pub(super) fn open_url(url: &str) {
     let program = if cfg!(target_os = "macos") {
         "open"
@@ -270,6 +277,7 @@ impl ArdoiseApp {
         self.plugins.dialogs.remove(at);
         self.plugins.dialog_heads.remove(key);
         self.plugins.views.remove(key);
+        self.plugins.diffs.remove(key);
         self.plugins.revealed.retain(|(k, _)| k != key);
         host::notify(
             &key.0,
@@ -1114,17 +1122,21 @@ impl ArdoiseApp {
     /// What the arrows and the mouse do in the diff a plugin shows in its
     /// panel; what changes the file, the index or what is shown is asked of
     /// the plugin.
-    pub(super) fn plugin_diff_nav(&mut self, nav: DiffNav) -> Task<Message> {
-        let Some(d) = self.plugins.diff.as_mut() else {
+    pub(super) fn plugin_diff_nav(
+        &mut self,
+        key: &crate::plugins::PanelKey,
+        nav: DiffNav,
+    ) -> Task<Message> {
+        let Some(d) = self.plugins.diffs.get_mut(key) else {
             return Task::none();
         };
-        let tell = |d: &crate::plugins::PluginDiff, action: &Option<String>, value: Value| {
+        let tell = |action: &Option<String>, value: Value| {
             if let Some(action) = action.clone() {
                 host::notify(
-                    &d.key.0,
+                    &key.0,
                     methods::UI_EVENT,
                     UiEvent {
-                        panel: d.key.1.clone(),
+                        panel: key.1.clone(),
                         action,
                         value: Some(value),
                     },
@@ -1138,7 +1150,7 @@ impl ArdoiseApp {
         match nav {
             DiffNav::NextChange if viewer.change + 1 >= viewer.changes() => {
                 if at + 1 < count {
-                    tell(d, &d.node.navigate, Value::String("next".into()));
+                    tell(&d.node.navigate, Value::String("next".into()));
                     Task::none()
                 } else {
                     viewer.scroll_to_change()
@@ -1146,7 +1158,7 @@ impl ArdoiseApp {
             }
             DiffNav::PrevChange if viewer.change == 0 => {
                 if at > 0 {
-                    tell(d, &d.node.navigate, Value::String("prev".into()));
+                    tell(&d.node.navigate, Value::String("prev".into()));
                     Task::none()
                 } else {
                     viewer.scroll_to_change()
@@ -1174,10 +1186,16 @@ impl ArdoiseApp {
             DiffNav::ToggleSide => {
                 viewer.side_by_side = !viewer.side_by_side;
                 viewer.selection = None;
+                // For the next diffs of the panel too.
+                if viewer.side_by_side {
+                    self.plugins.diffs_unified.remove(key);
+                } else {
+                    self.plugins.diffs_unified.insert(key.clone());
+                }
                 viewer.scroll_to_change()
             }
             DiffNav::Apply(block) => {
-                tell(d, &d.node.rollback, Value::String(block.to_string()));
+                tell(&d.node.rollback, Value::String(block.to_string()));
                 Task::none()
             }
             DiffNav::StageBlock(block) => {
@@ -1190,12 +1208,18 @@ impl ArdoiseApp {
                     }),
                     None => serde_json::json!({ "block": block }),
                 };
-                tell(d, &d.node.stage, value);
+                tell(&d.node.stage, value);
+                Task::none()
+            }
+            DiffNav::Comment(old, new, right) => {
+                let side = if right { "new" } else { "old" };
+                let value = serde_json::json!({ "old": old, "new": new, "side": side });
+                tell(&d.node.comment, value);
                 Task::none()
             }
             // The plugin opens it: it knows where its files are.
             DiffNav::OpenFile => {
-                tell(d, &d.node.navigate, Value::String("open".into()));
+                tell(&d.node.navigate, Value::String("open".into()));
                 Task::none()
             }
             DiffNav::PrevFile | DiffNav::NextFile => {
@@ -1204,7 +1228,7 @@ impl ArdoiseApp {
                 } else {
                     "next"
                 };
-                tell(d, &d.node.navigate, Value::String(way.into()));
+                tell(&d.node.navigate, Value::String(way.into()));
                 Task::none()
             }
             DiffNav::ToggleBlanks | DiffNav::CycleContext => {
@@ -1217,7 +1241,7 @@ impl ArdoiseApp {
                     "ignore_blanks": viewer.ignore_blanks,
                     "context": viewer.context,
                 });
-                tell(d, &d.node.options, value);
+                tell(&d.node.options, value);
                 Task::none()
             }
             _ => Task::none(),
@@ -2045,6 +2069,7 @@ impl ArdoiseApp {
                                 follow = Task::batch([
                                     self.plugin_grids_follow(&key),
                                     self.screen_follows(&key),
+                                    self.plugins.diff_line_shown(&key),
                                 ]);
                             }
                         }
@@ -2131,6 +2156,20 @@ impl ArdoiseApp {
                             return iced::clipboard::write(p.text);
                         }
                     }
+                    methods::OPEN_URL => {
+                        // A web page only: not a file, nor a program by its
+                        // own scheme.
+                        let url =
+                            serde_json::from_value::<ardoise_plugin::protocol::OpenUrlParams>(
+                                params,
+                            )
+                            .ok()
+                            .map(|p| p.url)
+                            .filter(|url| is_web(url));
+                        if let Some(url) = url {
+                            open_url(&url);
+                        }
+                    }
                     methods::TAB_DIRTY => {
                         if let Ok(p) = serde_json::from_value::<TabDirtyParams>(params) {
                             if let Some(tab) = self
@@ -2154,6 +2193,7 @@ impl ArdoiseApp {
                                 self.plugins.dialogs.remove(at);
                                 self.plugins.dialog_heads.remove(&key);
                                 self.plugins.views.remove(&key);
+                                self.plugins.diffs.remove(&key);
                                 self.plugins.revealed.retain(|(k, _)| *k != key);
                                 return Task::none();
                             }
@@ -2170,6 +2210,10 @@ impl ArdoiseApp {
                     }
                     methods::SHOW_PANEL => {
                         if let Ok(p) = serde_json::from_value::<PanelParams>(params) {
+                            let settings = self.plugins.settings_panel(&id);
+                            if settings.is_some_and(|s| s.id == p.panel) {
+                                return self.open_plugin_settings(id);
+                            }
                             let key = (id, p.panel);
                             if !self.panel_in_sight(&PanelId::Plugin(key.clone())) {
                                 self.toggle_plugin_panel(key.clone());
@@ -2484,6 +2528,19 @@ impl ArdoiseApp {
             Some(id) => self.plugin_settings_show(&id),
             None => Task::none(),
         }
+    }
+
+    /// The preferences opened on the page of a plugin.
+    fn open_plugin_settings(&mut self, id: String) -> Task<Message> {
+        use crate::preferences::{PreferencesMessage, PrefsPage};
+        self.open_preferences();
+        // The linter has the Lint page instead of one of its own.
+        let page = if self.plugins.linter().is_some_and(|l| l.id() == id) {
+            PreferencesMessage::PageSelected(PrefsPage::Lint)
+        } else {
+            PreferencesMessage::PluginPageSelected(id)
+        };
+        self.handle(Message::Preferences(page))
     }
 
     /// The settings of a plugin opened (the one open before closes), for its
@@ -2858,6 +2915,20 @@ while True:
             }
             assert!(Instant::now() < deadline, "the plugin said nothing");
             std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn a_plugin_opens_web_pages_only() {
+        assert!(is_web("https://github.com/a/b/pull/5") && is_web("http://localhost:3000"));
+        for other in [
+            "",
+            "https://",
+            "file:///etc/passwd",
+            "--help",
+            "mailto:a@b.c",
+        ] {
+            assert!(!is_web(other), "{other}");
         }
     }
 
@@ -3544,6 +3615,27 @@ mod tab_tests {
         );
         assert!(app.blame.is_none());
         assert!(!app.plugin_annotation_clicked(1));
+    }
+
+    #[test]
+    fn the_view_chosen_for_the_diff_of_a_panel_is_its_own_and_stays() {
+        use ardoise_plugin::ui::{diff, text};
+        let mut app = app_with_plugin();
+        let patch = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-two\n+2\n";
+        let (one, two): (PanelKey, PanelKey) = (("a".into(), "p".into()), ("b".into(), "p".into()));
+        for key in [&one, &two] {
+            app.plugins.set_view(key.clone(), diff("d", patch));
+        }
+        let toggle = Message::PluginDiff(one.clone(), DiffNav::ToggleSide);
+        let side = |app: &ArdoiseApp, key| app.plugins.diffs[key].viewer.side_by_side;
+        let _ = app.update(toggle.clone());
+        assert!(!side(&app, &one) && side(&app, &two));
+        // Another diff, after a moment without one.
+        app.plugins.set_view(one.clone(), text("…"));
+        app.plugins.set_view(one.clone(), diff("d", patch));
+        assert!(!side(&app, &one));
+        let _ = app.update(toggle);
+        assert!(side(&app, &one) && app.plugins.diffs_unified.is_empty());
     }
 
     #[test]

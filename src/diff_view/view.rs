@@ -5,7 +5,7 @@ use iced::widget::{button, column, container, row, scrollable, text, Space};
 use iced::{Alignment, Color, Element, Length, Point};
 
 use super::syntax;
-use super::{DiffPointer, Selection, Viewer};
+use super::{DiffPointer, LineAt, Selection, Viewer};
 use crate::app::Message;
 use crate::diff::parse::{Row, SideRow, Tag};
 use crate::diff::FileDiff;
@@ -17,6 +17,8 @@ const FONT: f32 = 12.0;
 /// JetBrains Mono's advance at 12 px.
 const CHAR_W: f32 = FONT * 0.6;
 const NUMBER_W: f32 = 44.0;
+/// The "+" of a line that can be commented.
+const PLUS_W: f32 = 15.0;
 /// One button of the column in front of the rows (stage, roll back).
 const ARROW_W: f32 = 24.0;
 
@@ -58,7 +60,16 @@ pub struct Nav {
     pub reading_options: bool,
     /// What the diff is of, a pill on the line of arrows.
     pub badge: Option<(String, se_theme::Tone)>,
+    /// What is said of the lines, when they can be commented: a click on a
+    /// number asks the plugin for it.
+    pub notes: Option<Notes>,
 }
+
+/// What is said of the lines, and the one looked at.
+type Notes = (
+    std::sync::Arc<Vec<ardoise_plugin::ui::DiffNote>>,
+    Option<ardoise_plugin::ui::DiffLine>,
+);
 
 impl Nav {
     pub fn tab() -> Nav {
@@ -82,6 +93,7 @@ impl Nav {
             cycle_context: Message::DiffTab(DiffNav::CycleContext),
             reading_options: true,
             badge: None,
+            notes: None,
         }
     }
 
@@ -89,26 +101,27 @@ impl Nav {
     /// block back.
     pub fn plugin(rollback: bool, reading_options: bool) -> Nav {
         use crate::app::DiffNav;
-        let on = |nav: DiffNav| Message::PluginDiff(nav);
+        let on = of_plugin;
         Nav {
             prev_change: on(DiffNav::PrevChange),
             next_change: on(DiffNav::NextChange),
             prev_file: on(DiffNav::PrevFile),
             next_file: on(DiffNav::NextFile),
             toggle_side: on(DiffNav::ToggleSide),
-            rollback: rollback.then_some(|block| Message::PluginDiff(DiffNav::Apply(block))),
+            rollback: rollback.then_some(|block| of_plugin(DiffNav::Apply(block))),
             toggle_compare: None,
             open_file: Some(on(DiffNav::OpenFile)),
-            pick: |p| Message::PluginDiff(DiffNav::Pick(p)),
+            pick: |p| of_plugin(DiffNav::Pick(p)),
             copy: on(DiffNav::CopyPicked),
             select_all: on(DiffNav::PickAll),
-            scrolled: |top, height| Message::PluginDiff(DiffNav::Scrolled(top, height)),
-            stage_block: |block| Message::PluginDiff(DiffNav::StageBlock(block)),
+            scrolled: |top, height| of_plugin(DiffNav::Scrolled(top, height)),
+            stage_block: |block| of_plugin(DiffNav::StageBlock(block)),
             stage_selection: on(DiffNav::CopyPicked),
             toggle_blanks: on(DiffNav::ToggleBlanks),
             cycle_context: on(DiffNav::CycleContext),
             reading_options,
             badge: None,
+            notes: None,
         }
     }
 
@@ -135,8 +148,15 @@ impl Nav {
             cycle_context: on(DiffNav::CycleContext),
             reading_options: false,
             badge: None,
+            notes: None,
         }
     }
+}
+
+/// What is asked of the diff of a plugin; the panel it is in is told where
+/// the panel is drawn.
+fn of_plugin(nav: crate::app::DiffNav) -> Message {
+    Message::PluginDiff(Default::default(), nav)
 }
 
 /// Added, removed and current-change backgrounds.
@@ -393,6 +413,114 @@ fn number_with<'a>(
         iced::widget::tooltip::Position::Top,
     )
     .into()
+}
+
+/// A number that can be clicked to comment its line: marked, in the color of
+/// what is said of it, which it says when pointed at.
+fn number_to_comment<'a>(
+    line: &crate::diff::parse::Line,
+    right: bool,
+    color: Color,
+    mut said: Vec<String>,
+    (notes, at): &Notes,
+    dark: bool,
+) -> Element<'a, Message> {
+    let n = if right { line.new_no } else { line.old_no };
+    let Some(n) = n else {
+        return number(None, color);
+    };
+    let about: Vec<_> = notes
+        .iter()
+        .filter(|note| note.line == n && note.old != right)
+        .collect();
+    let ink = about.first().map_or(color, |note| {
+        se_theme::pill_ink(dark, crate::plugins::render::tone_of(note.tone))
+    });
+    let mark: Element<'a, Message> = match about.first() {
+        Some(_) => crate::popin::glyph("message-square", 10.0)
+            .map_or_else(|| Space::new().into(), |g| g.color(ink).into()),
+        None => Space::new().into(),
+    };
+    said.extend(about.iter().map(|note| note.text.clone()));
+    if said.is_empty() {
+        said.push(t!("git.comment_line").to_string());
+    }
+    let looked_at = at.is_some_and(|at| at.line == n && at.old != right);
+    let shown = row![
+        mark,
+        Space::new().width(Length::Fill),
+        text(n.to_string())
+            .size(FONT - 1.0)
+            .font(se_theme::MONO)
+            .color(ink),
+    ]
+    .align_y(Alignment::Center);
+    iced::widget::tooltip(
+        button(shown)
+            .padding([0, 6])
+            .width(Length::Fixed(NUMBER_W))
+            .height(Length::Fixed(ROW_HEIGHT))
+            .on_press(comment((line.old_no, line.new_no, right)))
+            .style(
+                (se_theme::GhostButton {
+                    dark,
+                    active: looked_at,
+                })
+                .style(),
+            ),
+        container(text(said.join("\n")).size(12))
+            .max_width(420.0)
+            .padding([4, 8])
+            .style(se_theme::tooltip(dark)),
+        iced::widget::tooltip::Position::Top,
+    )
+    .into()
+}
+
+fn comment((old, new, right): LineAt) -> Message {
+    of_plugin(crate::app::DiffNav::Comment(old, new, right))
+}
+
+/// A line that can be commented: pointed at, a "+" at the left of its number
+/// (unless the mark of what is said of it is there); a right click on it is
+/// heard, for the menu.
+fn to_comment<'a>(
+    cell: Element<'a, Message>,
+    line: &crate::diff::parse::Line,
+    right: bool,
+    x: f32,
+    notes: &Notes,
+    select: &Sel,
+    dark: bool,
+) -> Element<'a, Message> {
+    let at = (line.old_no, line.new_no, right);
+    let n = if right { line.new_no } else { line.old_no };
+    let marked = notes
+        .0
+        .iter()
+        .any(|note| Some(note.line) == n && note.old != right);
+    let plus: Element<'a, Message> = match crate::popin::glyph("plus", 11.0) {
+        Some(glyph) if !marked && !select.dragging => container(
+            button(container(glyph).center(Length::Fill))
+                .padding(0)
+                .width(PLUS_W)
+                .height(PLUS_W)
+                .on_press(comment(at))
+                .style((se_theme::Primary { dark }).style()),
+        )
+        .padding(iced::Padding {
+            top: (ROW_HEIGHT - PLUS_W) / 2.0,
+            left: x + 1.0,
+            ..iced::Padding::ZERO
+        })
+        .into(),
+        _ => Space::new().into(),
+    };
+    pointer_area(iced::widget::hover(cell, plus))
+        .watching()
+        .plain()
+        .on_right_press((select.make)(DiffPointer::Menu(Some(at))))
+        .into()
 }
 
 fn number<'a>(n: Option<u32>, color: Color) -> Element<'a, Message> {
@@ -690,6 +818,8 @@ struct Body<'a> {
     syntax: Option<std::sync::Arc<syntax::Spans>>,
     /// The problems of the file the right side is.
     problems: std::sync::Arc<Vec<super::Problem>>,
+    /// What is said of the lines, when they can be commented.
+    notes: Option<Notes>,
     layout: std::sync::Arc<DiffLayout>,
     /// Characters per line of a side (side by side).
     columns: usize,
@@ -741,6 +871,7 @@ fn body<'a>(args: Body<'a>) -> Element<'a, Message> {
         stage,
         syntax,
         problems,
+        notes,
         layout,
         columns,
         select,
@@ -930,8 +1061,14 @@ fn body<'a>(args: Body<'a>) -> Element<'a, Message> {
                                 _ => Default::default(),
                             };
                             let tone = marks.first().map_or(c.number, |m| m.2);
+                            let number = match (&notes, line) {
+                                (Some(notes), Some(l)) => {
+                                    number_to_comment(l, !old, tone, said, notes, dark)
+                                }
+                                _ => number_with(n, tone, said, dark),
+                            };
                             let cell = container(row![
-                                number_with(n, tone, said, dark),
+                                number,
                                 container(shown_text(
                                     "",
                                     &text_value,
@@ -955,7 +1092,13 @@ fn body<'a>(args: Body<'a>) -> Element<'a, Message> {
                                 background: background.map(iced::Background::Color),
                                 ..Default::default()
                             });
-                            select.catch(cell.into(), i, !old, at)
+                            let cell = match (&notes, line) {
+                                (Some(notes), Some(l)) => {
+                                    to_comment(cell.into(), l, !old, 0.0, notes, &select, dark)
+                                }
+                                _ => cell.into(),
+                            };
+                            select.catch(cell, i, !old, at)
                         };
                     // The buttons of a change sit between the sides: stage it, or
                     // carry it across.
@@ -1080,21 +1223,28 @@ fn body<'a>(args: Body<'a>) -> Element<'a, Message> {
                     .height(Length::Fixed(ROW_HEIGHT))
                     .align_y(iced::alignment::Vertical::Center)
                     .padding([0, 6]);
-                    let line_cell = select.catch(
-                        cell(
-                            background,
-                            row![
-                                number(line.old_no, c.number),
-                                number_with(line.new_no, tone, said, dark),
-                                code_cell,
-                            ]
-                            .into(),
-                            width,
+                    let (old_number, new_number) = match &notes {
+                        Some(notes) => (
+                            number_to_comment(line, false, c.number, Vec::new(), notes, dark),
+                            number_to_comment(line, true, tone, said, notes, dark),
                         ),
-                        i,
-                        true,
-                        at,
+                        None => (
+                            number(line.old_no, c.number),
+                            number_with(line.new_no, tone, said, dark),
+                        ),
+                    };
+                    let mut line_cell = cell(
+                        background,
+                        row![old_number, new_number, code_cell].into(),
+                        width,
                     );
+                    if let Some(notes) = &notes {
+                        // A line taken out is one of the old file.
+                        let right = line.tag != Tag::Removed;
+                        let x = if right { NUMBER_W } else { 0.0 };
+                        line_cell = to_comment(line_cell, line, right, x, notes, &select, dark);
+                    }
+                    let line_cell = select.catch(line_cell, i, true, at);
                     rows.push(with_arrow(
                         line_cell,
                         starts(blocks, i).filter(|b| !on_header(*b)),
@@ -1136,9 +1286,13 @@ fn body<'a>(args: Body<'a>) -> Element<'a, Message> {
         .style(se_theme::Scrollbar { dark }.style())
         .width(Length::Fill)
         .height(Length::Fill);
-    // Letting go outside a cell still ends the drag.
+    // Letting go outside a cell still ends the drag; a right click beside the
+    // lines is on none (a line says so after this).
+    let list = pointer_area(list).on_release((select.make)(DiffPointer::Release));
     pointer_area(list)
-        .on_release((select.make)(DiffPointer::Release))
+        .watching()
+        .plain()
+        .on_right_press((select.make)(DiffPointer::Menu(None)))
         .into()
 }
 
@@ -1307,7 +1461,26 @@ pub fn view<'a>(viewer: &'a Viewer, nav: &Nav, dark: bool, empty: String) -> Ele
         .into(),
         None => Space::new().into(),
     };
-    let toolbar = row![
+    // In a narrow panel what is only read gives way (the path, then how much
+    // changed), not the buttons.
+    let said = row![
+        text(if changes == 1 {
+            t!("git.difference_one").to_string()
+        } else {
+            t!("git.differences", n = changes).to_string()
+        })
+        .size(12)
+        .color(p.muted)
+        .wrapping(iced::widget::text::Wrapping::None),
+        Space::new().width(4),
+        divider(),
+        Space::new().width(4),
+        container(path).clip(true),
+        badge,
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center);
+    let left = row![
         arrow(
             "chevron-left",
             &nav.prev_file,
@@ -1327,30 +1500,24 @@ pub fn view<'a>(viewer: &'a Viewer, nav: &Nav, dark: bool, empty: String) -> Ele
         arrow("arrow-up", &nav.prev_change, has_file),
         arrow("arrow-down", &nav.next_change, has_file),
         Space::new().width(4),
-        text(if changes == 1 {
-            t!("git.difference_one").to_string()
-        } else {
-            t!("git.differences", n = changes).to_string()
-        })
-        .size(12)
-        .color(p.muted)
-        .wrapping(iced::widget::text::Wrapping::None),
-        Space::new().width(4),
-        divider(),
-        Space::new().width(4),
-        container(path).clip(true),
-        badge,
-        Space::new().width(Length::Fill),
-        compare_button,
+        container(said).width(Length::Fill).clip(true),
         text(format!("+{added}"))
             .size(12)
             .font(se_theme::MONO)
-            .color(iced::Color::from_rgb8(0x3f, 0xb9, 0x50)),
+            .color(iced::Color::from_rgb8(0x3f, 0xb9, 0x50))
+            .wrapping(iced::widget::text::Wrapping::None),
         text(format!("−{removed}"))
             .size(12)
             .font(se_theme::MONO)
-            .color(se_theme::error_color(dark)),
-        Space::new().width(8),
+            .color(se_theme::error_color(dark))
+            .wrapping(iced::widget::text::Wrapping::None),
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center);
+    let toolbar = row![
+        container(left).width(Length::Fill).clip(true),
+        compare_button,
+        Space::new().width(4),
         // Side by side or one column: two buttons in one frame.
         container(
             row![
@@ -1444,6 +1611,7 @@ pub fn view<'a>(viewer: &'a Viewer, nav: &Nav, dark: bool, empty: String) -> Ele
                 stage,
                 syntax,
                 problems: viewer.problems.clone(),
+                notes: nav.notes.clone(),
                 columns: 0,
                 select,
                 top: viewer.view_top.get(),
@@ -1492,6 +1660,8 @@ pub fn view<'a>(viewer: &'a Viewer, nav: &Nav, dark: bool, empty: String) -> Ele
             }
         };
         let (sh_copy, sh_all) = (key("C"), key("A"));
+        // The line under the pointer, where lines can be commented.
+        let commented = nav.notes.is_some().then_some(viewer.menu_line);
         crate::pointer_area::context_menu(content, move || {
             use crate::app::context_menus::{grouped, item_if, keyed, plain};
             let stage = match &stage_lines {
@@ -1506,7 +1676,12 @@ pub fn view<'a>(viewer: &'a Viewer, nav: &Nav, dark: bool, empty: String) -> Ele
                 ),
                 None => item_if(false, t!("git.stage_lines"), select_all.clone()),
             };
+            let on_line = commented.map(|at| {
+                let message = at.map_or(select_all.clone(), comment);
+                item_if(at.is_some(), t!("git.comment_line"), message)
+            });
             let entries = grouped(vec![
+                on_line.into_iter().collect(),
                 vec![stage],
                 vec![
                     // A diff is neither cut from nor pasted into.
@@ -1641,6 +1816,193 @@ mod tests {
 
     const SMALL: &str =
         "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n \tfoo bar\n-old line\n+new line\n";
+
+    #[test]
+    fn the_buttons_of_the_toolbar_can_be_clicked_in_a_narrow_panel() {
+        use crate::app::DiffNav;
+        for width in [380.0, 500.0, 700.0, 1400.0] {
+            let mut viewer = viewer_on(SMALL, true);
+            let entry = super::super::Entry {
+                source: crate::diff::Source::Plain,
+                change: crate::diff::Change {
+                    path: "a/rather/long/path/to/the/file/that/is/on/show.rs".into(),
+                    from: None,
+                },
+                staged: false,
+            };
+            viewer.entries = vec![entry; 3];
+            viewer.index = Some(1);
+            let nav = Nav::plugin(false, true);
+            let mut ui = iced_test::Simulator::with_size(
+                iced::Settings::default(),
+                (width, 300.0),
+                view(&viewer, &nav, true, String::new()),
+            );
+            // All along the toolbar: how many places press each button.
+            for x in (0..width as i32).step_by(4) {
+                ui.point_at(Point::new(x as f32, 19.0));
+                let _ = ui.simulate(iced_test::simulator::click());
+            }
+            let heard: Vec<DiffNav> = ui
+                .into_messages()
+                .filter_map(|m| match m {
+                    Message::PluginDiff(_, nav) => Some(nav),
+                    _ => None,
+                })
+                .collect();
+            for button in [
+                DiffNav::PrevFile,
+                DiffNav::NextFile,
+                DiffNav::PrevChange,
+                DiffNav::NextChange,
+                DiffNav::ToggleSide,
+                DiffNav::ToggleBlanks,
+                DiffNav::CycleContext,
+                DiffNav::OpenFile,
+            ] {
+                let places = heard.iter().filter(|n| **n == button).count();
+                assert!(places >= 5, "{button:?}: {places} places at {width} px");
+            }
+        }
+    }
+
+    #[test]
+    fn a_click_on_the_number_of_a_line_comments_it() {
+        use crate::app::DiffNav;
+        use ardoise_plugin::ui::{DiffNote, Tone as NoteTone};
+        let text =
+            "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -41,3 +51,3 @@\n one\n-two\n+2\n three\n";
+        let clicked = |side_by_side: bool, notes: Option<Notes>, n: &str| -> Vec<DiffNav> {
+            let mut viewer = viewer_on(text, side_by_side);
+            viewer.entries = vec![super::super::Entry {
+                source: crate::diff::Source::Plain,
+                change: crate::diff::Change {
+                    path: "f".into(),
+                    from: None,
+                },
+                staged: false,
+            }];
+            viewer.index = Some(0);
+            let nav = Nav {
+                notes,
+                ..Nav::plugin(false, false)
+            };
+            let mut ui = iced_test::Simulator::with_size(
+                iced::Settings::default(),
+                (900.0, 400.0),
+                view(&viewer, &nav, true, String::new()),
+            );
+            ui.click(n).unwrap();
+            ui.into_messages()
+                .filter_map(|m| match m {
+                    Message::PluginDiff(_, nav @ DiffNav::Comment(..)) => Some(nav),
+                    _ => None,
+                })
+                .collect()
+        };
+        let note = DiffNote {
+            line: 52,
+            old: false,
+            text: "ada: why 2?".into(),
+            tone: NoteTone::Info,
+        };
+        let notes: Notes = (std::sync::Arc::new(vec![note]), None);
+        for side_by_side in [true, false] {
+            let on = |n: &str| clicked(side_by_side, Some(notes.clone()), n);
+            // A line of both files, one taken out, one put in.
+            assert_eq!(on("41"), [DiffNav::Comment(Some(41), Some(51), false)]);
+            assert_eq!(on("42"), [DiffNav::Comment(Some(42), None, false)]);
+            assert_eq!(on("52"), [DiffNav::Comment(None, Some(52), true)]);
+            // A diff that takes no comments.
+            assert!(clicked(side_by_side, None, "52").is_empty());
+        }
+    }
+
+    #[test]
+    fn a_line_pointed_at_is_commented_from_its_plus_or_its_menu() {
+        use crate::app::DiffNav;
+        use ardoise_plugin::ui::DiffNote;
+        use iced::mouse::{Button, Event};
+        let text =
+            "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -41,3 +51,3 @@\n one\n-two\n+2\n three\n";
+        let plus = crate::popin::lucide("plus").unwrap().to_string();
+        let nav = |notes: Vec<DiffNote>| Nav {
+            notes: Some((std::sync::Arc::new(notes), None)),
+            ..Nav::plugin(false, false)
+        };
+        fn open<'a>(viewer: &'a Viewer, nav: &Nav) -> iced_test::Simulator<'a, Message> {
+            iced_test::Simulator::with_size(
+                iced::Settings::default(),
+                (900.0, 400.0),
+                view(viewer, nav, true, String::new()),
+            )
+        }
+        let heard = |ui: iced_test::Simulator<'_, Message>| -> Vec<DiffNav> {
+            ui.into_messages()
+                .filter_map(|m| match m {
+                    Message::PluginDiff(_, nav) => Some(nav),
+                    _ => None,
+                })
+                .collect()
+        };
+        for side_by_side in [true, false] {
+            let mut viewer = viewer_on(text, side_by_side);
+            viewer.entries = vec![super::super::Entry {
+                source: crate::diff::Source::Plain,
+                change: crate::diff::Change {
+                    path: "f".into(),
+                    from: None,
+                },
+                staged: false,
+            }];
+            viewer.index = Some(0);
+
+            // The "+" of the first line, pressed once; none without comments.
+            let mut ui = open(&viewer, &nav(Vec::new()));
+            ui.click(plus.as_str()).unwrap();
+            // Side by side the first is the one of the old file.
+            let first = DiffNav::Comment(Some(41), Some(51), !side_by_side);
+            let pressed = heard(ui);
+            let comments = pressed.iter().filter(|n| matches!(n, DiffNav::Comment(..)));
+            assert_eq!(comments.collect::<Vec<_>>(), [&first]);
+            let mut ui = open(&viewer, &Nav::plugin(false, false));
+            assert!(ui.find(plus.as_str()).is_err());
+            drop(ui);
+
+            // The right button on the line put in, then the entry of the menu.
+            let mut ui = open(&viewer, &nav(Vec::new()));
+            let at = ui.find("52").unwrap().visible_bounds().unwrap().center();
+            ui.point_at(at + iced::Vector::new(60.0, 0.0));
+            let _ = ui.simulate([iced::Event::Mouse(Event::ButtonPressed(Button::Right))]);
+            for nav in heard(ui) {
+                if let DiffNav::Pick(pick) = nav {
+                    viewer.pick(pick);
+                }
+            }
+            assert_eq!(viewer.menu_line, Some((None, Some(52), true)));
+            // On the header of the changes: no line.
+            let mut ui = open(&viewer, &nav(Vec::new()));
+            let above = if side_by_side { 2.0 } else { 3.0 };
+            ui.point_at(Point::new(300.0, at.y - ROW_HEIGHT * above));
+            let _ = ui.simulate([iced::Event::Mouse(Event::ButtonPressed(Button::Right))]);
+            let mut last = viewer.menu_line;
+            for nav in heard(ui) {
+                if let DiffNav::Pick(DiffPointer::Menu(line)) = nav {
+                    last = line;
+                }
+            }
+            assert_eq!(last, None);
+
+            // The menu, open on the line.
+            let mut ui = open(&viewer, &nav(Vec::new()));
+            ui.point_at(at + iced::Vector::new(60.0, 0.0));
+            let _ = ui.simulate([iced::Event::Mouse(Event::ButtonPressed(Button::Right))]);
+            // Its first entry.
+            ui.point_at(at + iced::Vector::new(100.0, 18.0));
+            let _ = ui.simulate(iced_test::simulator::click());
+            assert!(heard(ui).contains(&DiffNav::Comment(None, Some(52), true)));
+        }
+    }
 
     #[test]
     fn dragging_picks_characters_and_copies_them() {

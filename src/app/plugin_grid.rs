@@ -1004,6 +1004,30 @@ mod tests {
             app.plugins.settings_open,
             Some(("acme.alpha".to_string(), "settings".to_string()))
         );
+        // Asked for by the plugin (the menu of its panel), they open the
+        // preferences on that page; asked for again, they stay.
+        let ask = |app: &mut ArdoiseApp, id: &str| {
+            let _ = app.update(Message::Plugin(PluginMsg::Incoming(Incoming::Rpc(
+                id.into(),
+                Rpc::notification(
+                    methods::SHOW_PANEL,
+                    serde_json::json!({"panel": "settings"}),
+                ),
+            ))));
+        };
+        assert!(!app.show_preferences);
+        for _ in 0..2 {
+            ask(&mut app, "acme.zebra");
+            assert!(app.show_preferences);
+            assert_eq!(app.preferences.page, PrefsPage::PluginSettings);
+            assert_eq!(app.preferences.plugin_page.as_deref(), Some("acme.zebra"));
+            assert_eq!(
+                app.plugins.settings_open,
+                Some(("acme.zebra".to_string(), "settings".to_string()))
+            );
+        }
+        ask(&mut app, "acme.lint");
+        assert_eq!(app.preferences.page, PrefsPage::Lint);
         // Removed, it has no page any more.
         app.plugins.installed.retain(|p| p.id() != "acme.alpha");
         let ids: Vec<String> = app

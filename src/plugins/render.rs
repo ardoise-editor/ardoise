@@ -733,9 +733,10 @@ fn draw<'a>(
             .style(se_theme::rule(dark))
             .into(),
         Node::Space { height } => Space::new().height(height.clamp(0.0, 400.0)).into(),
-        Node::Diff { id, .. } => match &plugins.diff {
-            Some(d) if d.key == *key && d.node.id == *id => {
-                container(crate::diff_view::view::view(
+        Node::Diff { id, .. } => match plugins.diffs.get(key) {
+            Some(d) if d.node.id == *id => {
+                let key = key.clone();
+                let shown = crate::diff_view::view::view(
                     &d.viewer,
                     &crate::diff_view::view::Nav {
                         badge: d
@@ -743,6 +744,11 @@ fn draw<'a>(
                             .badge
                             .as_ref()
                             .map(|b| (b.text.clone(), tone_of(b.tone))),
+                        notes: d
+                            .node
+                            .comment
+                            .as_ref()
+                            .map(|_| (d.node.notes.clone(), d.node.line)),
                         ..crate::diff_view::view::Nav::plugin(
                             d.node.rollback.is_some(),
                             d.node.options.is_some(),
@@ -750,10 +756,16 @@ fn draw<'a>(
                     },
                     dark,
                     String::new(),
-                ))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .into()
+                );
+                // What is asked of it is asked of the diff of this panel.
+                let shown = shown.map(move |message| match message {
+                    Message::PluginDiff(_, nav) => Message::PluginDiff(key.clone(), nav),
+                    message => message,
+                });
+                container(shown)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into()
             }
             _ => Space::new().into(),
         },
@@ -980,7 +992,7 @@ fn pill<'a>(dark: bool, label: &str, tone: Tone) -> Element<'a, Message> {
     .into()
 }
 
-pub(super) fn tone_of(tone: Tone) -> se_theme::Tone {
+pub(crate) fn tone_of(tone: Tone) -> se_theme::Tone {
     match tone {
         Tone::Quiet => se_theme::Tone::Quiet,
         Tone::Good => se_theme::Tone::Good,
