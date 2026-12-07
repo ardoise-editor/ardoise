@@ -1,5 +1,17 @@
 # Journal des modifications
 
+## [2.21.0] - 2026-12-07
+
+### Ajouté
+- Diffs dans le panneau d’un plugin : le « + » d’une ligne survolée, un clic sur son numéro ou « Commenter cette ligne » au clic droit la commentent, et ce qui est dit d’une ligne apparaît comme un repère sur son numéro, à lire au survol (plugins GitHub et GitLab).
+- Les plugins (SDK 0.22) peuvent ouvrir une page web dans le navigateur, et recevoir des commentaires sur les lignes d’un diff.
+
+### Corrigé
+- « Réglages du plugin », dans le menu du panneau d’un plugin (Git, GitHub, GitLab), ouvre les Préférences sur la page du plugin : rien ne se passait.
+- Diffs : dans un panneau étroit, les boutons de la barre (côte à côte, une colonne, espaces, contexte, ouvrir) restent cliquables ; c’est le chemin du fichier qui laisse la place.
+- Diffs dans les panneaux des plugins : celui d’un panneau ne disparaît plus quand un autre plugin affiche le sien, et le choix côte à côte ou une colonne est gardé d’un diff à l’autre.
+- Sécurité : `serde_json` 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650).
+
 ## [2.20.0] - 2026-12-03
 
 ### Ajouté

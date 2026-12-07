@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.21.0] - 2026-12-07
+
+### Added
+- Diffs in the panel of a plugin: the “+” of a line pointed at, a click on its number or “Comment on this line” in its right-click menu comment it, and what is said of a line shows as a mark on its number, read when pointed at (GitHub and GitLab plugins).
+- Plugins (SDK 0.22) can open a web page in the browser, and take comments on the lines of a diff.
+
+### Fixed
+- “Settings of the plugin”, in the menu of a plugin's panel (Git, GitHub, GitLab), opens the Preferences on the page of the plugin: nothing happened.
+- Diffs: in a narrow panel, the buttons of the toolbar (side by side, one column, blanks, context, open) can still be clicked; the path of the file gives way.
+- Diffs in the panels of plugins: the one of a panel no longer goes away when another plugin shows its own, and the choice of side by side or one column is kept from one diff to the next.
+- Security: `serde_json` 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650).
+
 ## [2.20.0] - 2026-12-03
 
 ### Added

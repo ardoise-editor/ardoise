@@ -69,6 +69,8 @@ pub struct Viewer {
     /// How the diff is read: changes of blanks left out, lines of context.
     pub ignore_blanks: bool,
     pub context: u32,
+    /// The line the menu of the right click is for.
+    pub menu_line: Option<LineAt>,
     /// The mouse button is held down over the diff.
     dragging: bool,
     /// The last press, to tell a double click.
@@ -114,6 +116,10 @@ impl Selection {
     }
 }
 
+/// A line of a diff: its numbers in the two files, and whether it is the one
+/// of the new file.
+pub type LineAt = (Option<u32>, Option<u32>, bool);
+
 /// What the mouse does on the text of a diff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiffPointer {
@@ -122,6 +128,8 @@ pub enum DiffPointer {
     /// Dragged to a character of a row.
     Drag(usize, usize),
     Release,
+    /// The right button: on a line, or beside them.
+    Menu(Option<LineAt>),
 }
 
 /// The word around a character of a text (or the run of blanks, or the one
@@ -190,6 +198,7 @@ impl Default for Viewer {
             selection: None,
             ignore_blanks: false,
             context: 3,
+            menu_line: None,
             dragging: false,
             last_press: None,
             provided: None,
@@ -299,6 +308,7 @@ impl Viewer {
                 }
             }
             DiffPointer::Release => self.dragging = false,
+            DiffPointer::Menu(line) => self.menu_line = line,
         }
     }
 
@@ -468,6 +478,28 @@ impl Viewer {
             None => 0.0,
         };
         // The rows there are built right away, not when the scrollable says.
+        self.view_top.set(y);
+        iced::widget::operation::scroll_to(
+            self.scroll.clone(),
+            iced::widget::scrollable::AbsoluteOffset { x: 0.0, y },
+        )
+    }
+
+    /// Brings a line into view, unless it is: its number in the new file or
+    /// (`old`) in the old one.
+    pub fn scroll_to_line(&self, line: u32, old: bool) -> Task<Message> {
+        let lines = self.row_lines(!old);
+        let number = |l: &crate::diff::parse::Line| if old { l.old_no } else { l.new_no };
+        let here = |l: &Option<_>| l.is_some_and(|l| number(l) == Some(line));
+        let Some(row) = lines.iter().position(here) else {
+            return Task::none();
+        };
+        let (top, height) = (self.view_top.get(), self.view_height.get());
+        let at = self.row_top(row);
+        if at >= top && at + view::ROW_HEIGHT <= top + height {
+            return Task::none();
+        }
+        let y = self.row_top(row.saturating_sub(3)).max(0.0);
         self.view_top.set(y);
         iced::widget::operation::scroll_to(
             self.scroll.clone(),

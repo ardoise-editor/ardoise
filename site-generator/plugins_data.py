@@ -42,46 +42,48 @@ PLUGINS = [
  ),
  dict(
   slug="github", repo="plugin-github", icon="github", name=("GitHub", "GitHub"),
-  tag=("Pull requests, Actions et étiquettes, dans un onglet du panneau Git.", "Pull requests, Actions and tags, in a tab of the Git panel."),
-  intro=("GitHub (github.com ou GitHub Enterprise) dans l'éditeur, en onglet du panneau Git. Le plugin fonctionne avec ou sans le <a href=\"plugin-git.html\">plugin Git</a>. Le dépôt est celui du remote <code>origin</code>.",
-         "GitHub (github.com or GitHub Enterprise) in the editor, as a tab of the Git panel. The plugin works with or without the <a href=\"plugin-git.html\">Git plugin</a>. The repository is the one of the <code>origin</code> remote."),
+  tag=("Pull requests, Actions, étiquettes et versions, dans un onglet du panneau Git.", "Pull requests, Actions, tags and releases, in a tab of the Git panel."),
+  intro=("GitHub (github.com ou GitHub Enterprise) dans l'éditeur, en onglet du panneau Git. Le plugin fonctionne avec ou sans le <a href=\"plugin-git.html\">plugin Git</a>. Le dépôt est celui du fichier ouvert ; le menu de son nom passe à un autre projet ouvert, ou au dépôt dont il est un fork.",
+         "GitHub (github.com or GitHub Enterprise) in the editor, as a tab of the Git panel. The plugin works with or without the <a href=\"plugin-git.html\">Git plugin</a>. The repository is the one of the file in front; the menu of its name switches to another open project, or to the repository it is a fork of."),
   groups=[
    (("Pull requests", "Pull requests"), [
-     ("Les pull requests ouvertes, fusionnées ou fermées ; en créer une, en brouillon ou non, depuis la branche courante.", "The open, merged or closed pull requests; make one, draft or not, from the branch checked out."),
-     ("En lire une : description, fichiers et leurs diffs dans un onglet, commentaires et relectures (commenter, répondre sur des lignes), vérifications.", "Read one: its description, its files and their diffs in a tab, its comments and reviews (comment, answer on lines), its checks."),
-     ("Approuver ou demander des changements, fusionner (merge ou squash, en supprimant la branche si vous le cochez), fermer, rouvrir. GitHub ne permet pas de supprimer une pull request.", "Approve or request changes, merge (merge or squash, deleting the branch when you tick it), close, reopen. GitHub does not delete pull requests."),
+     ("Les pull requests ouvertes, fusionnées ou fermées, toutes, les miennes ou à relire, avec une recherche ; en créer une, en brouillon ou non, depuis la branche courante, avec ses relecteurs et ses labels.", "The open, merged or closed pull requests, everyone's, mine or those to review, with a search; make one, draft or not, from the branch checked out, with its reviewers and labels."),
+     ("En lire une : description, fichiers et leurs diffs, commentaires et relectures (commenter une ligne, répondre, résoudre), vérifications de GitHub Actions et des autres.", "Read one: its description, its files and their diffs, its comments and reviews (comment a line, answer, resolve), its checks, those of GitHub Actions and the others."),
+     ("Le diff est dans le panneau : côte à côte ou en une colonne, plus de contexte jusqu'au fichier entier, espaces ignorés. Le « + » d'une ligne survolée, un clic sur son numéro ou le clic droit la commentent.", "The diff is in the panel: side by side or in one column, more context up to the whole file, blanks ignored. The “+” of a line pointed at, a click on its number or the right click comment it."),
+     ("La modifier, la passer de brouillon à prête, approuver ou demander des changements, mettre à jour sa branche ou la récupérer en local, fusionner (merge, squash ou rebase, selon ce que le dépôt permet), fermer, rouvrir. GitHub ne permet pas de supprimer une pull request.", "Edit it, mark it as draft or ready, approve or request changes, update its branch or check it out, merge (merge, squash or rebase, as the repository allows), close, reopen. GitHub does not delete pull requests."),
      ("La fusion porte sur le commit que vous avez vu : si la branche a bougé depuis, GitHub la refuse.", "Merging asks for the commit you saw: if the branch moved since, GitHub refuses.")]),
-   (("Actions et étiquettes", "Actions and tags"), [
-     ("Les dernières exécutions, leurs jobs et journaux ; lancer un workflow à la main ; relancer les jobs en échec ou un seul job, annuler ou supprimer une exécution.", "The latest runs, their jobs and logs; start a workflow by hand; rerun failed jobs or a single job, cancel or delete a run."),
-     ("Étiquettes : les lister, en créer (annotées, avec un message), les supprimer.", "Tags: list, create (annotated with a message), delete.")]),
+   (("Actions, étiquettes et versions", "Actions, tags and releases"), [
+     ("Les dernières exécutions, leurs jobs et journaux ; lancer un workflow à la main, avec les valeurs qu'il demande ; relancer les jobs en échec ou un seul job, annuler ou supprimer une exécution.", "The latest runs, their jobs and logs; start a workflow by hand, with the values it asks for; rerun failed jobs or a single job, cancel or delete a run."),
+     ("Étiquettes : les lister, en créer (annotées, avec un message), les supprimer ; publier une version, la modifier ou la supprimer.", "Tags: list, create (annotated with a message), delete; publish a release, edit or delete it.")]),
    (("Connexion", "Signing in"), [
      ("Pour chaque serveur, le panneau demande un jeton d'accès personnel (un jeton « classic » avec les droits <code>repo</code> et <code>workflow</code>).", "For each server the panel asks for a personal access token (a classic token with the <code>repo</code> and <code>workflow</code> scopes)."),
      ("Il est gardé dans le trousseau du système (ou, à défaut, dans un fichier lisible par vous seul) et n'est <b>envoyé qu'au serveur pour lequel vous l'avez saisi</b>, en HTTPS.", "It is kept in the system keychain (or a file only you can read when there is none) and <b>sent only to the server you typed it for</b>, over HTTPS.")]),
   ],
-  needs=[("<code>git</code> sur la machine et Ardoise 2.8 ou plus récent.", "<code>git</code> on the machine and Ardoise 2.8 or later.")],
+  needs=[("<code>git</code> sur la machine et Ardoise 2.21 ou plus récent.", "<code>git</code> on the machine and Ardoise 2.21 or later.")],
   settings=("La page de réglages du plugin, dans les Préférences, concerne les serveurs connectés.", "The settings page of the plugin, in the Preferences, is about the servers signed in to."),
   keys=[],
   media=[("plugin-github-connect.png", "L'onglet GitHub du panneau Git avant la connexion : le jeton demandé pour github.com.", "The GitHub tab of the Git panel before signing in: the token asked for github.com.", "img", "16/10")],
  ),
  dict(
   slug="gitlab", repo="plugin-gitlab", icon="merge", name=("GitLab", "GitLab"),
-  tag=("Merge requests, pipelines et étiquettes, dans un onglet du panneau Git.", "Merge requests, pipelines and tags, in a tab of the Git panel."),
-  intro=("GitLab (gitlab.com ou votre serveur) dans l'éditeur, en onglet du panneau Git. Le plugin fonctionne avec ou sans le <a href=\"plugin-git.html\">plugin Git</a>. Le projet est celui du remote <code>origin</code>.",
-         "GitLab (gitlab.com or your own server) in the editor, as a tab of the Git panel. The plugin works with or without the <a href=\"plugin-git.html\">Git plugin</a>. The project is the one of the <code>origin</code> remote."),
+  tag=("Merge requests, pipelines, étiquettes et versions, dans un onglet du panneau Git.", "Merge requests, pipelines, tags and releases, in a tab of the Git panel."),
+  intro=("GitLab (gitlab.com ou votre serveur) dans l'éditeur, en onglet du panneau Git. Le plugin fonctionne avec ou sans le <a href=\"plugin-git.html\">plugin Git</a>. Le projet est celui du fichier ouvert ; le menu de son nom passe à un autre projet ouvert, ou au projet dont il est un fork.",
+         "GitLab (gitlab.com or your own server) in the editor, as a tab of the Git panel. The plugin works with or without the <a href=\"plugin-git.html\">Git plugin</a>. The project is the one of the file in front; the menu of its name switches to another open project, or to the project it is a fork of."),
   groups=[
    (("Merge requests", "Merge requests"), [
-     ("Les merge requests ouvertes, fusionnées ou fermées ; en créer une depuis la branche courante.", "The open, merged or closed merge requests; make one from the branch checked out."),
-     ("En lire une : description, fichiers et leurs diffs dans un onglet, commentaires (répondre, résoudre, commenter), pipeline.", "Read one: its description, its files and their diffs in a tab, its comments (answer, resolve, comment), its pipeline."),
-     ("Approuver, fusionner (squash, suppression de la branche source, une fois le pipeline réussi), fermer, rouvrir, supprimer. GitLab réserve la suppression aux propriétaires et administrateurs ; les autres ferment.", "Approve, merge (squash, delete the source branch, once the pipeline passes), close, reopen, delete. GitLab allows deleting to owners and administrators only; others close."),
+     ("Les merge requests ouvertes, fusionnées ou fermées, toutes, les miennes ou à relire, avec une recherche ; en créer une depuis la branche courante, avec ses relecteurs et ses labels.", "The open, merged or closed merge requests, everyone's, mine or those to review, with a search; make one from the branch checked out, with its reviewers and labels."),
+     ("En lire une : description, fichiers et leurs diffs, discussions (commenter une ligne, répondre, résoudre), approbations, pipelines.", "Read one: its description, its files and their diffs, its discussions (comment a line, answer, resolve), its approvals, its pipelines."),
+     ("Le diff est dans le panneau : côte à côte ou en une colonne, plus de contexte jusqu'au fichier entier, espaces ignorés. Le « + » d'une ligne survolée, un clic sur son numéro ou le clic droit la commentent.", "The diff is in the panel: side by side or in one column, more context up to the whole file, blanks ignored. The “+” of a line pointed at, a click on its number or the right click comment it."),
+     ("La modifier, la passer de brouillon à prête, approuver, rebaser, récupérer sa branche en local, fusionner (squash, suppression de la branche source, tout de suite ou dès que possible), fermer, rouvrir, supprimer. GitLab réserve la suppression aux propriétaires et administrateurs ; les autres ferment.", "Edit it, mark it as draft or ready, approve, rebase, check out its branch, merge (squash, delete the source branch, at once or as soon as it can be), close, reopen, delete. GitLab allows deleting to owners and administrators only; others close."),
      ("La fusion porte sur le commit que vous avez vu : si la branche a bougé depuis, GitLab la refuse.", "Merging asks for the commit you saw: if the branch moved since, GitLab refuses.")]),
-   (("Pipelines et étiquettes", "Pipelines and tags"), [
-     ("Les derniers pipelines, leurs jobs et journaux ; en lancer un sur une branche ou un tag ; relancer, annuler, supprimer ; relancer, annuler ou démarrer un job.", "The latest pipelines, their jobs and logs; run one on a branch or a tag; retry, cancel, delete; retry, cancel or start a job."),
-     ("Étiquettes : les lister, en créer (annotées, avec un message), les supprimer.", "Tags: list, create (annotated with a message), delete.")]),
+   (("Pipelines, étiquettes et versions", "Pipelines, tags and releases"), [
+     ("Les derniers pipelines, leurs jobs, journaux et pipelines enfants ; en lancer un sur une branche ou un tag, avec des variables ; relancer, annuler, supprimer ; relancer, annuler ou démarrer un job.", "The latest pipelines, their jobs, logs and child pipelines; run one on a branch or a tag, with variables; retry, cancel, delete; retry, cancel or start a job."),
+     ("Étiquettes : les lister, en créer (annotées, avec un message), les supprimer ; publier une version, la modifier ou la supprimer.", "Tags: list, create (annotated with a message), delete; publish a release, edit or delete it.")]),
    (("Connexion", "Signing in"), [
      ("Pour chaque serveur, le panneau demande un jeton d'accès personnel avec le droit <code>api</code>.", "For each server the panel asks for a personal access token with the <code>api</code> scope."),
      ("Il est gardé dans le trousseau du système (ou, à défaut, dans un fichier lisible par vous seul) et n'est <b>envoyé qu'au serveur pour lequel vous l'avez saisi</b>, en HTTPS.", "It is kept in the system keychain (or a file only you can read when there is none) and <b>sent only to the server you typed it for</b>, over HTTPS.")]),
   ],
-  needs=[("<code>git</code> sur la machine et Ardoise 2.8 ou plus récent.", "<code>git</code> on the machine and Ardoise 2.8 or later.")],
+  needs=[("<code>git</code> sur la machine et Ardoise 2.21 ou plus récent.", "<code>git</code> on the machine and Ardoise 2.21 or later.")],
   settings=("La page de réglages du plugin, dans les Préférences, concerne les serveurs connectés.", "The settings page of the plugin, in the Preferences, is about the servers signed in to."),
   keys=[],
   media=[("plugin-gitlab-connect.png", "L'onglet GitLab du panneau Git avant la connexion : le jeton demandé pour gitlab.com.", "The GitLab tab of the Git panel before signing in: the token asked for gitlab.com.", "img", "16/10")],

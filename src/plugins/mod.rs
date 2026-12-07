@@ -337,9 +337,10 @@ impl Plugins {
 
 /// A diff drawn for a plugin (see [`Node::Diff`]).
 pub struct PluginDiff {
-    pub key: PanelKey,
     pub node: DiffNode,
     pub viewer: crate::diff_view::Viewer,
+    /// The line it was last scrolled to (see [`Plugins::diff_line_shown`]).
+    landed: Option<ardoise_plugin::ui::DiffLine>,
 }
 
 #[derive(Default)]
@@ -437,9 +438,11 @@ pub struct Plugins {
     /// The text of the editors of the panels, and the value each had in the
     /// last render.
     pub editors: HashMap<(PanelKey, String), (iced::widget::text_editor::Content, String)>,
-    /// The diff a panel of a plugin shows (one at a time: the one of the last
-    /// panel that has a `Diff` node).
-    pub diff: Option<PluginDiff>,
+    /// The diff each panel of a plugin shows (a panel out of sight may be
+    /// rendered too: it has its own).
+    pub diffs: HashMap<PanelKey, PluginDiff>,
+    /// The panels whose diffs are read in one column, as chosen there.
+    pub diffs_unified: HashSet<PanelKey>,
     /// The menu of a button that is open: (panel, button).
     pub dropdown: Option<(PanelKey, String)>,
     /// The shares the user dragged the splits of the panels to.
@@ -612,6 +615,7 @@ impl Plugins {
     pub fn forget(&mut self, id: &str) {
         self.settings_pending.remove(id);
         self.views.retain(|k, _| k.0 != id);
+        self.diffs.retain(|k, _| k.0 != id);
         self.screen_selections.retain(|k, _| k.0 != id);
         self.screen_grants.retain(|k, _| k.0 != id);
         self.screen_primary.retain(|k, _| k.0 != id);
@@ -863,6 +867,11 @@ pub struct DiffNode {
     pub badge: Option<ardoise_plugin::ui::Badge>,
     /// The file its right side is, as on the disk now.
     pub file: Option<std::path::PathBuf>,
+    /// What is said of its lines, and what a click on a number sends.
+    pub notes: std::sync::Arc<Vec<ardoise_plugin::ui::DiffNote>>,
+    pub comment: Option<String>,
+    /// The line looked at.
+    pub line: Option<ardoise_plugin::ui::DiffLine>,
 }
 
 /// The first diff of a tree of nodes.
@@ -881,6 +890,9 @@ fn find_diff(node: &Node) -> Option<DiffNode> {
             options,
             badge,
             file,
+            notes,
+            comment,
+            line,
         } => Some(DiffNode {
             id: id.clone(),
             patch: patch.clone(),
@@ -894,6 +906,9 @@ fn find_diff(node: &Node) -> Option<DiffNode> {
             options: options.clone(),
             badge: badge.clone(),
             file: file.clone(),
+            notes: std::sync::Arc::new(notes.clone()),
+            comment: comment.clone(),
+            line: *line,
         }),
         Node::Column { children, .. } | Node::Row { children, .. } => {
             children.iter().find_map(find_diff)
@@ -911,20 +926,18 @@ impl Plugins {
     fn follow_diff(&mut self, key: &PanelKey, root: &Node) {
         use ardoise_plugin::protocol::DiffMode;
         let Some(node) = find_diff(root) else {
-            if self.diff.as_ref().is_some_and(|d| d.key == *key) {
-                self.diff = None;
-            }
+            self.diffs.remove(key);
             return;
         };
-        let same_view = self.diff.as_ref().is_some_and(|d| {
-            d.key == *key
-                && d.node.id == node.id
+        let before = self.diffs.get_mut(key);
+        let same_view = before.as_ref().is_some_and(|d| {
+            d.node.id == node.id
                 && d.node.patch == node.patch
                 && d.node.mode == node.mode
                 && d.node.files == node.files
         });
         if same_view {
-            if let Some(d) = &mut self.diff {
+            if let Some(d) = before {
                 d.viewer.ignore_blanks = node.ignore_blanks;
                 d.viewer.context = node.context.unwrap_or(d.viewer.context);
                 d.node = node;
@@ -935,10 +948,7 @@ impl Plugins {
             .into_iter()
             .next()
             .unwrap_or_default();
-        // The block the arrows are on (for the same file) and the
-        // side-by-side choice stay.
-        let before = self.diff.as_ref().filter(|d| d.key == *key);
-        let side_by_side = before.is_none_or(|d| d.viewer.side_by_side);
+        // The block the arrows are on (for the same file) stays.
         let change = before
             .filter(|d| d.node.files == node.files)
             .map_or(0, |d| d.viewer.change);
@@ -960,7 +970,7 @@ impl Plugins {
             staged: node.mode == DiffMode::Staged,
         };
         let mut viewer = crate::diff_view::Viewer::default();
-        viewer.side_by_side = side_by_side;
+        viewer.side_by_side = !self.diffs_unified.contains(key);
         viewer.ignore_blanks = node.ignore_blanks;
         if let Some(context) = node.context {
             viewer.context = context;
@@ -972,11 +982,28 @@ impl Plugins {
             viewer.index = Some(at);
         }
         viewer.change = change.min(viewer.changes().saturating_sub(1));
-        self.diff = Some(PluginDiff {
-            key: key.clone(),
+        let diff = PluginDiff {
             node,
             viewer,
-        });
+            landed: None,
+        };
+        self.diffs.insert(key.clone(), diff);
+    }
+
+    /// Scrolls the diff of a panel to the line its plugin looks at, when it
+    /// is another one than before and out of sight.
+    pub fn diff_line_shown(&mut self, key: &PanelKey) -> iced::Task<crate::app::Message> {
+        let Some(d) = self.diffs.get_mut(key) else {
+            return iced::Task::none();
+        };
+        if d.landed == d.node.line {
+            return iced::Task::none();
+        }
+        d.landed = d.node.line;
+        match d.node.line {
+            Some(at) => d.viewer.scroll_to_line(at.line, at.old),
+            None => iced::Task::none(),
+        }
     }
 }
 
@@ -1186,21 +1213,59 @@ mod tests {
             "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,3 +1,3 @@\n one\n-two\n+2\n three\n";
         let mut plugins = Plugins::default();
         plugins.set_view(key.clone(), column([diff("d", patch).on_rollback("back")]));
-        let d = plugins.diff.as_ref().expect("a diff");
+        let d = plugins.diffs.get(&key).expect("a diff");
         assert_eq!(d.viewer.changes(), 1);
         assert_eq!(d.node.rollback.as_deref(), Some("back"));
         // The side chosen stays when the patch changes.
-        plugins.diff.as_mut().unwrap().viewer.side_by_side = false;
+        plugins.diffs_unified.insert(key.clone());
         let more = patch.replace("-two\n+2\n", "-two\n+2\n+2b\n");
         plugins.set_view(key.clone(), column([diff("d", more)]));
-        let d = plugins.diff.as_ref().unwrap();
+        let d = plugins.diffs.get(&key).unwrap();
         assert!(!d.viewer.side_by_side);
         assert_eq!(d.node.rollback, None);
-        // Another panel's render leaves it; its own render without one drops it.
-        plugins.set_view(("b".into(), "p".into()), text("x"));
-        assert!(plugins.diff.is_some());
-        plugins.set_view(key, text("nothing"));
-        assert!(plugins.diff.is_none());
+        // What is said of its lines follows, the place in it stays.
+        plugins.diffs[&key].viewer.view_top.set(40.0);
+        let note = ardoise_plugin::ui::DiffNote {
+            line: 2,
+            text: "ada: why?".into(),
+            ..Default::default()
+        };
+        let patch = plugins.diffs.get(&key).unwrap().node.patch.clone();
+        plugins.set_view(
+            key.clone(),
+            column([diff("d", patch.clone()).diff_notes([note], "say")]),
+        );
+        let d = plugins.diffs.get(&key).unwrap();
+        assert_eq!(d.node.notes.len(), 1);
+        assert_eq!(d.node.comment.as_deref(), Some("say"));
+        assert_eq!(d.viewer.view_top.get(), 40.0);
+        // A line looked at is scrolled to once, when it is out of sight.
+        let long: String = (1..200).map(|n| format!("+{n}\n")).collect();
+        let long = format!("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -0,0 +1,199 @@\n{long}");
+        let at = |line| Some(ardoise_plugin::ui::DiffLine { line, old: false });
+        for (line, top) in [(150, true), (151, false), (3, true)] {
+            plugins.set_view(key.clone(), diff("d", long.clone()).diff_line(at(line)));
+            let d = plugins.diffs.get(&key).unwrap();
+            d.viewer.view_height.set(300.0);
+            let before = d.viewer.view_top.get();
+            let _ = plugins.diff_line_shown(&key);
+            let now = plugins.diffs.get(&key).unwrap().viewer.view_top.get();
+            assert_eq!(now != before, top, "{line}: {before} → {now}");
+        }
+        // Another panel's render leaves it, with a diff of its own or not; its
+        // own render without one drops it, not the side chosen.
+        let other = ("b".to_string(), "p".to_string());
+        plugins.set_view(other.clone(), text("x"));
+        assert!(plugins.diffs.contains_key(&key));
+        plugins.set_view(other.clone(), diff("d", patch.clone()));
+        assert!(plugins.diffs[&other].viewer.side_by_side);
+        assert!(plugins.diffs[&key].node.patch == long);
+        plugins.set_view(key.clone(), text("nothing"));
+        assert!(!plugins.diffs.contains_key(&key));
+        plugins.set_view(key.clone(), diff("d", patch));
+        assert!(!plugins.diffs[&key].viewer.side_by_side);
+        plugins.forget(&key.0);
+        assert!(!plugins.diffs.contains_key(&key) && plugins.diffs.contains_key(&other));
     }
 
     #[test]
@@ -1218,7 +1283,7 @@ mod tests {
                 .diff_files(3, 26, "file")
                 .diff_options(true, 5, "opts"),
         );
-        let d = plugins.diff.as_ref().unwrap();
+        let d = plugins.diffs.get(&key).unwrap();
         assert_eq!(d.viewer.entries.len(), 26);
         assert_eq!(d.viewer.index, Some(3));
         assert!(d.viewer.ignore_blanks);

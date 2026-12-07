@@ -117,6 +117,9 @@ pub enum DiffNav {
     ToggleCompare,
     /// Opens the file of the diff in the editor.
     OpenFile,
+    /// A click on the number of a line: its numbers in the two files, and
+    /// whether it is the one of the new file.
+    Comment(Option<u32>, Option<u32>, bool),
 }
 
 /// A conflicted file open in an editor tab (`merge://N/path`).
@@ -282,7 +285,7 @@ pub enum Message {
     /// The arrows and the picks of the diff of a comparison.
     CompareDiff(DiffNav),
     /// The diff a plugin shows in a panel.
-    PluginDiff(DiffNav),
+    PluginDiff(crate::plugins::PanelKey, DiffNav),
     TabGroupToggle(Option<PathBuf>),
     TabGroupClose(Option<PathBuf>),
     ProjectColor(PathBuf, usize),
@@ -1561,7 +1564,7 @@ impl ArdoiseApp {
                     | Message::WindowResized(..)
                     | Message::WindowFocus(_)
                     | Message::DiffTab(DiffNav::Pick(_) | DiffNav::Scrolled(..))
-                    | Message::PluginDiff(DiffNav::Pick(_) | DiffNav::Scrolled(..))
+                    | Message::PluginDiff(_, DiffNav::Pick(_) | DiffNav::Scrolled(..))
             );
         let edits_text = !passive && !matches!(&message, Message::EditorAction(a) if !a.is_edit());
         // The preview and the split copies follow the text only when it
@@ -2524,7 +2527,7 @@ impl Message {
     fn is_background(&self) -> bool {
         match self {
             Message::CompareDiff(DiffNav::Scrolled(..)) => true,
-            Message::PluginDiff(DiffNav::Scrolled(..)) => true,
+            Message::PluginDiff(_, DiffNav::Scrolled(..)) => true,
             Message::Plugin(msg) => matches!(
                 msg,
                 crate::plugins::PluginMsg::Incoming(_)
@@ -3631,7 +3634,7 @@ impl ArdoiseApp {
                 Task::none()
             }
             Message::CompareDiff(nav) => self.compare_diff_nav(nav),
-            Message::PluginDiff(nav) => self.plugin_diff_nav(nav),
+            Message::PluginDiff(key, nav) => self.plugin_diff_nav(&key, nav),
             Message::TabGroupClose(project) => {
                 let targets = self.tabs_of(&project);
                 self.folded_tabs.remove(&project);
@@ -7779,6 +7782,8 @@ impl ArdoiseApp {
                 }
             }
             DiffNav::ToggleCompare => DiffAction::ToggleCompare,
+            // The diff of a panel only.
+            DiffNav::Comment(..) => return Task::none(),
         };
         crate::plugins::host::notify(
             &plugin,
@@ -7888,7 +7893,9 @@ impl ArdoiseApp {
                     panel: tab.tab.clone(),
                 },
             );
-            self.plugins.views.remove(&(tab.plugin, tab.tab));
+            let key = (tab.plugin, tab.tab);
+            self.plugins.views.remove(&key);
+            self.plugins.diffs.remove(&key);
         }
         self.sidebar.remove_path(&path);
         // An untitled file is gone for good once closed; a saved one keeps

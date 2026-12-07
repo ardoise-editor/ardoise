@@ -181,6 +181,7 @@
   "lint.language_server": "Serveur de langage",
   "git.stage_block": "Indexer ce bloc",
   "git.unstage_block": "Désindexer ce bloc",
+  "git.comment_line": "Commenter cette ligne",
   "git.rollback_block": "Remettre ce bloc",
   "git.stage_lines": "Indexer les lignes sélectionnées",
   "git.unstage_lines": "Désindexer les lignes sélectionnées",
