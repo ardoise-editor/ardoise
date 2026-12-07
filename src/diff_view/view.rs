@@ -1833,8 +1833,15 @@ mod tests {
             viewer.entries = vec![entry; 3];
             viewer.index = Some(1);
             let nav = Nav::plugin(false, true);
+            // With the fonts of the app: those of the system are as wide as
+            // they like.
+            let settings = iced::Settings {
+                default_font: se_theme::UI,
+                fonts: se_theme::font_files(),
+                ..Default::default()
+            };
             let mut ui = iced_test::Simulator::with_size(
-                iced::Settings::default(),
+                settings,
                 (width, 300.0),
                 view(&viewer, &nav, true, String::new()),
             );
