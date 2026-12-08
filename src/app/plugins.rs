@@ -1578,6 +1578,25 @@ impl ArdoiseApp {
                 self.plugins.panel_focus = None;
                 Task::none()
             }
+            PluginMsg::FieldMenu(plugin, panel, field, selected) => {
+                self.plugins.field_selected = selected;
+                // What was asked of another field, gone since, is not.
+                self.plugins
+                    .field_act
+                    .take_if(|(slot, _)| *slot != ((plugin, panel), field));
+                Task::none()
+            }
+            PluginMsg::FieldAct(plugin, panel, field, act) => {
+                // The field takes the keyboard.
+                self.plugins.screen_focus = None;
+                self.plugins.panel_focus = None;
+                self.plugins.field_act = Some((((plugin, panel), field), act));
+                Task::none()
+            }
+            PluginMsg::FieldActed => {
+                self.plugins.field_act = None;
+                Task::none()
+            }
             PluginMsg::FieldCancel(plugin, panel, action) => {
                 // The terminal of the panel takes the keyboard back.
                 let key = (plugin.clone(), panel.clone());
@@ -3615,6 +3634,94 @@ mod tab_tests {
         );
         assert!(app.blame.is_none());
         assert!(!app.plugin_annotation_clicked(1));
+    }
+
+    #[test]
+    fn the_menu_of_a_field_cuts_copies_pastes_and_selects() {
+        use crate::plugins::field::Act;
+        use ardoise_plugin::ui::{column, input};
+        use iced::mouse::{Button, Cursor, Event as Mouse};
+        use iced_test::core::renderer::Headless;
+        use iced_test::runtime::user_interface::{Cache, UserInterface};
+
+        #[derive(Default)]
+        struct Clipboard(Option<String>);
+        impl iced::advanced::Clipboard for Clipboard {
+            fn read(&self, _: iced::advanced::clipboard::Kind) -> Option<String> {
+                self.0.clone()
+            }
+            fn write(&mut self, _: iced::advanced::clipboard::Kind, text: String) {
+                self.0 = Some(text);
+            }
+        }
+
+        let mut app = app_with_plugin();
+        let key: PanelKey = ("test.tabs".into(), "p".into());
+        app.plugins.set_view(
+            key.clone(),
+            column([input("host", "", "Host"), input("dir", "", "Folder")]),
+        );
+        let mut renderer = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(<iced::Renderer as Headless>::new(
+                iced::Font::DEFAULT,
+                iced::Pixels(14.0),
+                Some("tiny-skia"),
+            ))
+            .expect("a renderer without a screen");
+        let mut clipboard = Clipboard(Some("me@box".into()));
+        let mut cache = Some(Cache::default());
+        // On the first field, whatever the event.
+        let at = iced::Point::new(60.0, 14.0);
+        let mut run = |app: &mut ArdoiseApp, clipboard: &mut Clipboard, event: iced::Event| {
+            let mut messages = Vec::new();
+            let view =
+                crate::plugins::render::view(&app.plugins, &key, &app.plugins.views[&key], true);
+            let size = iced::Size::new(300.0, 300.0);
+            let mut ui = UserInterface::build(view, size, cache.take().unwrap(), &mut renderer);
+            let cursor = Cursor::Available(at);
+            let _ = ui.update(&[event], cursor, &mut renderer, clipboard, &mut messages);
+            cache = Some(ui.into_cache());
+            for message in messages {
+                let _ = app.update(message);
+            }
+        };
+        let redraw = || {
+            let now = std::time::Instant::now();
+            iced::Event::Window(iced::window::Event::RedrawRequested(now))
+        };
+        let mut ask = |app: &mut ArdoiseApp, clipboard: &mut Clipboard, act: Act| {
+            let (plugin, panel) = ("test.tabs".into(), "p".into());
+            let message = PluginMsg::FieldAct(plugin, panel, "host".into(), act);
+            let _ = app.update(Message::Plugin(message));
+            // Twice: it is done once.
+            run(app, clipboard, redraw());
+            run(app, clipboard, redraw());
+            assert_eq!(app.plugins.field_act, None);
+            // Its menu, opened again, knows what is selected; a click in it
+            // closes it.
+            let mouse = iced::Event::Mouse;
+            run(app, clipboard, mouse(Mouse::ButtonPressed(Button::Right)));
+            run(app, clipboard, mouse(Mouse::ButtonReleased(Button::Left)));
+            let slot = (("test.tabs".to_string(), "p".to_string()), "host".into());
+            let text = app.plugins.inputs.get(&slot).cloned().unwrap_or_default();
+            (text, app.plugins.field_selected)
+        };
+
+        let shown = |text: &str, selected| (text.to_string(), selected);
+        // A field that was not clicked takes the keyboard, and the text.
+        let got = ask(&mut app, &mut clipboard, Act::Paste);
+        assert_eq!(got, shown("me@box", false));
+        let got = ask(&mut app, &mut clipboard, Act::SelectAll);
+        assert_eq!(got, shown("me@box", true));
+        clipboard.0 = None;
+        let got = ask(&mut app, &mut clipboard, Act::Copy);
+        assert_eq!(got, shown("me@box", true));
+        assert_eq!(clipboard.0.take().as_deref(), Some("me@box"));
+        let got = ask(&mut app, &mut clipboard, Act::Cut);
+        assert_eq!(got, shown("", false));
+        assert_eq!(clipboard.0.as_deref(), Some("me@box"));
     }
 
     #[test]

@@ -221,19 +221,25 @@ PLUGINS = [
  ),
  dict(
   slug="remote", repo="plugin-remote", icon="remote", name=("Fichiers distants", "Remote Files"),
-  tag=("Ouvrir et modifier les fichiers d'une autre machine par SSH.", "Open and edit the files of another machine over SSH."),
-  intro=("C'est le <code>ssh</code> du système qui travaille : vos clés, votre agent et votre <code>~/.ssh/config</code> s'appliquent. Indiquez <code>user@hôte</code> et un dossier, choisissez un fichier : une copie est gardée ici, s'ouvre comme n'importe quel fichier, et repart à chaque enregistrement.",
-         "The system's <code>ssh</code> does the work: keys, the agent and <code>~/.ssh/config</code> apply. Give <code>user@host</code> and a folder, pick a file: a copy is kept here and opened like any file, and sent back at each save."),
+  tag=("Les fichiers d'autres machines par SSH ou SFTP : les modifier, les gérer, y chercher.", "The files of other machines over SSH or SFTP: edit them, manage them, search them."),
+  intro=("C'est le <code>ssh</code> du système qui travaille : vos clés, votre agent et votre <code>~/.ssh/config</code> s'appliquent. Choisissez un fichier : une copie s'ouvre comme n'importe quel fichier, et repart à chaque enregistrement.",
+         "The system's <code>ssh</code> does the work: keys, the agent and <code>~/.ssh/config</code> apply. Pick a file: a copy is opened like any file, and sent back at each save."),
   groups=[
-   (("Utilisation", "Usage"), [
-     ("Donnez <code>user@hôte</code> et un dossier dans le panneau, puis choisissez un fichier.", "Give <code>user@host</code> and a folder in the panel, then pick a file."),
-     ("<code>user@hôte:/chemin/fichier</code> ouvre directement ce fichier.", "<code>user@host:/path/file</code> opens that file at once."),
-     ("À chaque enregistrement, le fichier repart sur la machine — sauf s'il y a changé entre-temps.", "At each save the file is sent back — unless it changed on the machine since.")]),
+   (("Machines", "Machines"), [
+     ("Tapez <code>user@hôte</code>, ou <code>user@hôte:/chemin/fichier</code> pour ouvrir directement ce fichier.", "Type <code>user@host</code>, or <code>user@host:/path/file</code> to open that file at once."),
+     ("Machines enregistrées (port, utilisateur, clé, bastion, premier dossier), celles de <code>~/.ssh/config</code>, dossiers favoris.", "Saved machines (port, user, key, bastion, first folder), those of <code>~/.ssh/config</code>, favorite folders."),
+     ("Mot de passe demandé dans un champ masqué, gardé seulement si vous le voulez, dans le trousseau du système.", "Passwords asked in a hidden field, kept only if you want, in the keychain of the system."),
+     ("L'empreinte d'une nouvelle machine est montrée avant de lui faire confiance.", "The fingerprint of a new machine is shown before it is trusted.")]),
+   (("Fichiers", "Files"), [
+     ("Créer, renommer, supprimer, envoyer, télécharger, copier le chemin.", "Create, rename, delete, send, download, copy the path."),
+     ("Filtrer et trier un dossier, chercher par nom ou dans le texte.", "Filter and sort a folder, search by name or in the text."),
+     ("Si le fichier a changé sur la machine entre-temps, rien n'est écrasé : fusionnez, envoyez le vôtre ou prenez celui du serveur.", "If the file changed on the machine since, nothing is overwritten: merge, send yours or take the server's."),
+     ("Un terminal dans le dossier affiché.", "A terminal in the folder shown.")]),
   ],
-  needs=[("Un client <code>ssh</code> et un accès à la machine distante.", "An <code>ssh</code> client and access to the remote machine.")],
-  settings=("Les machines récentes se vident depuis les Préférences (« Effacer »).", "Recent machines can be cleared from the Preferences (Clear)."),
+  needs=[("Un client <code>ssh</code> et un accès à la machine distante. Sans shell sur la machine (SFTP seul) : ni terminal, ni recherche dans le texte.", "An <code>ssh</code> client and access to the remote machine. Without a shell there (SFTP only): no terminal, no search in the text.")],
+  settings=("Taille maximale, délais, durée de garde des copies ; supprimer les copies, oublier les mots de passe.", "Largest file, delays, how long copies are kept; delete the copies, forget the passwords."),
   keys=[],
-  media=[("plugin-remote-panel.png", "Panneau Fichiers distants : une machine connectée, un dossier déplié, un fichier ouvert dans un onglet.", "Remote Files panel: a connected machine, an expanded folder, a file open in a tab.", "img", "16/10")],
+  media=[("plugin-remote-panel.png", "Panneau Fichiers distants : un dossier d'une machine, un fichier ouvert dans un onglet, un terminal sur la machine.", "Remote Files panel: a folder of a machine, a file open in a tab, a terminal on the machine.", "img", "16/10")],
  ),
  dict(
   slug="terminal", repo="plugin-terminal", icon="terminal", name=("Terminal", "Terminal"),

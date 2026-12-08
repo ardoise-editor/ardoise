@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.21.1] - 2026-12-08
+
+### Added
+- Fields in the panels of plugins: a right-click menu, with cut, copy, paste and select all.
+
 ## [2.21.0] - 2026-12-07
 
 ### Added
