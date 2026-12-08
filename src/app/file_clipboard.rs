@@ -7,7 +7,7 @@ use super::*;
 /// The paths a clipboard holds: absolute ones or `file://` addresses of
 /// things that are there, one per line. Nothing, when a line is not one: a
 /// text that mentions a path is not a copy of a file.
-fn clipboard_paths(text: &str) -> Vec<PathBuf> {
+pub(super) fn clipboard_paths(text: &str) -> Vec<PathBuf> {
     let mut paths = Vec::new();
     for line in text.lines().map(str::trim_end) {
         // What GNOME's file manager writes before the addresses.
@@ -197,29 +197,30 @@ impl ArdoiseApp {
     /// the tree is marked, and a drop there copies them into it.
     pub(super) fn files_dragged(&mut self, drag: crate::native_files::Drag) -> Task<Message> {
         use crate::native_files::Drag;
-        let list = || {
-            iced::widget::selector::find(iced::widget::selector::id(crate::sidebar::projects_id()))
-                .map(|found| found.and_then(|target| target.visible_bounds()))
-        };
         match drag {
             Drag::Over(x, y) => {
                 let at = iced::Point::new(x, y);
-                match self.drag_bounds {
-                    Some(bounds) => {
-                        self.projects.drop_target = self.folder_at(at, bounds);
+                match &self.drag_bounds {
+                    Some(places) => {
+                        let field = places.field_at(at);
+                        let list = places.projects;
+                        self.projects.drop_target = list.and_then(|l| self.folder_at(at, l));
+                        self.plugins.attach_over = field;
                         Task::none()
                     }
-                    None => list().map(Message::DragBounds),
+                    None => self.drop_places().map(Message::DragBounds),
                 }
             }
             Drag::Left => {
                 self.drag_bounds = None;
                 self.projects.drop_target = None;
+                self.plugins.attach_over = None;
                 Task::none()
             }
             Drag::Dropped(paths, x, y) => {
                 let at = iced::Point::new(x, y);
-                list().map(move |bounds| Message::FilesDroppedAt(paths.clone(), at, bounds))
+                self.drop_places()
+                    .map(move |places| Message::FilesDroppedAt(paths.clone(), at, places))
             }
         }
     }
@@ -243,20 +244,25 @@ impl ArdoiseApp {
     }
 
     /// Dropped on the list of projects, files are copied into the folder
-    /// there, after a question; anywhere else they are opened (a folder joins
+    /// there, after a question; on a field that takes them, they are given to
+    /// it; anywhere else they are opened (a folder joins
     /// the projects).
     pub(super) fn files_dropped_at(
         &mut self,
         paths: Vec<PathBuf>,
         at: iced::Point,
-        list: Option<iced::Rectangle>,
+        places: plugin_field::DropPlaces,
     ) -> Task<Message> {
         self.drag_bounds = None;
         self.projects.drop_target = None;
+        self.plugins.attach_over = None;
         if !matches!(self.overlay, ActiveOverlay::None) || self.show_preferences {
             return Task::none();
         }
-        match list.and_then(|list| self.folder_at(at, list)) {
+        if let Some(field) = places.field_at(at) {
+            return self.attach(&field, paths);
+        }
+        match places.projects.and_then(|list| self.folder_at(at, list)) {
             Some(folder) => {
                 self.overlay = ActiveOverlay::ConfirmDrop(paths, folder);
                 Task::none()
@@ -271,7 +277,8 @@ impl ArdoiseApp {
         }
     }
 
-    /// Something was dropped on the window. With a project in sight it is
+    /// Something was dropped on the window, where isn't known. The field of a
+    /// panel typed in last takes it, if it takes files. Else, with a project in sight it is
     /// copied into the folder picked in the tree, after a question; else it
     /// is opened.
     pub(super) fn dropped_from_outside(&mut self, path: PathBuf) -> Task<Message> {
@@ -281,6 +288,14 @@ impl ArdoiseApp {
         }
         if !matches!(self.overlay, ActiveOverlay::None) || self.show_preferences {
             return Task::none();
+        }
+        let typed = self.plugins.editor_focus.clone();
+        let takes = |slot: &crate::plugins::grid::GridKey| {
+            let panel = super::docks::PanelId::Plugin(slot.0.clone());
+            self.panel_in_sight(&panel) && self.plugins.attach_fields().contains(slot)
+        };
+        if let Some(field) = typed.filter(takes) {
+            return self.attach(&field, vec![path]);
         }
         match self.drop_folder() {
             Some(folder) => {
@@ -493,8 +508,12 @@ mod tests {
         let outside = tempfile::tempdir().unwrap();
         let file = outside.path().join("new.txt");
         std::fs::write(&file, "x").unwrap();
-        let drop = |app: &mut ArdoiseApp, at, list| {
-            let _ = app.update(Message::FilesDroppedAt(vec![file.clone()], at, list));
+        let drop = |app: &mut ArdoiseApp, at, projects| {
+            let places = plugin_field::DropPlaces {
+                projects,
+                ..Default::default()
+            };
+            let _ = app.update(Message::FilesDroppedAt(vec![file.clone()], at, places));
         };
         drop(&mut app, on_docs, Some(list));
         assert!(matches!(

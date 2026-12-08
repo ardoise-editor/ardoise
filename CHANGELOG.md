@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.22.0] - 2026-12-08
+
+### Added
+- Plugins (SDK 0.23): a text field of a panel can take files. Drop them on it, from a file manager or from the projects, or paste them, a screenshot too (AI plugin).
+- Plugins: such a field can be made higher by its top edge, and complete after a character (`/`, `@`). Panels can show pictures.
+
+### Fixed
+- Completions in the fields of plugins: the arrows, Enter, Tab and Escape go to the list while it is open, and a letter with an accent before the cursor no longer shifts what is put in.
+
 ## [2.21.1] - 2026-12-08
 
 ### Added

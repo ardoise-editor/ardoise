@@ -149,6 +149,19 @@ pub enum PluginMsg {
     /// Enter in an editor of a panel that sends: the plugin, the panel, the
     /// editor, what Enter sends.
     EditorSubmit(String, String, String, String),
+    /// Ctrl/Cmd+V in a field that takes files, and what there was to paste.
+    FieldPaste(grid::GridKey),
+    FieldPasted(grid::GridKey, crate::app::plugin_field::Pasted),
+    /// The top edge of a field is pressed, dragged (to this y), let go, or
+    /// clicked twice.
+    FieldResizeStart(grid::GridKey),
+    FieldResize(f32),
+    FieldResizeEnd,
+    FieldResizeReset(grid::GridKey),
+    /// A picture a panel shows, read (none: it can't be).
+    PictureRead(PathBuf, Option<crate::preview::images::Thumbnail>),
+    /// A key of the list of completions open for an editor of a panel.
+    CompletionKey(&'static str),
     /// The edge of the panel at the right is dragged (to this x) or let go.
     RightResizeStart,
     RightResize(f32),
@@ -411,6 +424,15 @@ pub struct Plugins {
     /// completions open under it.
     pub editor_focus: Option<grid::GridKey>,
     pub completion: Option<NodeCompletion>,
+    /// The heights the user drags the fields to, until their plugin draws
+    /// them again; the one being dragged, with its height and where the
+    /// pointer was at first.
+    pub field_heights: HashMap<grid::GridKey, f32>,
+    pub field_drag: Option<(grid::GridKey, f32, Option<f32>)>,
+    /// The field files are dragged over, which takes them.
+    pub attach_over: Option<grid::GridKey>,
+    /// The pictures the panels show (none: not read yet, or it can't be).
+    pub pictures: HashMap<PathBuf, Option<crate::preview::images::Thumbnail>>,
     /// How files stand, as each plugin said it.
     pub decorations: BTreeMap<String, Vec<ardoise_plugin::protocol::FileDecoration>>,
     /// The texts files are compared with to mark their changed lines: the
@@ -617,7 +639,52 @@ impl Plugins {
                 _ => {}
             }
         }
+        let dragged = self.field_drag.as_ref().map(|(slot, ..)| slot.clone());
+        self.field_heights
+            .retain(|slot, _| slot.0 != key || Some(slot) == dragged.as_ref());
         self.views.insert(key, root);
+    }
+
+    /// The editor of a panel.
+    pub fn field(&self, slot: &grid::GridKey) -> Option<&Node> {
+        let mut found = None;
+        each_node(self.views.get(&slot.0)?, &mut |node| {
+            if matches!(node, Node::Editor { id, .. } if *id == slot.1) {
+                found = Some(node);
+            }
+        });
+        found
+    }
+
+    /// The editors of the panels that take files.
+    pub fn attach_fields(&self) -> Vec<grid::GridKey> {
+        let mut fields = Vec::new();
+        for (key, root) in &self.views {
+            each_node(root, &mut |node| {
+                if let Node::Editor {
+                    id,
+                    attach: Some(_),
+                    ..
+                } = node
+                {
+                    fields.push((key.clone(), id.clone()));
+                }
+            });
+        }
+        fields
+    }
+
+    /// The pictures the panels show.
+    pub fn pictures_shown(&self) -> HashSet<PathBuf> {
+        let mut shown = HashSet::new();
+        for root in self.views.values() {
+            each_node(root, &mut |node| {
+                if let Node::Picture { path, .. } = node {
+                    shown.insert(path.clone());
+                }
+            });
+        }
+        shown
     }
 
     /// Forgets what a plugin showed (it stopped or was removed).
@@ -634,6 +701,13 @@ impl Plugins {
         self.revealed.retain(|(k, _)| k.0 != id);
         self.inputs.retain(|k, _| k.0 .0 != id);
         self.editors.retain(|k, _| k.0 .0 != id);
+        self.field_heights.retain(|k, _| k.0 .0 != id);
+        if self.field_drag.as_ref().is_some_and(|(k, ..)| k.0 .0 == id) {
+            self.field_drag = None;
+        }
+        if self.attach_over.as_ref().is_some_and(|k| k.0 .0 == id) {
+            self.attach_over = None;
+        }
         self.editor_selections.retain(|k, _| k.0 .0 != id);
         if self.panel_focus.as_ref().is_some_and(|k| k.0 == id) {
             self.panel_focus = None;
@@ -1041,6 +1115,26 @@ fn collect_editors(
             for child in children {
                 collect_editors(child, out);
             }
+        }
+        _ => {}
+    }
+}
+
+/// Goes through a panel.
+fn each_node<'a>(node: &'a Node, seen: &mut impl FnMut(&'a Node)) {
+    seen(node);
+    match node {
+        Node::Column { children, .. }
+        | Node::Row { children, .. }
+        | Node::Card { children, .. } => {
+            for child in children {
+                each_node(child, seen);
+            }
+        }
+        Node::Scroll { child, .. } => each_node(child, seen),
+        Node::Split { first, second, .. } => {
+            each_node(first, seen);
+            each_node(second, seen);
         }
         _ => {}
     }

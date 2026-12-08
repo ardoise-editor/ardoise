@@ -1,5 +1,14 @@
 # Journal des modifications
 
+## [2.22.0] - 2026-12-08
+
+### Ajouté
+- Plugins (SDK 0.23) : un champ de texte d’un panneau peut recevoir des fichiers. Déposez-les dessus, depuis un gestionnaire de fichiers ou depuis les projets, ou collez-les, y compris une capture d’écran (plugin IA).
+- Plugins : un tel champ s’agrandit par son bord supérieur, et complète après un caractère (`/`, `@`). Les panneaux peuvent afficher des images.
+
+### Corrigé
+- Complétions dans les champs des plugins : les flèches, Entrée, Tab et Échap vont à la liste tant qu’elle est ouverte, et une lettre accentuée avant le curseur ne décale plus ce qui est inséré.
+
 ## [2.21.1] - 2026-12-08
 
 ### Ajouté

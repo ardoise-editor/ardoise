@@ -596,11 +596,16 @@ fn draw<'a>(
             regions,
             mark,
             submit,
+            resize,
+            attach,
             ..
         } => {
-            let Some((content, _)) = plugins.editors.get(&(key.clone(), id.clone())) else {
+            let slot = (key.clone(), id.clone());
+            let Some((content, _)) = plugins.editors.get(&slot) else {
                 return Space::new().into();
             };
+            let height = plugins.field_heights.get(&slot).copied().or(*height);
+            let open = plugins.completion.as_ref().filter(|c| c.editor == slot);
             let (k, id) = (key.clone(), id.clone());
             let read_only = *read_only;
             let editor = iced::widget::text_editor(content)
@@ -624,32 +629,15 @@ fn draw<'a>(
                     crate::editor::highlighter::to_format,
                 );
             let _ = read_only;
-            // A chat: Enter sends, Shift+Enter starts a line.
-            let editor = match submit {
-                Some(action) => {
-                    let (k, id, action) = (key.clone(), id_of(node).to_string(), action.clone());
-                    editor.key_binding(move |press| {
-                        use iced::widget::text_editor::{Binding, Status};
-                        let enter = matches!(
-                            press.key,
-                            iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter)
-                        );
-                        if !enter || !matches!(press.status, Status::Focused { .. }) {
-                            Binding::from_key_press(press)
-                        } else if press.modifiers.shift() {
-                            Some(Binding::Enter)
-                        } else {
-                            Some(Binding::Custom(Message::Plugin(PluginMsg::EditorSubmit(
-                                k.0.clone(),
-                                k.1.clone(),
-                                id.clone(),
-                                action.clone(),
-                            ))))
-                        }
-                    })
-                }
-                None => editor,
+            // The list open takes its keys; in a chat, Enter sends and
+            // Shift+Enter starts a line; what takes files has its own paste.
+            let keys = EditorKeys {
+                slot: slot.clone(),
+                listed: open.is_some(),
+                submit: submit.clone(),
+                attach: attach.is_some(),
             };
+            let editor = editor.key_binding(move |press| keys.binding(press));
             // A frame or a mark is placed by logical line, which wrapping
             // would shift.
             let placed = !regions.is_empty() || mark.is_some();
@@ -718,13 +706,33 @@ fn draw<'a>(
                 }
                 layers.into()
             };
-            let editor = container(editor).width(Length::Fill);
-            // The completions the plugin gave, under its editor.
-            let slot = (key.clone(), id_of(node).to_string());
-            let open = plugins.completion.as_ref().filter(|c| c.editor == slot);
-            column![editor]
-                .push(open.map(|open| completion_list(open, dark)))
-                .into()
+            let over = plugins.attach_over.as_ref() == Some(&slot);
+            let editor = container(editor)
+                .id(field_id(&slot))
+                .width(Length::Fill)
+                .padding(if attach.is_some() { 1 } else { 0 })
+                .style(move |_: &iced::Theme| container::Style {
+                    background: over.then_some(iced::Background::Color(p.accent)),
+                    ..container::Style::default()
+                });
+            let edge: Element<Message> = match resize {
+                Some(_) => field_edge(&slot, dark),
+                None => Space::new().into(),
+            };
+            // The completions the plugin gave: under its editor, or above a
+            // field one sends from, which is at the bottom. Always as many
+            // children, as above.
+            let list = || match open {
+                Some(open) => completion_list(open, dark),
+                None => Space::new().into(),
+            };
+            let nothing = || Space::new().into();
+            let (above, under) = if submit.is_some() {
+                (list(), nothing())
+            } else {
+                (nothing(), list())
+            };
+            column![above, edge, editor, under].into()
         }
         Node::Grid(grid) => {
             let view = plugins.grids.get(&(key.clone(), grid.id.clone()));
@@ -738,6 +746,18 @@ fn draw<'a>(
         .spacing(8)
         .width(Length::Fill)
         .into(),
+        Node::Picture { path, height } => {
+            let Some(Some(picture)) = plugins.pictures.get(path) else {
+                return Space::new().height(*height).into();
+            };
+            let (w, h) = picture.size;
+            let width = height * w as f32 / h.max(1) as f32;
+            iced::widget::image(picture.handle.clone())
+                .content_fit(iced::ContentFit::Contain)
+                .width(width.min(2.0 * height))
+                .height(*height)
+                .into()
+        }
         Node::Image { svg, height } => {
             let handle = iced::widget::svg::Handle::from_memory(svg.clone().into_bytes());
             let image = iced::widget::svg(handle).width(Length::Fill);
@@ -927,10 +947,83 @@ fn draw<'a>(
     }
 }
 
-fn id_of(node: &Node) -> &str {
-    match node {
-        Node::Editor { id, .. } => id,
-        _ => "",
+/// What finds an editor of a panel in the window.
+pub fn field_id(slot: &super::grid::GridKey) -> iced::widget::Id {
+    let ((plugin, panel), id) = slot;
+    iced::widget::Id::from(format!("field:{plugin}:{panel}:{id}"))
+}
+
+/// The top edge of a field, which makes it higher or lower when dragged.
+fn field_edge<'a>(slot: &super::grid::GridKey, dark: bool) -> Element<'a, Message> {
+    let p = se_theme::palette(dark);
+    let grip = container(Space::new().width(36).height(3)).style(move |_: &iced::Theme| {
+        container::Style {
+            background: Some(iced::Background::Color(iced::Color { a: 0.5, ..p.muted })),
+            border: iced::border::rounded(1.5),
+            ..container::Style::default()
+        }
+    });
+    let band = container(grip)
+        .center_x(Length::Fill)
+        .center_y(Length::Fixed(9.0));
+    iced::widget::mouse_area(band)
+        .on_press(Message::Plugin(PluginMsg::FieldResizeStart(slot.clone())))
+        .on_double_click(Message::Plugin(PluginMsg::FieldResizeReset(slot.clone())))
+        .interaction(iced::mouse::Interaction::ResizingVertically)
+        .into()
+}
+
+/// The keys of an editor of a panel that are not those of any text.
+pub(crate) struct EditorKeys {
+    pub slot: super::grid::GridKey,
+    /// The list of completions is open.
+    pub listed: bool,
+    pub submit: Option<String>,
+    pub attach: bool,
+}
+
+impl EditorKeys {
+    pub fn binding(
+        &self,
+        press: iced::widget::text_editor::KeyPress,
+    ) -> Option<iced::widget::text_editor::Binding<Message>> {
+        use iced::keyboard::{key::Named, Key};
+        use iced::widget::text_editor::{Binding, Status};
+        if !matches!(press.status, Status::Focused { .. }) {
+            return Binding::from_key_press(press);
+        }
+        let custom = |message| Some(Binding::Custom(Message::Plugin(message)));
+        let modifiers = press.modifiers;
+        if self.listed && modifiers.is_empty() {
+            let key = match press.key {
+                Key::Named(Named::ArrowDown) => Some("ArrowDown"),
+                Key::Named(Named::ArrowUp) => Some("ArrowUp"),
+                Key::Named(Named::Enter) => Some("Enter"),
+                Key::Named(Named::Tab) => Some("Tab"),
+                // Heard by the window, which closes the list: the editor
+                // keeps the keyboard.
+                Key::Named(Named::Escape) => return Some(Binding::Sequence(Vec::new())),
+                _ => None,
+            };
+            if let Some(key) = key {
+                return custom(PluginMsg::CompletionKey(key));
+            }
+        }
+        if let (Some(action), Key::Named(Named::Enter)) = (&self.submit, &press.key) {
+            if modifiers.shift() {
+                return Some(Binding::Enter);
+            }
+            let ((plugin, panel), id) = self.slot.clone();
+            return custom(PluginMsg::EditorSubmit(plugin, panel, id, action.clone()));
+        }
+        let pastes = self.attach
+            && modifiers.command()
+            && !modifiers.alt()
+            && press.key.to_latin(press.physical_key) == Some('v');
+        if pastes {
+            return custom(PluginMsg::FieldPaste(self.slot.clone()));
+        }
+        Binding::from_key_press(press)
     }
 }
 

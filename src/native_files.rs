@@ -122,7 +122,7 @@ pub fn display_of(window: &dyn iced::window::Window) -> usize {
 mod wayland;
 
 #[cfg(target_os = "linux")]
-pub use wayland::{copy, drags, read, start};
+pub use wayland::{copy, drags, read, ready, start};
 
 #[cfg(not(target_os = "linux"))]
 mod elsewhere {
@@ -141,10 +141,40 @@ mod elsewhere {
     pub async fn read() -> Option<String> {
         None
     }
+
+    pub fn ready() -> bool {
+        false
+    }
 }
 
 #[cfg(not(target_os = "linux"))]
-pub use elsewhere::{copy, drags, read, start};
+pub use elsewhere::{copy, drags, read, ready, start};
+
+/// The picture the clipboard holds (a screenshot), as a file of it would be,
+/// and its extension.
+pub async fn picture() -> Option<(Vec<u8>, &'static str)> {
+    #[cfg(target_os = "linux")]
+    if ready() {
+        return wayland::picture().await;
+    }
+    tokio::task::spawn_blocking(|| {
+        let held = arboard::Clipboard::new().ok()?.get_image().ok()?;
+        let png = as_png(held.width, held.height, held.bytes.into_owned())?;
+        Some((png, "png"))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// The PNG file of a picture given by its pixels (RGBA).
+fn as_png(width: usize, height: usize, pixels: Vec<u8>) -> Option<Vec<u8>> {
+    let (width, height) = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
+    let picture = image::RgbaImage::from_raw(width, height, pixels)?;
+    let mut png = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(png.into_inner())
+}
 
 #[cfg(test)]
 mod tests {
@@ -169,6 +199,15 @@ mod tests {
         for mime in OFFERED {
             assert!(offered_as(mime, &paths, false).is_some(), "{mime}");
         }
+    }
+
+    #[test]
+    fn the_pixels_of_the_clipboard_make_a_file() {
+        let png = as_png(2, 1, vec![255, 0, 0, 255, 0, 0, 255, 255]).unwrap();
+        let read = image::load_from_memory(&png).unwrap().into_rgba8();
+        assert_eq!(read.dimensions(), (2, 1));
+        assert_eq!(read.get_pixel(1, 0).0, [0, 0, 255, 255]);
+        assert_eq!(as_png(9, 9, vec![0; 4]), None);
     }
 
     #[test]

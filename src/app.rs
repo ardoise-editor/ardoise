@@ -510,9 +510,12 @@ pub enum Message {
     WaylandDisplay(usize),
     /// Files dragged over the window, under Wayland.
     FilesDrag(crate::native_files::Drag),
-    /// Where the list of projects is, if it shows, for files dragged there.
-    DragBounds(Option<iced::Rectangle>),
-    FilesDroppedAt(Vec<PathBuf>, iced::Point, Option<iced::Rectangle>),
+    /// Where the list of projects and the fields that take files are, for
+    /// files dragged there.
+    DragBounds(plugin_field::DropPlaces),
+    FilesDroppedAt(Vec<PathBuf>, iced::Point, plugin_field::DropPlaces),
+    /// The pointer moved while a file of the tree is dragged.
+    TreeDragged(iced::Point),
     /// Moves a file or folder into a folder (after the question).
     MoveEntry(PathBuf, PathBuf),
     /// The tree was scrolled: how far, and how high it is.
@@ -983,7 +986,7 @@ pub struct ArdoiseApp {
     /// What was cut in the tree: pasted, it moves.
     file_cut: Option<PathBuf>,
     /// Where the list of projects is, while files are dragged over it.
-    drag_bounds: Option<iced::Rectangle>,
+    drag_bounds: Option<plugin_field::DropPlaces>,
     /// The language servers whose offer was closed.
     dismissed_offers: HashSet<&'static str>,
     /// The folder of the tree clicked last, and when.
@@ -1831,6 +1834,30 @@ impl ArdoiseApp {
                 },
             ));
         }
+        // A field of a panel may take the file dragged.
+        if self.tree_drag.is_some() && !self.plugins.attach_fields().is_empty() {
+            subscriptions.push(iced::event::listen_with(
+                |event, _status, _window| match event {
+                    iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+                        Some(Message::TreeDragged(position))
+                    }
+                    _ => None,
+                },
+            ));
+        }
+        if self.plugins.field_drag.is_some() {
+            subscriptions.push(iced::event::listen_with(
+                |event, _status, _window| match event {
+                    iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => Some(
+                        Message::Plugin(crate::plugins::PluginMsg::FieldResize(position.y)),
+                    ),
+                    iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                        iced::mouse::Button::Left,
+                    )) => Some(Message::Plugin(crate::plugins::PluginMsg::FieldResizeEnd)),
+                    _ => None,
+                },
+            ));
+        }
         if self.plugin_grid_resizing() {
             subscriptions.push(iced::event::listen_with(
                 |event, _status, _window| match event {
@@ -2555,6 +2582,7 @@ impl Message {
             | Message::WaylandDisplay(_)
             | Message::WindowOpened(_)
             | Message::DragBounds(_)
+            | Message::TreeDragged(_)
             | Message::EverywhereFiles(..)
             | Message::Results(results::ResultsMsg::Rerun_(..))
             | Message::Results(results::ResultsMsg::Exported(_))
@@ -3478,10 +3506,11 @@ impl ArdoiseApp {
                 Task::none()
             }
             Message::FilesDrag(drag) => self.files_dragged(drag),
-            Message::DragBounds(bounds) => {
-                self.drag_bounds = bounds;
+            Message::DragBounds(places) => {
+                self.drag_bounds = Some(places);
                 Task::none()
             }
+            Message::TreeDragged(at) => self.tree_dragged(at),
             Message::FilesDroppedAt(paths, at, bounds) => self.files_dropped_at(paths, at, bounds),
             Message::TreeBlur => {
                 self.tree_focus = false;
@@ -3510,6 +3539,10 @@ impl ArdoiseApp {
             Message::TreeRelease => {
                 let drag = self.tree_drag.take();
                 let target = self.projects.drop_target.take();
+                self.drag_bounds = None;
+                if let (Some((source, _)), Some(field)) = (&drag, self.plugins.attach_over.take()) {
+                    return self.attach(&field, vec![source.clone()]);
+                }
                 if let (Some((source, true)), Some(dir)) = (drag, target) {
                     self.overlay = ActiveOverlay::ConfirmMove(source, dir);
                 }
@@ -5815,6 +5848,10 @@ impl ArdoiseApp {
                 // With the keyboard in a terminal, Escape is its program's:
                 // nothing closes under it.
                 if self.plugins.screen_focus.is_some() && self.overlay == ActiveOverlay::None {
+                    return Task::none();
+                }
+                // The completions of an editor of a panel close alone.
+                if self.overlay == ActiveOverlay::None && self.plugins.completion.take().is_some() {
                     return Task::none();
                 }
                 // A dialog of a plugin is over everything but the overlays
@@ -9504,6 +9541,8 @@ pub(crate) use completion::Floating;
 mod finder;
 #[path = "app/lint.rs"]
 mod lint;
+#[path = "app/plugin_field.rs"]
+pub(crate) mod plugin_field;
 #[path = "app/plugin_grid.rs"]
 mod plugin_grid;
 #[path = "app/plugins.rs"]
