@@ -406,12 +406,42 @@ fn draw<'a>(
                     ))
                 }),
             };
-            let mut field: Element<'a, Message> =
-                if *focus || submit_back.is_some() || cancel.is_some() {
-                    super::field::Field::new(input, grab, keys).into()
-                } else {
-                    input.into()
+            let (k, name) = (key.clone(), id.clone());
+            let slot = (key.clone(), id.clone());
+            let asked = plugins.field_act.as_ref().filter(|(of, _)| *of == slot);
+            let field = super::field::Field::new(input, grab, keys).menu(super::field::Menu {
+                value: shown,
+                opens: Box::new(move |selected| {
+                    Message::Plugin(PluginMsg::FieldMenu(
+                        k.0.clone(),
+                        k.1.clone(),
+                        name.clone(),
+                        selected,
+                    ))
+                }),
+                act: asked.map(|(_, act)| (*act, Message::Plugin(PluginMsg::FieldActed))),
+            });
+            // What is hidden is not copied.
+            let copied = plugins.field_selected && (!*secret || revealed);
+            let filled = !shown.is_empty();
+            let mut field = crate::pointer_area::context_menu(field, move || {
+                use super::field::Act;
+                use crate::app::context_menus::{grouped, keyed, plain, platform_key};
+                let entry = |on: bool, label, letter: &str, act| {
+                    let ((plugin, panel), id) = slot.clone();
+                    let message = Message::Plugin(PluginMsg::FieldAct(plugin, panel, id, act));
+                    keyed(on, label, platform_key(letter), message)
                 };
+                let entries = grouped(vec![
+                    vec![
+                        entry(copied, t!("ctx.cut"), "X", Act::Cut),
+                        entry(copied, t!("ctx.copy"), "C", Act::Copy),
+                        entry(true, t!("ctx.paste"), "V", Act::Paste),
+                    ],
+                    vec![entry(filled, t!("ctx.select_all"), "A", Act::SelectAll)],
+                ]);
+                plain(&entries, 220.0, dark)
+            });
             if *secret {
                 // The eye shows what is typed, or hides it again.
                 let msg =

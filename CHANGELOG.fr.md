@@ -1,5 +1,10 @@
 # Journal des modifications
 
+## [2.21.1] - 2026-12-08
+
+### Ajouté
+- Champs des panneaux des plugins : un menu au clic droit, avec couper, copier, coller et sélectionner tout.
+
 ## [2.21.0] - 2026-12-07
 
 ### Ajouté

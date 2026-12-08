@@ -1,6 +1,7 @@
 //! A field of a panel that does what a search asks: it takes the keyboard
 //! when it appears, Shift+Enter and F3 go through the results, and Escape
-//! closes it.
+//! closes it. Any field does what its right-click menu asks, as its own keys
+//! would.
 
 use iced::advanced::widget::{tree, Operation, Tree};
 use iced::advanced::{layout, overlay, renderer, Clipboard, Layout, Shell, Widget};
@@ -23,8 +24,41 @@ pub struct Keys {
     pub cancel: Option<Message>,
 }
 
+/// What the menu of a field asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Act {
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+impl Act {
+    /// The key of the field that does it, with Ctrl (Cmd on macOS).
+    fn key(self) -> (&'static str, keyboard::key::Code) {
+        use keyboard::key::Code;
+        match self {
+            Act::Cut => ("x", Code::KeyX),
+            Act::Copy => ("c", Code::KeyC),
+            Act::Paste => ("v", Code::KeyV),
+            Act::SelectAll => ("a", Code::KeyA),
+        }
+    }
+}
+
+/// The menu of a field, as far as the field is concerned.
+pub struct Menu<'a> {
+    /// Its text.
+    pub value: &'a str,
+    /// Sent when the menu opens: whether some of the text is selected.
+    pub opens: Box<dyn Fn(bool) -> Message + 'a>,
+    /// What the menu asked, and what is sent once it is done.
+    pub act: Option<(Act, Message)>,
+}
+
 pub struct Field<'a> {
     content: Element<'a, Message>,
+    menu: Option<Menu<'a>>,
     /// Sent once the field has taken the keyboard, when it has to.
     grab: Option<Message>,
     keys: Keys,
@@ -40,9 +74,15 @@ impl<'a> Field<'a> {
     ) -> Self {
         Field {
             content: content.into(),
+            menu: None,
             grab,
             keys,
         }
+    }
+
+    pub fn menu(mut self, menu: Menu<'a>) -> Self {
+        self.menu = Some(menu);
+        self
     }
 
     /// What a key sends while the field has the keyboard.
@@ -63,6 +103,8 @@ impl<'a> Field<'a> {
 #[derive(Default)]
 struct State {
     grabbed: bool,
+    /// What the menu asked is done (it is asked until the app hears so).
+    acted: bool,
 }
 
 impl<'a> Widget<Message, Theme, iced::Renderer> for Field<'a> {
@@ -130,6 +172,74 @@ impl<'a> Widget<Message, Theme, iced::Renderer> for Field<'a> {
                 input.focus();
                 input.move_cursor_to_end();
                 shell.publish(grab.clone());
+                shell.request_redraw();
+            }
+        }
+        if let Some(menu) = &self.menu {
+            let input = tree.children[0]
+                .state
+                .downcast_mut::<text_input::State<Paragraph>>();
+            let selected = input.is_focused()
+                && input
+                    .cursor()
+                    .selection(&text_input::Value::new(menu.value))
+                    .is_some();
+            let right = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right));
+            if *event == right && cursor.is_over(layout.bounds()) {
+                shell.publish((menu.opens)(selected));
+            }
+            let state = tree.state.downcast_mut::<State>();
+            let asked = menu.act.as_ref().filter(|_| !state.acted);
+            state.acted = menu.act.is_some();
+            if let Some((act, done)) = asked {
+                if !input.is_focused() {
+                    input.focus();
+                }
+                let (letter, code) = act.key();
+                let key = Key::Character(letter.into());
+                let physical_key = keyboard::key::Physical::Code(code);
+                let modifiers = keyboard::Modifiers::COMMAND;
+                let location = keyboard::Location::Standard;
+                let keys = [
+                    keyboard::Event::ModifiersChanged(modifiers),
+                    keyboard::Event::KeyPressed {
+                        key: key.clone(),
+                        modified_key: key.clone(),
+                        physical_key,
+                        location,
+                        modifiers,
+                        text: None,
+                        repeat: false,
+                    },
+                    keyboard::Event::KeyReleased {
+                        key: key.clone(),
+                        modified_key: key,
+                        physical_key,
+                        location,
+                        modifiers,
+                    },
+                    keyboard::Event::ModifiersChanged(keyboard::Modifiers::empty()),
+                ];
+                // The field hears its own keys; the event under way is still
+                // everyone's.
+                let mut said = Vec::new();
+                let mut own = Shell::new(&mut said);
+                for key in keys {
+                    self.content.as_widget_mut().update(
+                        &mut tree.children[0],
+                        &Event::Keyboard(key),
+                        layout,
+                        cursor,
+                        renderer,
+                        clipboard,
+                        &mut own,
+                        viewport,
+                    );
+                }
+                for message in said {
+                    shell.publish(message);
+                }
+                shell.publish(done.clone());
                 shell.request_redraw();
             }
         }

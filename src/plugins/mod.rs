@@ -5,7 +5,7 @@
 //! drawn by [`render`].
 
 mod commit_graph;
-mod field;
+pub mod field;
 pub mod grid;
 pub mod host;
 pub mod migrate;
@@ -191,6 +191,11 @@ pub enum PluginMsg {
     ScreenAction(String, String, String, String),
     /// A field that had to take the keyboard has it.
     FieldFocused(String, String, String),
+    /// The right-click menu of a field opened (whether some of its text is
+    /// selected), asks something of the field, which did it.
+    FieldMenu(String, String, String, bool),
+    FieldAct(String, String, String, field::Act),
+    FieldActed,
     /// Escape in a field that closes: what to send.
     FieldCancel(String, String, String),
     /// A paste on a screen (wrapped as a bracketed paste or not).
@@ -394,6 +399,10 @@ pub struct Plugins {
     /// The fields that took the keyboard when they appeared, not to take it
     /// again.
     pub autofocused: std::collections::HashSet<(PanelKey, String)>,
+    /// Some of the text of the field whose menu opened last is selected.
+    pub field_selected: bool,
+    /// What the menu of a field asks of it.
+    pub field_act: Option<((PanelKey, String), field::Act)>,
     /// What is only seen of the grids of the panels, and the one that has
     /// the keyboard.
     pub grids: HashMap<grid::GridKey, grid::GridView>,
