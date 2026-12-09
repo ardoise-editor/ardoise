@@ -955,7 +955,12 @@ fn draw<'a>(
             bottom,
             height,
         } => {
-            let s = scrollable(draw(plugins, key, child, dark, depth + 1))
+            // A little room above the first line: the accent of a capital
+            // (the É of "État") rises above it, and the edge of the scroll
+            // cut it off.
+            let content = container(draw(plugins, key, child, dark, depth + 1))
+                .padding(iced::Padding::ZERO.top(SCROLL_TOP));
+            let s = scrollable(content)
                 .style(se_theme::Scrollbar { dark }.style())
                 .height(height.map_or(Length::Fill, Length::Fixed))
                 .width(Length::Fill);
@@ -967,6 +972,9 @@ fn draw<'a>(
         }
     }
 }
+
+/// The room above the first line of a scroll, for the accents of capitals.
+const SCROLL_TOP: f32 = 2.0;
 
 /// What finds an editor of a panel in the window.
 pub fn field_id(slot: &super::grid::GridKey) -> iced::widget::Id {

@@ -7,6 +7,7 @@
 - Plugins : dans une fenêtre, une note placée juste avant le pied reste au-dessus de lui, visible même quand le formulaire défile (le résultat d’un test de connexion). Une note qui annonce une réussite est verte, avec une coche.
 
 ### Corrigé
+- Plugins : une majuscule accentuée en première ligne d’une liste qui défile (le É de « État ») garde son accent : le bord de la liste le coupait.
 - Plugins : les numéros des lignes d’une grille se suivent d’une page à l’autre (501, 502… en deuxième page de 500) quand le plugin dit combien la précèdent ; ils repartaient de 1 (SDK des plugins 0.24).
 - Plugins : une fenêtre avec un choix, une case ou un bouton dans son corps a la largeur d’un formulaire, comme celle à champs : les fenêtres d’un plugin ne changent plus de largeur de l’une à l’autre.
 - Plugins : un onglet de plugin au premier plan à la fermeture revient au premier plan, affiché : un éditeur vide tenait sa place jusqu’à un clic sur un onglet.

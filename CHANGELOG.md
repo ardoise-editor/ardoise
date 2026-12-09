@@ -7,6 +7,7 @@
 - Plugins: in a window, a note just before the footer stays above it, in sight however far the form is scrolled (the result of a connection test). A note that tells of a success is green, with a check.
 
 ### Fixed
+- Plugins: an accented capital on the first line of a scrolling list (the É of "État") keeps its accent: the edge of the list cut it off.
 - Plugins: the numbers of the rows of a grid go on from a page to the next (501, 502… on the second page of 500) when the plugin says how many come before; they started again at 1 (plugin SDK 0.24).
 - Plugins: a dialog with a choice, a box or a button in its body has the width of a form, as one with fields: the dialogs of a plugin no longer change width from one to the next.
 - Plugins: a tab of a plugin in front when the editor closed comes back in front, shown: an empty editor stood in its place until a tab was clicked.
