@@ -126,6 +126,43 @@ pub async fn load(source: Source) -> Option<Picture> {
     .flatten()
 }
 
+/// A picture made small, with its size.
+#[derive(Debug, Clone)]
+pub struct Thumbnail {
+    pub handle: image::Handle,
+    pub size: (u32, u32),
+}
+
+/// The largest side of a picture made small.
+const THUMBNAIL: u32 = 512;
+
+/// Reads a picture of the disk and makes it small, off the interface thread.
+pub async fn thumbnail(path: PathBuf) -> Option<Thumbnail> {
+    let read = move || {
+        let meta = std::fs::metadata(&path).ok()?;
+        if !meta.is_file() || meta.len() > 6 * MAX_BYTES {
+            return None;
+        }
+        let file = std::io::BufReader::new(std::fs::File::open(&path).ok()?);
+        let mut reader = ::image::ImageReader::new(file).with_guessed_format().ok()?;
+        let mut limits = ::image::Limits::default();
+        limits.max_image_width = Some(2 * MAX_SIDE);
+        limits.max_image_height = Some(2 * MAX_SIDE);
+        reader.limits(limits);
+        let mut whole = reader.decode().ok()?;
+        if whole.width().max(whole.height()) > THUMBNAIL {
+            whole = whole.thumbnail(THUMBNAIL, THUMBNAIL);
+        }
+        let pixels = whole.into_rgba8();
+        let size = pixels.dimensions();
+        Some(Thumbnail {
+            handle: image::Handle::from_rgba(size.0, size.1, pixels.into_raw()),
+            size,
+        })
+    };
+    tokio::task::spawn_blocking(read).await.ok().flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

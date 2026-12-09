@@ -15,27 +15,29 @@ fn offset_of(text: &str, line: usize, column: usize) -> usize {
     let mut offset = 0;
     for (i, l) in text.split('\n').enumerate() {
         if i == line {
-            return offset + column.min(l.chars().count());
+            // The column of a cursor is in bytes.
+            return offset + l.char_indices().take_while(|(at, _)| *at < column).count();
         }
         offset += l.chars().count() + 1;
     }
     offset
 }
 
-/// Where a character of a text is: line, column.
+/// Where a character of a text is: line, column (in bytes, as a cursor says
+/// it).
 fn position_of(text: &str, offset: usize) -> (usize, usize) {
     let mut left = offset;
     for (i, l) in text.split('\n').enumerate() {
         let n = l.chars().count();
         if left <= n {
-            return (i, left);
+            return (i, l.char_indices().nth(left).map_or(l.len(), |(at, _)| at));
         }
         left -= n + 1;
     }
     let lines: Vec<&str> = text.split('\n').collect();
     (
         lines.len().saturating_sub(1),
-        lines.last().map_or(0, |l| l.chars().count()),
+        lines.last().map_or(0, |l| l.len()),
     )
 }
 
@@ -69,9 +71,9 @@ fn editor_completes(node: &Node, id: &str) -> bool {
             completion,
             ..
         } => this == id && *completion,
-        Node::Column { children, .. } | Node::Row { children, .. } => {
-            children.iter().any(|c| editor_completes(c, id))
-        }
+        Node::Column { children, .. }
+        | Node::Row { children, .. }
+        | Node::Card { children, .. } => children.iter().any(|c| editor_completes(c, id)),
         Node::Scroll { child, .. } => editor_completes(child, id),
         Node::Split { first, second, .. } => {
             editor_completes(first, id) || editor_completes(second, id)
@@ -401,6 +403,7 @@ impl ArdoiseApp {
         &mut self,
         slot: GridKey,
         typed: Option<char>,
+        edited: bool,
     ) -> Task<Message> {
         self.plugins.grid_focus = None;
         self.plugins.panel_focus = None;
@@ -410,6 +413,15 @@ impl ArdoiseApp {
             .completion
             .as_ref()
             .is_some_and(|c| c.editor == slot);
+        if let Some(asks) = self.trigger_at_cursor(&slot) {
+            if asks && edited {
+                return self.plugin_complete(slot);
+            }
+            if open {
+                self.plugins.completion = None;
+            }
+            return Task::none();
+        }
         match typed {
             Some(c) if c.is_alphanumeric() || c == '_' || c == '.' => {
                 if open || c == '.' {
@@ -424,6 +436,22 @@ impl ArdoiseApp {
                 Task::none()
             }
         }
+    }
+
+    /// Whether the word at the cursor of an editor begins with one of the
+    /// characters its plugin completes after; `None` when it names none.
+    pub(super) fn trigger_at_cursor(&self, slot: &GridKey) -> Option<bool> {
+        let triggers = match self.plugins.field(slot) {
+            Some(Node::Editor { triggers, .. }) if !triggers.is_empty() => triggers,
+            _ => return None,
+        };
+        let (content, _) = self.plugins.editors.get(slot)?;
+        let cursor = content.cursor().position;
+        let line = content.line(cursor.line)?.text.into_owned();
+        let before = line.get(..cursor.column).unwrap_or(&line);
+        let word = before.rsplit(char::is_whitespace).next();
+        let first = word.and_then(|w| w.chars().next());
+        Some(first.is_some_and(|c| triggers.contains(&c)))
     }
 
     /// Asks the plugin what may come at the cursor of one of its editors.
@@ -522,6 +550,10 @@ impl ArdoiseApp {
             .chain(chars[to..].iter())
             .collect();
         *content = iced::widget::text_editor::Content::with_text(&new);
+        self.plugins.has_typed(open.editor.clone(), new.clone());
+        let Some((content, _)) = self.plugins.editors.get_mut(&open.editor) else {
+            return Task::none();
+        };
         let (line, column) = position_of(&new, from + insert.chars().count());
         content.move_to(iced::advanced::text::editor::Cursor {
             position: iced::advanced::text::editor::Position { line, column },
@@ -1115,7 +1147,9 @@ mod tests {
         let text = "select é\nfrom t";
         assert_eq!(offset_of(text, 1, 4), 13);
         assert_eq!(position_of(text, 13), (1, 4));
-        assert_eq!(position_of(text, 8), (0, 8));
+        assert_eq!(position_of(text, 8), (0, 9));
+        assert_eq!(offset_of(text, 0, 9), 8);
+        assert_eq!(offset_of(text, 0, 99), 8);
         assert_eq!(word_start("from us", 7), 5);
         assert_eq!(word_start("a.b_c", 5), 2);
     }

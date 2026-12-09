@@ -1440,7 +1440,7 @@ impl ArdoiseApp {
                     _ => None,
                 };
                 content.perform(action);
-                let touched = self.plugin_editor_touched(slot.clone(), typed);
+                let touched = self.plugin_editor_touched(slot.clone(), typed, edit);
                 let Some((content, _)) = self.plugins.editors.get_mut(&slot) else {
                     return touched;
                 };
@@ -1458,6 +1458,34 @@ impl ArdoiseApp {
                     );
                 }
                 touched
+            }
+            PluginMsg::FieldPaste(slot) => self.paste_in_field(slot),
+            PluginMsg::FieldPasted(slot, pasted) => self.pasted_in_field(slot, pasted),
+            PluginMsg::FieldResizeStart(slot) => {
+                self.field_resize_start(slot);
+                Task::none()
+            }
+            PluginMsg::FieldResize(y) => {
+                self.field_resize(y);
+                Task::none()
+            }
+            PluginMsg::FieldResizeEnd => {
+                self.field_resize_end();
+                Task::none()
+            }
+            PluginMsg::FieldResizeReset(slot) => {
+                self.field_resize_reset(slot);
+                Task::none()
+            }
+            PluginMsg::PictureRead(path, picture) => {
+                // Gone from the panel meanwhile: not kept.
+                if let Some(kept) = self.plugins.pictures.get_mut(&path) {
+                    *kept = picture;
+                }
+                Task::none()
+            }
+            PluginMsg::CompletionKey(key) => {
+                self.plugin_completion_key(key).unwrap_or_else(Task::none)
             }
             PluginMsg::Reveal(plugin, panel, field) => {
                 let slot = ((plugin, panel), field);
@@ -2089,6 +2117,7 @@ impl ArdoiseApp {
                                     self.plugin_grids_follow(&key),
                                     self.screen_follows(&key),
                                     self.plugins.diff_line_shown(&key),
+                                    self.plugin_pictures(),
                                 ]);
                             }
                         }

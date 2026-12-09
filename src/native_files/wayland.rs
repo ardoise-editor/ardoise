@@ -52,7 +52,18 @@ enum Command {
     Read(oneshot::Sender<Option<String>>),
     /// The text of the clipboard, for the window, which waits for it.
     Text(std::sync::mpsc::Sender<Option<String>>),
+    Picture(oneshot::Sender<Option<(Vec<u8>, &'static str)>>),
 }
+
+/// The types of a picture that are read, the best first, and the extension
+/// of their files.
+const PICTURE_TYPES: [(&str, &str); 4] = [
+    ("image/png", "png"),
+    ("image/jpeg", "jpg"),
+    ("image/webp", "webp"),
+    ("image/gif", "gif"),
+];
+const MOST_PICTURE: usize = 64 * 1024 * 1024;
 
 /// The types of a text, the best first.
 const TEXT_TYPES: [&str; 4] = [
@@ -71,6 +82,12 @@ fn text_type(offered: &[String]) -> Option<&'static str> {
     TEXT_TYPES
         .into_iter()
         .find(|wanted| offered.iter().any(|o| o == wanted))
+}
+
+fn picture_type(offered: &[String]) -> Option<(&'static str, &'static str)> {
+    PICTURE_TYPES
+        .into_iter()
+        .find(|(wanted, _)| offered.iter().any(|o| o == wanted))
 }
 
 /// The text of the clipboard, as the window reads it: at once. `None` when
@@ -155,6 +172,20 @@ pub async fn read() -> Option<String> {
     answer.await.ok().flatten()
 }
 
+/// Whether the clipboard is read here.
+pub fn ready() -> bool {
+    READY.load(Ordering::Relaxed)
+}
+
+/// The picture the clipboard holds, and the extension of its file.
+pub async fn picture() -> Option<(Vec<u8>, &'static str)> {
+    let (reply, answer) = oneshot::channel();
+    if !send(Command::Picture(reply)) {
+        return None;
+    }
+    answer.await.ok().flatten()
+}
+
 #[derive(Default)]
 struct Seat {
     keyboard: Option<WlKeyboard>,
@@ -207,6 +238,7 @@ fn work(connection: Connection, commands: Channel<Command>) -> Option<()> {
                     Command::Copy(paths, cut) => state.set_selection(paths, cut),
                     Command::Read(reply) => state.read_selection(reply),
                     Command::Text(reply) => state.read_text(reply),
+                    Command::Picture(reply) => state.read_picture(reply),
                 }
             }
         })
@@ -227,7 +259,7 @@ fn non_blocking(fd: std::os::fd::RawFd) -> bool {
 
 impl State {
     /// Reads a pipe to its end, without waiting on it, then calls `done`.
-    fn receive(&self, pipe: ReadPipe, most: usize, done: impl FnOnce(String) + 'static) {
+    fn receive(&self, pipe: ReadPipe, most: usize, done: impl FnOnce(Vec<u8>) + 'static) {
         if !non_blocking(pipe.as_raw_fd()) {
             return;
         }
@@ -251,7 +283,7 @@ impl State {
                 }
             }
             if let Some(done) = done.take() {
-                done(String::from_utf8_lossy(&text).into_owned());
+                done(std::mem::take(&mut text));
             }
             PostAction::Remove
         });
@@ -281,7 +313,7 @@ impl State {
             .and_then(|offer| offer.receive(URI_LIST.to_string()).ok());
         match pipe {
             Some(pipe) => self.receive(pipe, MOST, move |text| {
-                let files = listed_files(&text);
+                let files = listed_files(&String::from_utf8_lossy(&text));
                 let lines: Vec<_> = files.iter().map(|p| p.to_string_lossy()).collect();
                 let _ = reply.send((!lines.is_empty()).then(|| lines.join("\n")));
             }),
@@ -302,8 +334,27 @@ impl State {
         match pipe {
             // Lines end as the editor writes them.
             Some(pipe) => self.receive(pipe, MOST_TEXT, move |text| {
+                let text = String::from_utf8_lossy(&text);
                 let text = text.replace("\r\n", "\n").replace('\r', "\n");
                 let _ = reply.send((!text.is_empty()).then_some(text));
+            }),
+            None => {
+                let _ = reply.send(None);
+            }
+        }
+    }
+
+    fn read_picture(&mut self, reply: oneshot::Sender<Option<(Vec<u8>, &'static str)>>) {
+        let found = self
+            .seat()
+            .and_then(|s| s.device.as_ref()?.data().selection_offer())
+            .and_then(|offer| {
+                let (mime, extension) = offer.with_mime_types(picture_type)?;
+                Some((offer.receive(mime.to_string()).ok()?, extension))
+            });
+        match found {
+            Some((pipe, extension)) => self.receive(pipe, MOST_PICTURE, move |bytes| {
+                let _ = reply.send((!bytes.is_empty()).then_some((bytes, extension)));
             }),
             None => {
                 let _ = reply.send(None);
@@ -366,7 +417,7 @@ impl DataDeviceHandler for State {
             return;
         };
         self.receive(pipe, MOST, move |text| {
-            let files = listed_files(&text);
+            let files = listed_files(&String::from_utf8_lossy(&text));
             offer.finish();
             offer.destroy();
             Self::tell(if files.is_empty() {
@@ -596,6 +647,11 @@ mod tests {
         );
         assert_eq!(text_type(&offered(&["text/plain"])), Some("text/plain"));
         assert_eq!(text_type(&offered(&["image/png", "text/uri-list"])), None);
+        assert_eq!(
+            picture_type(&offered(&["text/html", "image/jpeg", "image/png"])),
+            Some(("image/png", "png"))
+        );
+        assert_eq!(picture_type(&offered(&["image/tiff"])), None);
         // Without a connection, the library is left to read.
         assert_eq!(clipboard_text(), None);
     }
