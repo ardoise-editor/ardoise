@@ -7,6 +7,7 @@
 - Plugins: in a window, a note just before the footer stays above it, in sight however far the form is scrolled (the result of a connection test). A note that tells of a success is green, with a check.
 
 ### Fixed
+- Plugins: a tab of a plugin in front when the editor closed comes back in front, shown: an empty editor stood in its place until a tab was clicked.
 - Plugins: a window with tabs keeps its size from one tab to the other (the table designer, the health of the Database plugin): it moved, and its tabs with it, under the mouse.
 - Plugins: the right-click menu of a cell of a grid draws the lines between groups, the pictos and what deletes in red, as the menus of the trees do: a line was an empty item.
 

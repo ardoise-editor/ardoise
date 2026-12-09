@@ -822,10 +822,11 @@ impl ArdoiseApp {
             plugin_tabs,
             // The requests of the API are the API plugin's.
             api_tabs: Vec::new(),
+            // A tab of a plugin in front comes back in front too.
             active_file: self
                 .current_file
                 .as_ref()
-                .filter(|p| !is_virtual(p))
+                .filter(|p| !is_virtual(p) || self.plugins.tabs.contains_key(*p))
                 .map(|p| p.to_string_lossy().into_owned()),
             untitled_counter: self.untitled_counter,
             // The links of the copies of remote files are the plugin's now.
@@ -1008,12 +1009,17 @@ impl ArdoiseApp {
             .active_file
             .as_deref()
             .map(PathBuf::from)
-            .filter(|p| self.file_cache.contains_key(p))
+            .filter(|p| self.file_cache.contains_key(p) || self.plugins.tabs.contains_key(p))
             .or_else(|| self.sidebar.files().first().cloned());
 
         let Some(path) = active_path else {
             return Task::none();
         };
+        // A tab of a plugin: shown, and so asked of its plugin. It was left
+        // unshown, an empty editor in its place.
+        if self.plugins.tabs.contains_key(&path) {
+            return self.activate(path);
+        }
         match self.file_cache.remove(&path) {
             Some(buffer) if buffer.content.is_some() => {
                 // Modified here and there while the app was closed?

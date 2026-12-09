@@ -3459,6 +3459,15 @@ mod tab_tests {
             session.plugin_tabs,
             vec![renamed.to_string_lossy().into_owned()]
         );
+        // In front, it comes back in front at the next run, shown: not an
+        // empty editor in its place until it is clicked.
+        assert_eq!(
+            session.active_file,
+            Some(renamed.to_string_lossy().into_owned())
+        );
+        let mut next = app_with_plugin();
+        let _ = next.restore_session(session.clone());
+        assert_eq!(next.current_file.as_ref(), Some(&renamed));
         // A bad id is refused.
         from_plugin(
             &mut app,
