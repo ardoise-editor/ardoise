@@ -1877,6 +1877,33 @@ fn offered(options: &[String], more: &[String], selected: Option<&str>) -> Vec<S
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_note_just_before_the_footer_of_a_window_is_kept_out_of_its_body() {
+        use ardoise_plugin::ui::{column, footer, input, notice, text, Tone};
+        let plugins = crate::plugins::Plugins::default();
+        let key = ("p".to_string(), "window".to_string());
+        let parts = |node| {
+            let parts = super::dialog_parts(&plugins, &key, &node, true);
+            (parts.status.is_some(), parts.footer.is_some())
+        };
+        let said = notice("Connection succeeded", Tone::Good);
+        // Before the footer: above it, out of the scroll.
+        assert_eq!(
+            parts(column([input("a", "", ""), said.clone(), footer([], [])])),
+            (true, true)
+        );
+        // Elsewhere, or without a footer, it is part of the body.
+        assert_eq!(
+            parts(column([said.clone(), input("a", "", ""), footer([], [])])),
+            (false, true)
+        );
+        assert_eq!(parts(column([input("a", "", ""), said])), (false, false));
+        assert_eq!(
+            parts(column([text("no note"), footer([], [])])),
+            (false, true)
+        );
+    }
+
+    #[test]
     fn a_menu_has_lines_between_its_groups_and_its_items_send_their_action() {
         use ardoise_plugin::ui::MenuItem;
         let items = [
