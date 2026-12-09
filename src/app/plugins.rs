@@ -335,6 +335,9 @@ impl ArdoiseApp {
                 });
                 frame.head = Some(head);
                 frame.on_close = Some(close());
+                // A window with tabs keeps its size from one tab to the
+                // other: it doesn't jump, and its tabs stay under the mouse.
+                let tabbed = parts.tabs.is_some();
                 frame.tabs = parts.tabs;
                 frame.footer = parts.footer;
                 let body = container(
@@ -345,6 +348,11 @@ impl ArdoiseApp {
                     .width(Length::Fill)
                     .style(se_theme::Scrollbar { dark }.style()),
                 )
+                .height(if tabbed {
+                    Length::Fixed(tabbed_body_height(self.config.window_height))
+                } else {
+                    Length::Shrink
+                })
                 .max_height(crate::popin::MAX_BODY);
                 let body: Element<'a, Message> = match parts.status {
                     Some(status) => iced::widget::column![body, status].spacing(12).into(),
@@ -2881,6 +2889,12 @@ fn panel_icon(icon: Option<&str>, title: &str) -> String {
     }
 }
 
+/// The height of the body of a window of a plugin that has tabs: the most a
+/// body takes, or less in a low window (its head, tabs and footer stay in).
+fn tabbed_body_height(window_height: f32) -> f32 {
+    (window_height - 300.0).clamp(160.0, crate::popin::MAX_BODY)
+}
+
 /// The buttons of the panels of the plugins at a place: lit, name.
 #[cfg(test)]
 fn plugin_buttons(app: &ArdoiseApp, dock: Dock) -> Vec<(bool, String)> {
@@ -2894,6 +2908,15 @@ fn plugin_buttons(app: &ArdoiseApp, dock: Dock) -> Vec<(bool, String)> {
 #[cfg(test)]
 mod icon_tests {
     use super::panel_icon;
+
+    #[test]
+    fn a_window_with_tabs_keeps_its_height_and_fits_a_low_window() {
+        // The same for every tab: the most a body is high.
+        assert_eq!(super::tabbed_body_height(900.0), crate::popin::MAX_BODY);
+        assert_eq!(super::tabbed_body_height(600.0), 300.0);
+        // Never squashed to nothing.
+        assert_eq!(super::tabbed_body_height(200.0), 160.0);
+    }
 
     #[test]
     fn a_panel_without_a_glyph_shows_the_letter_of_its_title() {

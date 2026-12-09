@@ -7,6 +7,7 @@
 - Plugins : dans une fenêtre, une note placée juste avant le pied reste au-dessus de lui, visible même quand le formulaire défile (le résultat d’un test de connexion). Une note qui annonce une réussite est verte, avec une coche.
 
 ### Corrigé
+- Plugins : une fenêtre à onglets garde sa taille d’un onglet à l’autre (le concepteur de table, la santé du plugin Base de données) : elle se déplaçait, et ses onglets avec, sous la souris.
 - Plugins : le menu clic droit d’une cellule de grille dessine les traits entre les groupes, les pictos et ce qui supprime en rouge, comme les menus des arbres : un trait y était une entrée vide.
 
 ## [2.22.0] - 2026-12-08
