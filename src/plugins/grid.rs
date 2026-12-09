@@ -262,11 +262,7 @@ pub fn view<'a>(
     for (r, grid_row) in grid.rows.iter().enumerate().take(last).skip(first) {
         let state = grid_row.state;
         let mut line = row![gutter_cell(
-            if state == RowState::New {
-                "+".to_string()
-            } else {
-                (r + 1).to_string()
-            },
+            row_number(grid, r),
             if focus.is_some_and(|f| f.0 == r) || state == RowState::New {
                 p.accent
             } else {
@@ -455,6 +451,15 @@ pub fn edit_id() -> iced::widget::Id {
 }
 
 /// What a key does to a grid that has the keyboard (none: not for it).
+/// What the margin says of row `r`: its number, going on from the rows of
+/// the pages before (`first_row`), or `+` for a row not saved yet.
+fn row_number(grid: &Grid, r: usize) -> String {
+    match grid.rows.get(r) {
+        Some(row) if row.state == RowState::New => "+".to_string(),
+        _ => (grid.first_row + r + 1).to_string(),
+    }
+}
+
 pub fn key(grid: &Grid, key: &str, ctrl: bool, shift: bool) -> Option<GridEvent> {
     if grid.editing.is_some() {
         return (key == "Escape").then_some(GridEvent::Cancel);
@@ -552,6 +557,19 @@ pub fn dragged(width: f32, dx: f32) -> f32 {
 mod tests {
     use super::*;
     use ardoise_plugin::ui::{grid, GridCell, GridColumn, GridEditing, GridRow};
+
+    #[test]
+    fn the_numbers_go_on_from_the_pages_before() {
+        let mut g = three_by_two();
+        assert_eq!(row_number(&g, 0), "1");
+        // The second page of 500 rows: 501, 502…
+        g.first_row = 500;
+        assert_eq!(row_number(&g, 0), "501");
+        assert_eq!(row_number(&g, 2), "503");
+        // A row not saved yet has no number.
+        g.rows[1].state = RowState::New;
+        assert_eq!(row_number(&g, 1), "+");
+    }
 
     fn three_by_two() -> Grid {
         grid(
