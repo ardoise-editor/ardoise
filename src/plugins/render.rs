@@ -33,6 +33,10 @@ pub struct DialogParts<'a> {
     pub tabs: Option<Element<'a, Message>>,
     pub body: Element<'a, Message>,
     pub footer: Option<crate::popin::Actions<'a, Message>>,
+    /// A note just before the footer (what a test of the form said): it
+    /// stays above the footer, in sight however far the body is scrolled.
+    /// Ardoise 2.23.
+    pub status: Option<Element<'a, Message>>,
     /// A dialog with fields or tabs is a form: wider, and it stays when the
     /// backdrop is clicked.
     pub form: bool,
@@ -77,6 +81,12 @@ pub fn dialog_parts<'a>(
         }
         _ => (None, rest),
     };
+    let (status, rest) = match rest.split_last() {
+        Some((Node::Notice { text: said, tone }, rest)) if footer.is_some() => {
+            (Some(notice(dark, said, *tone)), rest)
+        }
+        _ => (None, rest),
+    };
     let body = column(rest.iter().map(|c| draw(plugins, key, c, dark, 1)))
         .spacing(spacing)
         .width(Length::Fill)
@@ -85,6 +95,7 @@ pub fn dialog_parts<'a>(
         tabs,
         body,
         footer,
+        status,
         form,
     }
 }
@@ -1125,16 +1136,21 @@ pub(crate) fn tone_of(tone: Tone) -> se_theme::Tone {
     }
 }
 
-/// A note across the panel: a warning in amber, the rest as information.
+/// A note across the panel: a warning in amber, a success in green, the
+/// rest as information.
 fn notice<'a>(dark: bool, label: &str, tone: Tone) -> Element<'a, Message> {
-    let warn = tone == Tone::Warn;
-    let ink = if warn {
-        se_theme::pill_ink(dark, se_theme::Tone::Warn)
-    } else {
-        se_theme::secondary(dark)
+    // A warning in amber, what went well in green with a check, the rest
+    // as information.
+    let (ink, picto) = match tone {
+        Tone::Warn => (
+            se_theme::pill_ink(dark, se_theme::Tone::Warn),
+            "triangle-alert",
+        ),
+        Tone::Good => (se_theme::pill_ink(dark, se_theme::Tone::Good), "check"),
+        _ => (se_theme::secondary(dark), "info"),
     };
     let mut line = row![].spacing(10).align_y(Alignment::Center);
-    if let Some(mark) = crate::popin::glyph(if warn { "triangle-alert" } else { "info" }, 15.0) {
+    if let Some(mark) = crate::popin::glyph(picto, 15.0) {
         line = line.push(mark.color(ink));
     }
     line = line.push(
@@ -1571,8 +1587,22 @@ pub(super) fn menu_card(
     value: Option<Value>,
     dark: bool,
 ) -> Element<'static, Message> {
+    menu_entries(entries, (280.0, 440.0), dark, |action| {
+        ui(key, action, value.clone())
+    })
+}
+
+/// The items of a context menu, each its picto (or its room), its label, in
+/// red when it cannot be undone, and its key; a line between groups. `on`
+/// is the message of an item, from its action; past `height`, it scrolls.
+pub(super) fn menu_entries(
+    entries: &[ardoise_plugin::ui::MenuItem],
+    (width, height): (f32, f32),
+    dark: bool,
+    on: impl Fn(&str) -> Message,
+) -> Element<'static, Message> {
     let p = se_theme::palette(dark);
-    let mut list = column![].spacing(1).padding(6).width(Length::Fixed(280.0));
+    let mut list = column![].spacing(1).padding(6).width(Length::Fixed(width));
     for entry in entries {
         if entry.separator {
             list = list.push(crate::menu_bar::separator(dark));
@@ -1611,7 +1641,7 @@ pub(super) fn menu_card(
         let item = button(line)
             .padding([6, 10])
             .width(Length::Fill)
-            .on_press_maybe(entry.enabled.then(|| ui(key, &entry.action, value.clone())))
+            .on_press_maybe(entry.enabled.then(|| on(&entry.action)))
             .style(
                 (se_theme::MenuItem {
                     dark,
@@ -1627,7 +1657,7 @@ pub(super) fn menu_card(
             .height(Length::Shrink)
             .style(se_theme::Scrollbar { dark }.style()),
     )
-    .max_height(440)
+    .max_height(height)
     .style(se_theme::card(dark))
     .into()
 }
@@ -1846,6 +1876,35 @@ fn offered(options: &[String], more: &[String], selected: Option<&str>) -> Vec<S
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_menu_has_lines_between_its_groups_and_its_items_send_their_action() {
+        use ardoise_plugin::ui::MenuItem;
+        let items = [
+            MenuItem::new("Copy", "menu:copy").icon("copy"),
+            MenuItem::separator(),
+            MenuItem::new("Mettre NULL", "menu:null"),
+            MenuItem::new("Off", "menu:off").enabled(false),
+            MenuItem::separator(),
+            MenuItem::new("Delete", "menu:delete")
+                .icon("trash-2")
+                .danger(),
+        ];
+        let sent = |label: &str| {
+            let menu = super::menu_entries(&items, (260.0, 680.0), true, |action| {
+                super::ui(&("p".into(), "panel".into()), action, None)
+            });
+            let mut ui = iced_test::Simulator::new(menu);
+            ui.click(label).expect(label);
+            ui.into_messages()
+                .map(|m| format!("{m:?}"))
+                .collect::<Vec<_>>()
+        };
+        assert!(sent("Delete")[0].contains("\"menu:delete\""));
+        assert!(sent("Mettre NULL")[0].contains("\"menu:null\""));
+        // What is off sends nothing.
+        assert!(sent("Off").is_empty());
+    }
+
     #[test]
     fn a_choice_of_font_lists_the_installed_ones_after_its_own_options() {
         let list = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();

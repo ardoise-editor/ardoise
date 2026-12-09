@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Plugins: Cmd/Ctrl+Enter in the editor of a panel presses the button of that panel that names it (Run, in the SQL console of the Database plugin). The other keys stay the editor's.
+- Plugins: in a window, a note just before the footer stays above it, in sight however far the form is scrolled (the result of a connection test). A note that tells of a success is green, with a check.
+
+### Fixed
+- Plugins: the right-click menu of a cell of a grid draws the lines between groups, the pictos and what deletes in red, as the menus of the trees do: a line was an empty item.
+
 ## [2.22.0] - 2026-12-08
 
 ### Added

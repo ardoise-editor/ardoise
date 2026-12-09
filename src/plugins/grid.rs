@@ -360,22 +360,13 @@ pub fn view<'a>(
             } else {
                 let items = grid.menu.clone();
                 let k = key.clone();
+                // Drawn as the menus of the trees: pictos, lines between
+                // groups, what deletes in red.
                 crate::pointer_area::context_menu(hit, move || {
-                    use crate::menu_bar::{disabled_item, item};
-                    let mut list = column![].spacing(1).padding(6).width(Length::Fixed(240.0));
-                    for entry in &items {
-                        list = list.push(if entry.enabled {
-                            item(
-                                entry.label.clone(),
-                                entry.key.clone(),
-                                dark,
-                                msg(&k, id, GridMsg::Menu(entry.action.clone(), r, c)),
-                            )
-                        } else {
-                            disabled_item(entry.label.clone(), dark)
-                        });
-                    }
-                    container(list).style(se_theme::card(dark)).into()
+                    // Room for the whole menu of a cell, which is long.
+                    super::render::menu_entries(&items, (300.0, 680.0), dark, |action| {
+                        msg(&k, id, GridMsg::Menu(action.to_string(), r, c))
+                    })
                 })
             };
             // A click, left or right, picks the cell (the menu and the

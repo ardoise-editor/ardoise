@@ -926,11 +926,10 @@ pub fn key_matches(spec: &str, key: &str, ctrl: bool, alt: bool, shift: bool) ->
     };
     let has = |m: &str| parts.iter().any(|p| p.eq_ignore_ascii_case(m));
     let wants_ctrl = has("ctrl") || has("cmd");
-    !name.is_empty()
-        && name.eq_ignore_ascii_case(key)
-        && wants_ctrl == ctrl
-        && has("alt") == alt
-        && has("shift") == shift
+    // The key the editor calls Return, a plugin may call Enter.
+    let same =
+        name.eq_ignore_ascii_case(key) || (name.eq_ignore_ascii_case("enter") && key == "Return");
+    !name.is_empty() && same && wants_ctrl == ctrl && has("alt") == alt && has("shift") == shift
 }
 
 /// What a `Diff` node asks (see [`Node::Diff`]).

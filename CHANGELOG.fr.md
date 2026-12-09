@@ -1,5 +1,14 @@
 # Journal des modifications
 
+## [Non publié]
+
+### Ajouté
+- Plugins : Cmd/Ctrl+Entrée dans l’éditeur d’un panneau appuie sur le bouton de ce panneau qui porte ce raccourci (Exécuter, dans la console SQL du plugin Base de données). Les autres touches restent à l’éditeur.
+- Plugins : dans une fenêtre, une note placée juste avant le pied reste au-dessus de lui, visible même quand le formulaire défile (le résultat d’un test de connexion). Une note qui annonce une réussite est verte, avec une coche.
+
+### Corrigé
+- Plugins : le menu clic droit d’une cellule de grille dessine les traits entre les groupes, les pictos et ce qui supprime en rouge, comme les menus des arbres : un trait y était une entrée vide.
+
 ## [2.22.0] - 2026-12-08
 
 ### Ajouté

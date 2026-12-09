@@ -309,6 +309,7 @@ impl ArdoiseApp {
                         tabs: None,
                         body: self.plugin_panel_body(key, dark),
                         footer: None,
+                        status: None,
                         form: false,
                     },
                 };
@@ -345,7 +346,11 @@ impl ArdoiseApp {
                     .style(se_theme::Scrollbar { dark }.style()),
                 )
                 .max_height(crate::popin::MAX_BODY);
-                (crate::popin::frame(dark, frame, body.into()), parts.form)
+                let body: Element<'a, Message> = match parts.status {
+                    Some(status) => iced::widget::column![body, status].spacing(12).into(),
+                    None => body.into(),
+                };
+                (crate::popin::frame(dark, frame, body), parts.form)
             });
             shown = crate::floating::modal(shown, card, (!form).then(close), dark, false);
         }

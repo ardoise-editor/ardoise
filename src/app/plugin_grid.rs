@@ -373,10 +373,13 @@ impl ArdoiseApp {
         alt: bool,
         shift: bool,
     ) -> Option<Task<Message>> {
-        if self.plugins.editor_focus.is_some() || self.plugins.grid_focus.is_some() {
-            return None;
-        }
-        let focus = self.plugins.panel_focus.clone()?;
+        // Typing in an editor of a panel, the keys are the editor's, but
+        // Ctrl+Enter: a button of that panel named so (Run, in a console).
+        let focus = match (&self.plugins.editor_focus, &self.plugins.grid_focus) {
+            (Some((panel, _)), _) if ctrl && key == "Return" => panel.clone(),
+            (None, None) => self.plugins.panel_focus.clone()?,
+            _ => return None,
+        };
         let root = self.plugins.views.get(&focus)?;
         let action = crate::plugins::keyed_button(root, key, ctrl, alt, shift)?;
         host::notify(
@@ -794,6 +797,46 @@ mod tests {
             iced::widget::text_editor::Action::Click(iced::Point::ORIGIN),
         ));
         assert!(app.plugins.panel_focus.is_none());
+    }
+
+    #[test]
+    fn ctrl_enter_in_an_editor_of_a_panel_presses_the_button_named_so() {
+        let mut app = app_with_panel(serde_json::json!({
+            "type": "column", "children": [
+                {"type": "editor", "id": "sql", "value": "SELECT 1", "language": "sql"},
+                {"type": "row", "children": [
+                    {"type": "button", "label": "Run", "action": "run", "key": "Ctrl+Enter"},
+                    {"type": "button", "label": "Run all", "action": "all", "key": "Ctrl+Shift+Enter"},
+                    {"type": "button", "label": "Copy", "action": "copy", "key": "Ctrl+C"}
+                ]}
+            ]
+        }));
+        // Typing in the editor of the panel.
+        let _ = app.plugin_editor_touched((key().0, "sql".into()), None, false);
+        assert!(app.plugins.editor_focus.is_some());
+        assert!(app.plugin_panel_key("Return", true, false, false).is_some());
+        assert!(app.plugin_panel_key("Return", true, false, true).is_some());
+        // Its other keys stay the editor's: Ctrl+C copies its text.
+        assert!(app.plugin_panel_key("c", true, false, false).is_none());
+        // Enter alone makes a new line.
+        assert!(app
+            .plugin_panel_key("Return", false, false, false)
+            .is_none());
+        // The name the editor gives the key and the one a plugin writes.
+        assert!(crate::plugins::key_matches(
+            "Ctrl+Enter",
+            "Return",
+            true,
+            false,
+            false
+        ));
+        assert!(!crate::plugins::key_matches(
+            "Ctrl+Enter",
+            "Return",
+            false,
+            false,
+            false
+        ));
     }
 
     #[test]
