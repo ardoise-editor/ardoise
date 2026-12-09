@@ -1638,6 +1638,32 @@ impl ArdoiseApp {
                 self.plugins.field_act = None;
                 Task::none()
             }
+            PluginMsg::EditorAct(plugin, panel, id, act) => {
+                use crate::plugins::field::Act;
+                use iced::widget::text_editor::{Action, Edit};
+                let slot = ((plugin.clone(), panel.clone()), id.clone());
+                let selected = self
+                    .plugins
+                    .editors
+                    .get(&slot)
+                    .and_then(|(content, _)| content.selection())
+                    .filter(|s| !s.is_empty());
+                let action =
+                    |action| Message::Plugin(PluginMsg::EditorAction(plugin, panel, id, action));
+                match act {
+                    Act::Copy => selected.map_or_else(Task::none, iced::clipboard::write),
+                    // An editor only read keeps its text: it is not deleted.
+                    Act::Cut => match selected {
+                        Some(text) => Task::batch([
+                            iced::clipboard::write(text),
+                            self.handle(action(Action::Edit(Edit::Delete))),
+                        ]),
+                        None => Task::none(),
+                    },
+                    Act::Paste => self.paste_in_field(slot),
+                    Act::SelectAll => self.handle(action(Action::SelectAll)),
+                }
+            }
             PluginMsg::FieldCancel(plugin, panel, action) => {
                 // The terminal of the panel takes the keyboard back.
                 let key = (plugin.clone(), panel.clone());

@@ -146,6 +146,24 @@ pub fn view<'a>(
     view: Option<&GridView>,
     dark: bool,
 ) -> Element<'a, Message> {
+    // The width there is, known as it is laid out: the grid is as wide at
+    // least, its bar of the rows at the right edge.
+    let (key, view) = (key.clone(), view.cloned());
+    let grid_view =
+        iced::widget::responsive(move |size| laid_out(&key, grid, view.as_ref(), dark, size.width));
+    container(grid_view)
+        .width(Length::Fill)
+        .height(grid.height.map_or(Length::Fill, Length::Fixed))
+        .into()
+}
+
+fn laid_out<'a>(
+    key: &PanelKey,
+    grid: &'a Grid,
+    view: Option<&GridView>,
+    dark: bool,
+    shown: f32,
+) -> Element<'a, Message> {
     let p = se_theme::palette(dark);
     let id = grid.id.as_str();
     let widths: Vec<f32> = (0..grid.columns.len())
@@ -381,27 +399,32 @@ pub fn view<'a>(
             line = line.push(Space::new().width(Length::Fixed(gap)));
         }
         rows = rows.push(
-            container(line).style(move |_: &iced::Theme| container::Style {
-                background: match state {
-                    RowState::Deleted => Some(iced::Background::Color(iced::Color {
-                        a: 0.16,
-                        ..se_theme::error_color(dark)
-                    })),
-                    RowState::New => Some(iced::Background::Color(iced::Color {
-                        a: 0.12,
-                        ..p.accent
-                    })),
-                    _ => (r % 2 == 1).then_some(iced::Background::Color(iced::Color {
-                        a: 0.35,
-                        ..p.elevated
-                    })),
-                },
-                ..container::Style::default()
-            }),
+            container(line)
+                .width(Length::Fill)
+                .style(move |_: &iced::Theme| container::Style {
+                    background: match state {
+                        RowState::Deleted => Some(iced::Background::Color(iced::Color {
+                            a: 0.16,
+                            ..se_theme::error_color(dark)
+                        })),
+                        RowState::New => Some(iced::Background::Color(iced::Color {
+                            a: 0.12,
+                            ..p.accent
+                        })),
+                        _ => (r % 2 == 1).then_some(iced::Background::Color(iced::Color {
+                            a: 0.35,
+                            ..p.elevated
+                        })),
+                    },
+                    ..container::Style::default()
+                }),
         );
     }
     rows = rows.push(Space::new().height(count.saturating_sub(last) as f32 * ROW_HEIGHT));
 
+    // As wide as what is shown at least: the bar of the rows stays at the
+    // right edge, the stripes of the rows go up to it.
+    let wide = total.max(shown);
     let k = key.clone();
     let vertical = scrollable(rows)
         .id(scroll_id(key, id))
@@ -413,9 +436,9 @@ pub fn view<'a>(
             )
         })
         .style(se_theme::Scrollbar { dark }.style())
-        .width(Length::Fixed(total))
+        .width(Length::Fixed(wide))
         .height(Length::Fill);
-    let mut top = column![header].width(Length::Fixed(total));
+    let mut top = column![header].width(Length::Fixed(wide));
     if let Some(filters) = filters {
         top = top.push(filters);
     }
@@ -450,7 +473,6 @@ pub fn edit_id() -> iced::widget::Id {
     iced::widget::Id::new("plugin-grid-edit")
 }
 
-/// What a key does to a grid that has the keyboard (none: not for it).
 /// What the margin says of row `r`: its number, going on from the rows of
 /// the pages before (`first_row`), or `+` for a row not saved yet.
 fn row_number(grid: &Grid, r: usize) -> String {
@@ -460,6 +482,7 @@ fn row_number(grid: &Grid, r: usize) -> String {
     }
 }
 
+/// What a key does to a grid that has the keyboard (none: not for it).
 pub fn key(grid: &Grid, key: &str, ctrl: bool, shift: bool) -> Option<GridEvent> {
     if grid.editing.is_some() {
         return (key == "Escape").then_some(GridEvent::Cancel);
@@ -515,9 +538,10 @@ pub fn key(grid: &Grid, key: &str, ctrl: bool, shift: bool) -> Option<GridEvent>
         }
         "Enter" | "F2" => Some(GridEvent::Open { row: r, col: c }),
         "Delete" => Some(GridEvent::Delete),
+        // All of it, the cursor left at the top: the grid stays where it is.
         "a" | "A" if ctrl => Some(GridEvent::Select {
-            anchor: (0, 0),
-            cursor: (rows - 1, cols - 1),
+            anchor: (rows - 1, cols - 1),
+            cursor: (0, 0),
         }),
         "c" | "C" if ctrl => Some(GridEvent::Copy),
         _ => None,
@@ -638,6 +662,11 @@ mod tests {
         assert_eq!(key(&g, "Tab", false, true), to((1, 1)));
         at(&mut g, (1, 0));
         assert_eq!(key(&g, "c", true, false), Some(GridEvent::Copy));
+        // All of it, the cursor at the top: the grid does not jump to the end.
+        assert!(matches!(
+            key(&g, "a", true, false),
+            Some(GridEvent::Select { cursor: (0, 0), anchor }) if anchor != (0, 0)
+        ));
         assert_eq!(key(&g, "x", false, false), None);
         // Typing in a cell: only Escape is the grid's.
         g.editing = Some(GridEditing {

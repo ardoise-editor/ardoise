@@ -714,6 +714,9 @@ pub enum Message {
         ctrl: bool,
         shift: bool,
         alt: bool,
+        /// A widget took the key already (a text field selected all its
+        /// text): a grid that had the keyboard does not take it too.
+        captured: bool,
     },
     EscapePressed,
     /// Enter pressed while a search field might own it; `shift` goes back.
@@ -1666,6 +1669,7 @@ impl ArdoiseApp {
                 ctrl: modifiers.command(),
                 shift: modifiers.shift(),
                 alt: modifiers.alt(),
+                captured: status == Status::Captured,
             })
         });
 
@@ -1761,6 +1765,7 @@ impl ArdoiseApp {
                     ctrl: false,
                     shift: modifiers.shift(),
                     alt: false,
+                    captured: true,
                 })
             }));
         }
@@ -5100,6 +5105,7 @@ impl ArdoiseApp {
                 ctrl,
                 shift,
                 alt,
+                captured,
             } => {
                 // In shortcut capture mode: save the new binding
                 if let Some(target) = self.capturing {
@@ -5182,7 +5188,7 @@ impl ArdoiseApp {
                         return task;
                     }
                 }
-                if let Some(task) = self.plugin_grid_key(&key, ctrl, alt, shift) {
+                if let Some(task) = self.plugin_grid_key(&key, ctrl, alt, shift, captured) {
                     return task;
                 }
                 if let Some(task) = self.plugin_panel_key(&key, ctrl, alt, shift) {

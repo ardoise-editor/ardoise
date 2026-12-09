@@ -525,6 +525,7 @@ mod behavior_tests {
                 ctrl: true,
                 shift,
                 alt: false,
+                captured: false,
             });
         };
         ctrl_tab(&mut app, false);
@@ -1712,6 +1713,7 @@ mod behavior_tests {
             ctrl: false,
             shift: false,
             alt: false,
+            captured: false,
         };
         let _ = app.handle(key("ArrowDown"));
         let ActiveOverlay::References(shown) = &app.overlay else {
@@ -2072,6 +2074,7 @@ mod behavior_tests {
             ctrl,
             shift,
             alt,
+            captured: false,
         });
     }
 
@@ -3289,6 +3292,7 @@ mod keyboard_list_tests {
             ctrl: false,
             shift: false,
             alt: false,
+            captured: false,
         });
     }
 

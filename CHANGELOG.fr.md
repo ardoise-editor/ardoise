@@ -5,8 +5,12 @@
 ### Ajouté
 - Plugins : Cmd/Ctrl+Entrée dans l’éditeur d’un panneau appuie sur le bouton de ce panneau qui porte ce raccourci (Exécuter, dans la console SQL du plugin Base de données). Les autres touches restent à l’éditeur.
 - Plugins : dans une fenêtre, une note placée juste avant le pied reste au-dessus de lui, visible même quand le formulaire défile (le résultat d’un test de connexion). Une note qui annonce une réussite est verte, avec une coche.
+- Plugins : les éditeurs d’un panneau ont un menu au clic droit (couper, copier, coller, sélectionner tout ; copier et sélectionner tout dans un éditeur en lecture seule).
+- Plugins : un éditeur de panneau qui complète propose la suite dès qu’on tape un nom (`SEL`, le début d’une table), comme l’éditeur de fichiers, sauf si la complétion à la frappe est désactivée ; la liste s’affiche par-dessus le texte, sous la ligne du curseur, et ne prend plus la hauteur de l’éditeur.
 
 ### Corrigé
+- Plugins : Ctrl+A (et les autres touches qu’un champ de texte prend) dans un champ d’un panneau ne sélectionne plus aussi la grille du panneau, une fois qu’on y a cliqué.
+- Plugins : la barre de défilement des lignes d’une grille se trouve à son bord droit, et non après sa dernière colonne ; les lignes sont rayées jusqu’à elle. Ctrl+A dans une grille la sélectionne entière sans aller à sa dernière ligne.
 - Plugins : une majuscule accentuée en première ligne d’une liste qui défile (le É de « État ») garde son accent : le bord de la liste le coupait.
 - Plugins : les numéros des lignes d’une grille se suivent d’une page à l’autre (501, 502… en deuxième page de 500) quand le plugin dit combien la précèdent ; ils repartaient de 1 (SDK des plugins 0.24).
 - Plugins : une fenêtre avec un choix, une case ou un bouton dans son corps a la largeur d’un formulaire, comme celle à champs : les fenêtres d’un plugin ne changent plus de largeur de l’une à l’autre.

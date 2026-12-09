@@ -649,7 +649,6 @@ fn draw<'a>(
                     },
                     crate::editor::highlighter::to_format,
                 );
-            let _ = read_only;
             // The list open takes its keys; in a chat, Enter sends and
             // Shift+Enter starts a line; what takes files has its own paste.
             let keys = EditorKeys {
@@ -707,6 +706,21 @@ fn draw<'a>(
                         .height(Length::Fill),
                     );
                 }
+                // The completions, over the text under the line of the
+                // cursor: the editor keeps its height (in a short console the
+                // list under it left no room for the text).
+                if let Some(open) = open.filter(|_| submit.is_none()) {
+                    layers = layers.push(container(completion_list(open, dark)).padding(
+                        iced::Padding {
+                            top: EDITOR_PAD
+                                + (cursor.position.line as f32 + 1.0) * EDITOR_LINE
+                                + 2.0,
+                            left: 4.0,
+                            right: 4.0,
+                            bottom: 0.0,
+                        },
+                    ));
+                }
                 if let Some(mark) = mark {
                     let red = se_theme::error_color(dark);
                     layers = layers.push(
@@ -725,7 +739,28 @@ fn draw<'a>(
                         }),
                     );
                 }
-                layers.into()
+                // Its right-click menu: what one does with its text, only
+                // copy and select when it is only read.
+                let selected = content.selection().is_some_and(|s| !s.is_empty());
+                let menu_slot = slot.clone();
+                crate::pointer_area::context_menu(layers, move || {
+                    use super::field::Act;
+                    use crate::app::context_menus::{grouped, keyed, plain, platform_key};
+                    let entry = |on: bool, label, letter: &str, act| {
+                        let ((plugin, panel), id) = menu_slot.clone();
+                        let message = Message::Plugin(PluginMsg::EditorAct(plugin, panel, id, act));
+                        keyed(on, label, platform_key(letter), message)
+                    };
+                    let entries = grouped(vec![
+                        vec![
+                            entry(selected && !read_only, t!("ctx.cut"), "X", Act::Cut),
+                            entry(selected, t!("ctx.copy"), "C", Act::Copy),
+                            entry(!read_only, t!("ctx.paste"), "V", Act::Paste),
+                        ],
+                        vec![entry(true, t!("ctx.select_all"), "A", Act::SelectAll)],
+                    ]);
+                    plain(&entries, 220.0, dark)
+                })
             };
             let over = plugins.attach_over.as_ref() == Some(&slot);
             let editor = container(editor)
@@ -743,16 +778,13 @@ fn draw<'a>(
             // The completions the plugin gave: under its editor, or above a
             // field one sends from, which is at the bottom. Always as many
             // children, as above.
-            let list = || match open {
+            // Above a field one sends from (at the bottom); over the text
+            // of the others (see the layers).
+            let above = match open.filter(|_| submit.is_some()) {
                 Some(open) => completion_list(open, dark),
                 None => Space::new().into(),
             };
-            let nothing = || Space::new().into();
-            let (above, under) = if submit.is_some() {
-                (list(), nothing())
-            } else {
-                (nothing(), list())
-            };
+            let under: Element<Message> = Space::new().into();
             column![above, edge, editor, under].into()
         }
         Node::Grid(grid) => {

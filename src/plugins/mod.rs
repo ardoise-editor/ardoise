@@ -209,6 +209,8 @@ pub enum PluginMsg {
     FieldMenu(String, String, String, bool),
     FieldAct(String, String, String, field::Act),
     FieldActed,
+    /// An entry of the right-click menu of an editor of a panel.
+    EditorAct(String, String, String, field::Act),
     /// Escape in a field that closes: what to send.
     FieldCancel(String, String, String),
     /// A paste on a screen (wrapped as a bracketed paste or not).

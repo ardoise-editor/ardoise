@@ -5,8 +5,12 @@
 ### Added
 - Plugins: Cmd/Ctrl+Enter in the editor of a panel presses the button of that panel that names it (Run, in the SQL console of the Database plugin). The other keys stay the editor's.
 - Plugins: in a window, a note just before the footer stays above it, in sight however far the form is scrolled (the result of a connection test). A note that tells of a success is green, with a check.
+- Plugins: the editors of a panel have a right-click menu (cut, copy, paste, select all; copy and select all in one that is only read).
+- Plugins: an editor of a panel that completes asks what may come as a name is typed (`SEL`, the start of a table), as the editor of files does, unless completing as one types is off; the list stands over the text, under the line of the cursor, and no longer takes the height of the editor.
 
 ### Fixed
+- Plugins: Ctrl+A (and the other keys a text field takes) in a field of a panel no longer selects the grid of the panel too, once it was clicked.
+- Plugins: the bar that scrolls the rows of a grid stands at its right edge, not after its last column; the rows are striped up to it. Ctrl+A in a grid selects it all without going to its last row.
 - Plugins: an accented capital on the first line of a scrolling list (the É of "État") keeps its accent: the edge of the list cut it off.
 - Plugins: the numbers of the rows of a grid go on from a page to the next (501, 502… on the second page of 500) when the plugin says how many come before; they started again at 1 (plugin SDK 0.24).
 - Plugins: a dialog with a choice, a box or a button in its body has the width of a form, as one with fields: the dialogs of a plugin no longer change width from one to the next.
