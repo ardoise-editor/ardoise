@@ -37,8 +37,10 @@ pub struct DialogParts<'a> {
     /// stays above the footer, in sight however far the body is scrolled.
     /// Ardoise 2.23.
     pub status: Option<Element<'a, Message>>,
-    /// A dialog with fields or tabs is a form: wider, and it stays when the
-    /// backdrop is clicked.
+    /// A dialog with something to set in its body (a field, a choice, a box,
+    /// a button, tabs) is a form: wider, and it stays when the backdrop is
+    /// clicked. Only a question (text, and the buttons of its footer) is
+    /// narrow: a dialog keeps one width, whatever its body comes to hold.
     pub form: bool,
 }
 
@@ -106,7 +108,15 @@ fn has_form(node: &Node, depth: usize) -> bool {
         return false;
     }
     match node {
-        Node::Input { .. } | Node::Tabs { .. } | Node::Tiles { .. } | Node::Editor { .. } => true,
+        Node::Input { .. }
+        | Node::Tabs { .. }
+        | Node::Tiles { .. }
+        | Node::Editor { .. }
+        | Node::Select { .. }
+        | Node::Checkbox { .. }
+        | Node::Radios { .. }
+        | Node::Switch { .. }
+        | Node::Button { .. } => true,
         Node::Column { children, .. } | Node::Row { children, .. } => {
             children.iter().any(|c| has_form(c, depth + 1))
         }
@@ -1876,6 +1886,26 @@ fn offered(options: &[String], more: &[String], selected: Option<&str>) -> Vec<S
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_dialog_with_something_to_set_is_a_form_a_question_is_narrow() {
+        use ardoise_plugin::ui::{button, checkbox, column, footer, select, text};
+        let form = |node| super::has_form(&node, 0);
+        // A question: text and the buttons of its footer.
+        assert!(!form(column([
+            text("Empty the table?"),
+            footer([], [button("Empty", "empty")]),
+        ])));
+        // A file to pick (Import), boxes (Backup), a choice (Compare): forms,
+        // the width of the dialogs with fields.
+        assert!(form(column([button("Choose a file…", "pick")])));
+        assert!(form(column([checkbox("data", "Data only", false)])));
+        assert!(form(column([select(
+            "to",
+            vec!["a".to_string()],
+            None::<String>
+        )])));
+    }
+
     #[test]
     fn a_note_just_before_the_footer_of_a_window_is_kept_out_of_its_body() {
         use ardoise_plugin::ui::{column, footer, input, notice, text, Tone};
