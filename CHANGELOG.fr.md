@@ -1,6 +1,6 @@
 # Journal des modifications
 
-## [Non publié]
+## [2.23.0] - 2026-12-10
 
 ### Ajouté
 - Plugins : Cmd/Ctrl+Entrée dans l’éditeur d’un panneau appuie sur le bouton de ce panneau qui porte ce raccourci (Exécuter, dans la console SQL du plugin Base de données). Les autres touches restent à l’éditeur.

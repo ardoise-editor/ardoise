@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [2.23.0] - 2026-12-10
 
 ### Added
 - Plugins: Cmd/Ctrl+Enter in the editor of a panel presses the button of that panel that names it (Run, in the SQL console of the Database plugin). The other keys stay the editor's.
