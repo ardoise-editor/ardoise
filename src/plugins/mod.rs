@@ -4,6 +4,7 @@
 //! processes that speak JSON-RPC ([`host`]); what their panels show is
 //! drawn by [`render`].
 
+mod anchored;
 mod commit_graph;
 pub mod field;
 pub mod grid;
@@ -209,6 +210,8 @@ pub enum PluginMsg {
     FieldMenu(String, String, String, bool),
     FieldAct(String, String, String, field::Act),
     FieldActed,
+    /// An entry of the right-click menu of an editor of a panel.
+    EditorAct(String, String, String, field::Act),
     /// Escape in a field that closes: what to send.
     FieldCancel(String, String, String),
     /// A paste on a screen (wrapped as a bracketed paste or not).
@@ -331,6 +334,14 @@ pub struct SplitDrag {
 }
 
 impl Plugins {
+    /// For a window of this size.
+    pub fn sized(width: f32, height: f32) -> Self {
+        Self {
+            window: Some(iced::Size::new(width, height)),
+            ..Default::default()
+        }
+    }
+
     /// The share of a split: the one dragged to, else the plugin's.
     pub fn split_ratio(&self, key: &PanelKey, id: Option<&str>, asked: f32) -> f32 {
         id.and_then(|id| self.split_ratios.get(&(key.clone(), id.to_string())))
@@ -444,6 +455,9 @@ pub struct Plugins {
     /// The panel the user clicked in last (its buttons' keys work), until
     /// the keyboard goes elsewhere.
     pub panel_focus: Option<PanelKey>,
+    /// The size of the window: the menu of a button opens above it only
+    /// when it would go past its bottom.
+    pub window: Option<iced::Size>,
     /// The selection each editor of a panel was last given by its plugin.
     editor_selections: HashMap<(PanelKey, String), ardoise_plugin::ui::EditorSelection>,
     /// What each plugin offers in Search Everywhere.
@@ -926,11 +940,10 @@ pub fn key_matches(spec: &str, key: &str, ctrl: bool, alt: bool, shift: bool) ->
     };
     let has = |m: &str| parts.iter().any(|p| p.eq_ignore_ascii_case(m));
     let wants_ctrl = has("ctrl") || has("cmd");
-    !name.is_empty()
-        && name.eq_ignore_ascii_case(key)
-        && wants_ctrl == ctrl
-        && has("alt") == alt
-        && has("shift") == shift
+    // The key the editor calls Return, a plugin may call Enter.
+    let same =
+        name.eq_ignore_ascii_case(key) || (name.eq_ignore_ascii_case("enter") && key == "Return");
+    !name.is_empty() && same && wants_ctrl == ctrl && has("alt") == alt && has("shift") == shift
 }
 
 /// What a `Diff` node asks (see [`Node::Diff`]).
@@ -1433,7 +1446,7 @@ mod tests {
             ),
         ]);
         plugins.set_view(key.clone(), page.clone());
-        plugins.dropdown = Some((key.clone(), "More|".into()));
+        plugins.dropdown = Some((key.clone(), "More||remotes".into()));
         for dark in [true, false] {
             let _ = crate::plugins::render::view(&plugins, &key, &page, dark);
         }

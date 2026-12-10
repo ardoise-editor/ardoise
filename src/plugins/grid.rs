@@ -42,6 +42,9 @@ pub struct GridView {
     /// The cell being typed in as last drawn: its field takes the keyboard
     /// when it appears.
     pub editing: Option<(usize, usize)>,
+    /// That cell was out of view: its field is drawn, and takes the
+    /// keyboard, once the rows have scrolled to it.
+    pub focus_after_scroll: bool,
     /// What the field of that cell shows while it is typed in: the plugin's
     /// answer comes after the next key.
     pub typed: Option<String>,
@@ -145,6 +148,24 @@ pub fn view<'a>(
     grid: &'a Grid,
     view: Option<&GridView>,
     dark: bool,
+) -> Element<'a, Message> {
+    // The width there is, known as it is laid out: the grid is as wide at
+    // least, its bar of the rows at the right edge.
+    let (key, view) = (key.clone(), view.cloned());
+    let grid_view =
+        iced::widget::responsive(move |size| laid_out(&key, grid, view.as_ref(), dark, size.width));
+    container(grid_view)
+        .width(Length::Fill)
+        .height(grid.height.map_or(Length::Fill, Length::Fixed))
+        .into()
+}
+
+fn laid_out<'a>(
+    key: &PanelKey,
+    grid: &'a Grid,
+    view: Option<&GridView>,
+    dark: bool,
+    shown: f32,
 ) -> Element<'a, Message> {
     let p = se_theme::palette(dark);
     let id = grid.id.as_str();
@@ -262,11 +283,7 @@ pub fn view<'a>(
     for (r, grid_row) in grid.rows.iter().enumerate().take(last).skip(first) {
         let state = grid_row.state;
         let mut line = row![gutter_cell(
-            if state == RowState::New {
-                "+".to_string()
-            } else {
-                (r + 1).to_string()
-            },
+            row_number(grid, r),
             if focus.is_some_and(|f| f.0 == r) || state == RowState::New {
                 p.accent
             } else {
@@ -355,27 +372,18 @@ pub fn view<'a>(
                 });
             let hit =
                 iced::widget::mouse_area(base).on_double_click(msg(key, id, GridMsg::Open(r, c)));
-            let element: Element<Message> = if grid.menu.is_empty() {
+            let items = cell_menu(grid, c);
+            let element: Element<Message> = if items.is_empty() {
                 hit.into()
             } else {
-                let items = grid.menu.clone();
                 let k = key.clone();
+                // Drawn as the menus of the trees: pictos, lines between
+                // groups, what deletes in red.
                 crate::pointer_area::context_menu(hit, move || {
-                    use crate::menu_bar::{disabled_item, item};
-                    let mut list = column![].spacing(1).padding(6).width(Length::Fixed(240.0));
-                    for entry in &items {
-                        list = list.push(if entry.enabled {
-                            item(
-                                entry.label.clone(),
-                                entry.key.clone(),
-                                dark,
-                                msg(&k, id, GridMsg::Menu(entry.action.clone(), r, c)),
-                            )
-                        } else {
-                            disabled_item(entry.label.clone(), dark)
-                        });
-                    }
-                    container(list).style(se_theme::card(dark)).into()
+                    // Room for the whole menu of a cell, which is long.
+                    super::render::menu_entries(&items, (300.0, 680.0), dark, |action| {
+                        msg(&k, id, GridMsg::Menu(action.to_string(), r, c))
+                    })
                 })
             };
             // A click, left or right, picks the cell (the menu and the
@@ -394,27 +402,32 @@ pub fn view<'a>(
             line = line.push(Space::new().width(Length::Fixed(gap)));
         }
         rows = rows.push(
-            container(line).style(move |_: &iced::Theme| container::Style {
-                background: match state {
-                    RowState::Deleted => Some(iced::Background::Color(iced::Color {
-                        a: 0.16,
-                        ..se_theme::error_color(dark)
-                    })),
-                    RowState::New => Some(iced::Background::Color(iced::Color {
-                        a: 0.12,
-                        ..p.accent
-                    })),
-                    _ => (r % 2 == 1).then_some(iced::Background::Color(iced::Color {
-                        a: 0.35,
-                        ..p.elevated
-                    })),
-                },
-                ..container::Style::default()
-            }),
+            container(line)
+                .width(Length::Fill)
+                .style(move |_: &iced::Theme| container::Style {
+                    background: match state {
+                        RowState::Deleted => Some(iced::Background::Color(iced::Color {
+                            a: 0.16,
+                            ..se_theme::error_color(dark)
+                        })),
+                        RowState::New => Some(iced::Background::Color(iced::Color {
+                            a: 0.12,
+                            ..p.accent
+                        })),
+                        _ => (r % 2 == 1).then_some(iced::Background::Color(iced::Color {
+                            a: 0.35,
+                            ..p.elevated
+                        })),
+                    },
+                    ..container::Style::default()
+                }),
         );
     }
     rows = rows.push(Space::new().height(count.saturating_sub(last) as f32 * ROW_HEIGHT));
 
+    // As wide as what is shown at least: the bar of the rows stays at the
+    // right edge, the stripes of the rows go up to it.
+    let wide = total.max(shown);
     let k = key.clone();
     let vertical = scrollable(rows)
         .id(scroll_id(key, id))
@@ -426,9 +439,9 @@ pub fn view<'a>(
             )
         })
         .style(se_theme::Scrollbar { dark }.style())
-        .width(Length::Fixed(total))
+        .width(Length::Fixed(wide))
         .height(Length::Fill);
-    let mut top = column![header].width(Length::Fixed(total));
+    let mut top = column![header].width(Length::Fixed(wide));
     if let Some(filters) = filters {
         top = top.push(filters);
     }
@@ -461,6 +474,35 @@ fn one_line(value: &str) -> String {
 /// The field of the cell being typed in (it takes the keyboard).
 pub fn edit_id() -> iced::widget::Id {
     iced::widget::Id::new("plugin-grid-edit")
+}
+
+/// What the margin says of row `r`: its number, going on from the rows of
+/// the pages before (`first_row`), or `+` for a row not saved yet.
+fn row_number(grid: &Grid, r: usize) -> String {
+    match grid.rows.get(r) {
+        Some(row) if row.state == RowState::New => "+".to_string(),
+        _ => (grid.first_row + r + 1).to_string(),
+    }
+}
+
+/// Where Tab goes from a cell: the next one (the next row after the last
+/// column), Shift+Tab back.
+pub fn tab_to(grid: &Grid, (r, c): (usize, usize), shift: bool) -> (usize, usize) {
+    let rows = grid.rows.len();
+    let cols = grid.columns.len();
+    if shift {
+        match (r, c) {
+            (_, c) if c > 0 => (r, c - 1),
+            (r, _) if r > 0 => (r - 1, cols.saturating_sub(1)),
+            _ => (r, c),
+        }
+    } else if c + 1 < cols {
+        (r, c + 1)
+    } else if r + 1 < rows {
+        (r + 1, 0)
+    } else {
+        (r, c)
+    }
 }
 
 /// What a key does to a grid that has the keyboard (none: not for it).
@@ -496,22 +538,8 @@ pub fn key(grid: &Grid, key: &str, ctrl: bool, shift: bool) -> Option<GridEvent>
         "End" if ctrl => Some(moved((rows - 1, cols - 1))),
         "Home" => Some(moved((r, 0))),
         "End" => Some(moved((r, cols - 1))),
-        // Tab goes on to the next cell (the next row after the last
-        // column), Shift+Tab back.
         "Tab" => {
-            let to = if shift {
-                match (r, c) {
-                    (_, c) if c > 0 => (r, c - 1),
-                    (r, _) if r > 0 => (r - 1, cols - 1),
-                    _ => (r, c),
-                }
-            } else if c + 1 < cols {
-                (r, c + 1)
-            } else if r + 1 < rows {
-                (r + 1, 0)
-            } else {
-                (r, c)
-            };
+            let to = tab_to(grid, (r, c), shift);
             Some(GridEvent::Select {
                 anchor: to,
                 cursor: to,
@@ -519,13 +547,36 @@ pub fn key(grid: &Grid, key: &str, ctrl: bool, shift: bool) -> Option<GridEvent>
         }
         "Enter" | "F2" => Some(GridEvent::Open { row: r, col: c }),
         "Delete" => Some(GridEvent::Delete),
+        // All of it, the cursor left at the top: the grid stays where it is.
         "a" | "A" if ctrl => Some(GridEvent::Select {
-            anchor: (0, 0),
-            cursor: (rows - 1, cols - 1),
+            anchor: (rows - 1, cols - 1),
+            cursor: (0, 0),
         }),
         "c" | "C" if ctrl => Some(GridEvent::Copy),
         _ => None,
     }
+}
+
+/// The menu of a cell of column `col`: the grid's, without what the column
+/// leaves out, and without a line left at an end or next to another.
+pub fn cell_menu(grid: &Grid, col: usize) -> Vec<ardoise_plugin::ui::MenuItem> {
+    let off = grid
+        .columns
+        .get(col)
+        .map(|c| c.menu_off.as_slice())
+        .unwrap_or_default();
+    let mut items: Vec<ardoise_plugin::ui::MenuItem> = Vec::new();
+    for item in grid.menu.iter().filter(|i| !off.contains(&i.action)) {
+        let after_line = items.last().is_none_or(|last| last.separator);
+        if item.separator && after_line {
+            continue;
+        }
+        items.push(item.clone());
+    }
+    if items.last().is_some_and(|last| last.separator) {
+        items.pop();
+    }
+    items
 }
 
 /// The item of the menu of a grid that a key does, on the cell of the
@@ -541,7 +592,7 @@ pub fn menu_key(
         return None;
     }
     let (row, col) = grid.selection.map_or((0, 0), |s| s.cursor);
-    grid.menu
+    cell_menu(grid, col)
         .iter()
         .filter(|item| item.enabled)
         .find(|item| {
@@ -561,6 +612,62 @@ pub fn dragged(width: f32, dx: f32) -> f32 {
 mod tests {
     use super::*;
     use ardoise_plugin::ui::{grid, GridCell, GridColumn, GridEditing, GridRow};
+
+    #[test]
+    fn the_numbers_go_on_from_the_pages_before() {
+        let mut g = three_by_two();
+        assert_eq!(row_number(&g, 0), "1");
+        // The second page of 500 rows: 501, 502…
+        g.first_row = 500;
+        assert_eq!(row_number(&g, 0), "501");
+        assert_eq!(row_number(&g, 2), "503");
+        // A row not saved yet has no number.
+        g.rows[1].state = RowState::New;
+        assert_eq!(row_number(&g, 1), "+");
+    }
+
+    #[test]
+    fn a_column_leaves_out_of_the_menu_of_its_cells_what_is_not_for_them() {
+        use ardoise_plugin::ui::MenuItem;
+        let mut g = three_by_two();
+        g.menu = vec![
+            MenuItem::new("Copy", "copy"),
+            MenuItem::separator(),
+            MenuItem::new("Pick a date", "pick").key("F3"),
+            MenuItem::separator(),
+            MenuItem::new("Delete", "delete"),
+        ];
+        g.columns[1].menu_off = vec!["pick".into()];
+        let actions = |col| {
+            cell_menu(&g, col)
+                .iter()
+                .map(|i| {
+                    if i.separator {
+                        "-".to_string()
+                    } else {
+                        i.action.clone()
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(actions(0), ["copy", "-", "pick", "-", "delete"]);
+        // Its group empty, one line stays between the others.
+        assert_eq!(actions(1), ["copy", "-", "delete"]);
+        // Nor does its key do it there.
+        g.selection = Some(GridSelection {
+            anchor: (0, 1),
+            cursor: (0, 1),
+        });
+        assert_eq!(menu_key(&g, "F3", false, false, false), None);
+        g.selection = Some(GridSelection {
+            anchor: (0, 0),
+            cursor: (0, 0),
+        });
+        assert_eq!(
+            menu_key(&g, "F3", false, false, false),
+            Some(("pick".into(), 0, 0))
+        );
+    }
 
     fn three_by_two() -> Grid {
         grid(
@@ -627,8 +734,17 @@ mod tests {
         assert_eq!(key(&g, "Tab", false, false), to((2, 0)));
         at(&mut g, (2, 0));
         assert_eq!(key(&g, "Tab", false, true), to((1, 1)));
+        // From the cell typed in, the same way.
+        assert_eq!(tab_to(&g, (0, 1), false), (1, 0));
+        assert_eq!(tab_to(&g, (0, 0), true), (0, 0));
+        assert_eq!(tab_to(&g, (2, 1), false), (2, 1));
         at(&mut g, (1, 0));
         assert_eq!(key(&g, "c", true, false), Some(GridEvent::Copy));
+        // All of it, the cursor at the top: the grid does not jump to the end.
+        assert!(matches!(
+            key(&g, "a", true, false),
+            Some(GridEvent::Select { cursor: (0, 0), anchor }) if anchor != (0, 0)
+        ));
         assert_eq!(key(&g, "x", false, false), None);
         // Typing in a cell: only Escape is the grid's.
         g.editing = Some(GridEditing {

@@ -113,6 +113,7 @@ impl ArdoiseApp {
             GridMsg::Scrolled(offset, height) => {
                 let view = self.plugins.grids.entry(key.clone()).or_default();
                 view.scroll = (offset, height);
+                let focus = std::mem::take(&mut view.focus_after_scroll) && view.editing.is_some();
                 // The last rows are in view: the plugin may give more.
                 let end = rows as f32 * grid::ROW_HEIGHT;
                 if rows > 0
@@ -121,6 +122,9 @@ impl ArdoiseApp {
                 {
                     view.end_sent = rows;
                     self.grid_tell(&key, GridEvent::End);
+                }
+                if focus {
+                    return iced::widget::operation::focus(grid::edit_id());
                 }
                 Task::none()
             }
@@ -246,11 +250,12 @@ impl ArdoiseApp {
                     g.selection.map(|s| s.cursor),
                     editing,
                     filters,
+                    g.rows.len(),
                 )
             })
             .collect();
         let mut tasks = Vec::new();
-        for (id, cursor, editing, filters) in drawn {
+        for (id, cursor, editing, filters, rows) in drawn {
             let grid_key = (key.clone(), id.clone());
             for (col, filter) in filters.iter().enumerate() {
                 let echo = self.plugins.is_echo(&filter_slot(&grid_key, col), filter);
@@ -279,15 +284,22 @@ impl ArdoiseApp {
                 view.typed = None;
             }
             view.drawn = value;
+            // A cell starts being typed in: it is scrolled to even when the
+            // cursor was already on it (a row added again after Cancel).
+            let started = editing.is_some() && view.editing != editing;
             if view.editing != editing {
                 view.editing = editing;
                 // The plugin draws the field after the double click: only
-                // now is there something to focus.
+                // now is there something to focus. The grid has the
+                // keyboard then, even when a button started it (a row
+                // added): Tab goes on to the next cell.
                 if editing.is_some() {
                     tasks.push(iced::widget::operation::focus(grid::edit_id()));
+                    self.plugins.grid_focus = Some((key.clone(), id.clone()));
+                    self.plugins.editor_focus = None;
                 }
             }
-            if view.cursor == cursor {
+            if view.cursor == cursor && !started {
                 continue;
             }
             view.cursor = cursor;
@@ -295,11 +307,23 @@ impl ArdoiseApp {
                 continue;
             };
             if let Some(y) = grid::follow(row, view.scroll.0, view.scroll.1) {
+                let last = row + 1 == rows && y > view.scroll.0;
                 view.scroll.0 = y;
-                tasks.push(iced::widget::operation::scroll_to(
-                    grid::scroll_id(key, &id),
-                    iced::widget::scrollable::AbsoluteOffset { x: 0.0, y },
-                ));
+                view.focus_after_scroll = view.editing.is_some();
+                tasks.push(if last {
+                    // To the last row (one just added): the very end, as
+                    // the grid may have lost height in the same drawing
+                    // (the line of what waits for Commit, above it).
+                    iced::widget::operation::snap_to(
+                        grid::scroll_id(key, &id),
+                        iced::widget::scrollable::RelativeOffset { x: 0.0, y: 1.0 },
+                    )
+                } else {
+                    iced::widget::operation::scroll_to(
+                        grid::scroll_id(key, &id),
+                        iced::widget::scrollable::AbsoluteOffset { x: 0.0, y },
+                    )
+                });
             }
         }
         Task::batch(tasks)
@@ -340,16 +364,41 @@ impl ArdoiseApp {
         self.plugins.grids.values().any(|v| v.resizing.is_some())
     }
 
-    /// A key, for the grid that has the keyboard (none: not for it).
+    /// A key, for the grid that has the keyboard (none: not for it). Not a
+    /// key a text field took already: Ctrl+A in the field of a WHERE
+    /// selects its text, not the grid too.
     pub(super) fn plugin_grid_key(
         &mut self,
         key: &str,
         ctrl: bool,
         alt: bool,
         shift: bool,
+        captured: bool,
     ) -> Option<Task<Message>> {
         let focus = self.plugins.grid_focus.clone()?;
         let grid = self.grid_node(&focus)?;
+        // Tab in the cell typed in: what was typed is kept, and the next
+        // cell is typed in (Shift+Tab: the one before), as in a sheet.
+        if let Some(edit) = grid
+            .editing
+            .as_ref()
+            .filter(|_| key == "Tab" && !ctrl && !alt)
+        {
+            let (row, col) = grid::tab_to(grid, (edit.row, edit.col), shift);
+            self.grid_tell(&focus, GridEvent::Commit);
+            self.grid_tell(
+                &focus,
+                GridEvent::Select {
+                    anchor: (row, col),
+                    cursor: (row, col),
+                },
+            );
+            self.grid_tell(&focus, GridEvent::Open { row, col });
+            return Some(Task::none());
+        }
+        if captured {
+            return None;
+        }
         // An item of its menu named by the key, on the cell of the cursor.
         if let Some((action, row, col)) = grid::menu_key(grid, key, ctrl, alt, shift) {
             let ((plugin, panel), id) = focus;
@@ -373,10 +422,13 @@ impl ArdoiseApp {
         alt: bool,
         shift: bool,
     ) -> Option<Task<Message>> {
-        if self.plugins.editor_focus.is_some() || self.plugins.grid_focus.is_some() {
-            return None;
-        }
-        let focus = self.plugins.panel_focus.clone()?;
+        // Typing in an editor of a panel, the keys are the editor's, but
+        // Ctrl+Enter: a button of that panel named so (Run, in a console).
+        let focus = match (&self.plugins.editor_focus, &self.plugins.grid_focus) {
+            (Some((panel, _)), _) if ctrl && key == "Return" => panel.clone(),
+            (None, None) => self.plugins.panel_focus.clone()?,
+            _ => return None,
+        };
         let root = self.plugins.views.get(&focus)?;
         let action = crate::plugins::keyed_button(root, key, ctrl, alt, shift)?;
         host::notify(
@@ -424,7 +476,10 @@ impl ArdoiseApp {
         }
         match typed {
             Some(c) if c.is_alphanumeric() || c == '_' || c == '.' => {
-                if open || c == '.' {
+                // As in the editor of files: a name typed asks what may come
+                // (`SEL`, the start of a table), a number does not.
+                let named = self.config.completion_auto && !self.number_at_cursor(&slot);
+                if open || c == '.' || named {
                     return self.plugin_complete(slot);
                 }
                 Task::none()
@@ -436,6 +491,23 @@ impl ArdoiseApp {
                 Task::none()
             }
         }
+    }
+
+    /// Whether the word at the cursor of an editor is a number.
+    fn number_at_cursor(&self, slot: &GridKey) -> bool {
+        let Some((content, _)) = self.plugins.editors.get(slot) else {
+            return false;
+        };
+        let cursor = content.cursor().position;
+        let Some(line) = content.line(cursor.line) else {
+            return false;
+        };
+        let before: String = line.text.chars().take(cursor.column).collect();
+        let word = before
+            .rsplit(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .next()
+            .unwrap_or_default();
+        word.chars().next().is_some_and(|c| c.is_ascii_digit())
     }
 
     /// Whether the word at the cursor of an editor begins with one of the
@@ -617,7 +689,7 @@ mod tests {
             "selection": {"anchor": [0, 0], "cursor": [0, 0]}
         }));
         assert!(
-            app.plugin_grid_key("ArrowDown", false, false, false)
+            app.plugin_grid_key("ArrowDown", false, false, false, false)
                 .is_none(),
             "not focused yet"
         );
@@ -629,9 +701,17 @@ mod tests {
         )));
         assert_eq!(app.plugins.grid_focus, Some(key()));
         assert!(app
-            .plugin_grid_key("ArrowDown", false, false, false)
+            .plugin_grid_key("ArrowDown", false, false, false, false)
             .is_some());
-        assert!(app.plugin_grid_key("q", false, false, false).is_none());
+        assert!(app
+            .plugin_grid_key("q", false, false, false, false)
+            .is_none());
+        // A key a text field of the panel took (Ctrl+A in its WHERE): not
+        // the grid's too.
+        assert!(app.plugin_grid_key("a", true, false, false, true).is_none());
+        assert!(app
+            .plugin_grid_key("a", true, false, false, false)
+            .is_some());
         // The edge of "name" dragged 40 pixels to the right.
         let _ = app.update(Message::Plugin(PluginMsg::Grid(
             "test.grid".into(),
@@ -660,6 +740,9 @@ mod tests {
         }));
         let panel = key().0;
         assert_eq!(app.plugin_grids_follow(&panel).units(), 0);
+        // Nothing in the grid was clicked (a button of the panel added a
+        // row): the grid has the keyboard once a cell is typed in.
+        assert!(app.plugins.grid_focus.is_none());
         let editing: ardoise_plugin::ui::Node = serde_json::from_value(serde_json::json!({
             "type": "grid", "id": "rows", "columns": [{"name": "id"}],
             "rows": [{"cells": [{"text": "1"}]}],
@@ -668,6 +751,7 @@ mod tests {
         .unwrap();
         app.plugins.set_view(panel.clone(), editing);
         assert_eq!(app.plugin_grids_follow(&panel).units(), 1);
+        assert_eq!(app.plugins.grid_focus, Some(key()));
         // Drawn again while typing: the focus is left where it is.
         assert_eq!(app.plugin_grids_follow(&panel).units(), 0);
     }
@@ -782,7 +866,28 @@ mod tests {
             Some(("form".to_string(), 1, 0))
         );
         assert_eq!(grid::menu_key(grid, "F4", true, false, false), None);
-        assert!(app.plugin_grid_key("F4", false, false, false).is_some());
+        assert!(app
+            .plugin_grid_key("F4", false, false, false, false)
+            .is_some());
+        // Typing in a cell: Tab is for the grid, though the field of the cell
+        // has the keyboard (it goes on to the next cell); Ctrl+Tab is not.
+        let editing: Node = serde_json::from_value(serde_json::json!({
+            "type": "column", "children": [
+                {"type": "grid", "id": "rows",
+                 "columns": [{"name": "id"}, {"name": "name"}],
+                 "rows": [{"cells": [{"text": "1"}, {"text": "a"}]}],
+                 "editing": {"row": 0, "col": 0, "value": "1"}}
+            ]
+        }))
+        .unwrap();
+        app.plugins
+            .set_view(("test.grid".into(), "p".into()), editing);
+        assert!(app
+            .plugin_grid_key("Tab", false, false, false, true)
+            .is_some());
+        assert!(app
+            .plugin_grid_key("Tab", true, false, false, true)
+            .is_none());
         // The editor again: no panel has the keyboard.
         let _ = app.update(Message::Plugin(PluginMsg::Ui(
             "test.grid".into(),
@@ -794,6 +899,46 @@ mod tests {
             iced::widget::text_editor::Action::Click(iced::Point::ORIGIN),
         ));
         assert!(app.plugins.panel_focus.is_none());
+    }
+
+    #[test]
+    fn ctrl_enter_in_an_editor_of_a_panel_presses_the_button_named_so() {
+        let mut app = app_with_panel(serde_json::json!({
+            "type": "column", "children": [
+                {"type": "editor", "id": "sql", "value": "SELECT 1", "language": "sql"},
+                {"type": "row", "children": [
+                    {"type": "button", "label": "Run", "action": "run", "key": "Ctrl+Enter"},
+                    {"type": "button", "label": "Run all", "action": "all", "key": "Ctrl+Shift+Enter"},
+                    {"type": "button", "label": "Copy", "action": "copy", "key": "Ctrl+C"}
+                ]}
+            ]
+        }));
+        // Typing in the editor of the panel.
+        let _ = app.plugin_editor_touched((key().0, "sql".into()), None, false);
+        assert!(app.plugins.editor_focus.is_some());
+        assert!(app.plugin_panel_key("Return", true, false, false).is_some());
+        assert!(app.plugin_panel_key("Return", true, false, true).is_some());
+        // Its other keys stay the editor's: Ctrl+C copies its text.
+        assert!(app.plugin_panel_key("c", true, false, false).is_none());
+        // Enter alone makes a new line.
+        assert!(app
+            .plugin_panel_key("Return", false, false, false)
+            .is_none());
+        // The name the editor gives the key and the one a plugin writes.
+        assert!(crate::plugins::key_matches(
+            "Ctrl+Enter",
+            "Return",
+            true,
+            false,
+            false
+        ));
+        assert!(!crate::plugins::key_matches(
+            "Ctrl+Enter",
+            "Return",
+            false,
+            false,
+            false
+        ));
     }
 
     #[test]
@@ -1094,6 +1239,37 @@ mod tests {
         let view = &app.plugins.grids[&key()];
         assert_eq!(view.cursor, Some((30, 0)));
         assert_eq!(view.scroll.0, 21.0 * grid::ROW_HEIGHT);
+    }
+
+    #[test]
+    fn a_name_typed_in_an_editor_that_completes_asks_what_may_come() {
+        let mut app = app_with_panel(serde_json::json!({
+            "type": "editor", "id": "sql", "value": "", "language": "sql", "completion": true
+        }));
+        let slot = (
+            ("test.grid".to_string(), "p".to_string()),
+            "sql".to_string(),
+        );
+        let typed = |app: &mut ArdoiseApp, text: &str| {
+            let mut content = iced::widget::text_editor::Content::with_text(text);
+            content.perform(iced::widget::text_editor::Action::Move(
+                iced::widget::text_editor::Motion::DocumentEnd,
+            ));
+            app.plugins
+                .editors
+                .insert(slot.clone(), (content, text.into()));
+            let last = text.chars().last();
+            app.plugin_editor_touched(slot.clone(), last, true).units()
+        };
+        // `SEL`: the plugin is asked (for SELECT), without Ctrl+Space.
+        assert_eq!(typed(&mut app, "SEL"), 1);
+        assert_eq!(typed(&mut app, "SELECT * FROM cu"), 1);
+        // A number, a space: not.
+        assert_eq!(typed(&mut app, "LIMIT 10"), 0);
+        assert_eq!(typed(&mut app, "SELECT "), 0);
+        // Not when completing as one types is off.
+        app.config.completion_auto = false;
+        assert_eq!(typed(&mut app, "SEL"), 0);
     }
 
     #[test]

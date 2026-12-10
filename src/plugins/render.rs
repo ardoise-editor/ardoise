@@ -33,8 +33,14 @@ pub struct DialogParts<'a> {
     pub tabs: Option<Element<'a, Message>>,
     pub body: Element<'a, Message>,
     pub footer: Option<crate::popin::Actions<'a, Message>>,
-    /// A dialog with fields or tabs is a form: wider, and it stays when the
-    /// backdrop is clicked.
+    /// A note just before the footer (what a test of the form said): it
+    /// stays above the footer, in sight however far the body is scrolled.
+    /// Ardoise 2.23.
+    pub status: Option<Element<'a, Message>>,
+    /// A dialog with something to set in its body (a field, a choice, a box,
+    /// a button, tabs) is a form: wider, and it stays when the backdrop is
+    /// clicked. Only a question (text, and the buttons of its footer) is
+    /// narrow: a dialog keeps one width, whatever its body comes to hold.
     pub form: bool,
 }
 
@@ -77,6 +83,12 @@ pub fn dialog_parts<'a>(
         }
         _ => (None, rest),
     };
+    let (status, rest) = match rest.split_last() {
+        Some((Node::Notice { text: said, tone }, rest)) if footer.is_some() => {
+            (Some(notice(dark, said, *tone)), rest)
+        }
+        _ => (None, rest),
+    };
     let body = column(rest.iter().map(|c| draw(plugins, key, c, dark, 1)))
         .spacing(spacing)
         .width(Length::Fill)
@@ -85,6 +97,7 @@ pub fn dialog_parts<'a>(
         tabs,
         body,
         footer,
+        status,
         form,
     }
 }
@@ -95,7 +108,15 @@ fn has_form(node: &Node, depth: usize) -> bool {
         return false;
     }
     match node {
-        Node::Input { .. } | Node::Tabs { .. } | Node::Tiles { .. } | Node::Editor { .. } => true,
+        Node::Input { .. }
+        | Node::Tabs { .. }
+        | Node::Tiles { .. }
+        | Node::Editor { .. }
+        | Node::Select { .. }
+        | Node::Checkbox { .. }
+        | Node::Radios { .. }
+        | Node::Switch { .. }
+        | Node::Button { .. } => true,
         Node::Column { children, .. } | Node::Row { children, .. } => {
             children.iter().any(|c| has_form(c, depth + 1))
         }
@@ -342,7 +363,11 @@ fn draw<'a>(
                 .padding([5, 12])
                 .on_press_maybe(enabled.then(|| ui(key, action, None)))
                 .style(button_look(style, dark, false, on_card(plugins, key)));
-            b.into()
+            // What it does, when its label does not say it all (`Σ`, a key).
+            match tooltip {
+                Some(tip) => se_theme::with_tip(dark, Element::from(b), tip.clone()),
+                None => b.into(),
+            }
         }
         Node::Input {
             id,
@@ -628,7 +653,6 @@ fn draw<'a>(
                     },
                     crate::editor::highlighter::to_format,
                 );
-            let _ = read_only;
             // The list open takes its keys; in a chat, Enter sends and
             // Shift+Enter starts a line; what takes files has its own paste.
             let keys = EditorKeys {
@@ -686,6 +710,21 @@ fn draw<'a>(
                         .height(Length::Fill),
                     );
                 }
+                // The completions, over the text under the line of the
+                // cursor: the editor keeps its height (in a short console the
+                // list under it left no room for the text).
+                if let Some(open) = open.filter(|_| submit.is_none()) {
+                    layers = layers.push(container(completion_list(open, dark)).padding(
+                        iced::Padding {
+                            top: EDITOR_PAD
+                                + (cursor.position.line as f32 + 1.0) * EDITOR_LINE
+                                + 2.0,
+                            left: 4.0,
+                            right: 4.0,
+                            bottom: 0.0,
+                        },
+                    ));
+                }
                 if let Some(mark) = mark {
                     let red = se_theme::error_color(dark);
                     layers = layers.push(
@@ -704,7 +743,28 @@ fn draw<'a>(
                         }),
                     );
                 }
-                layers.into()
+                // Its right-click menu: what one does with its text, only
+                // copy and select when it is only read.
+                let selected = content.selection().is_some_and(|s| !s.is_empty());
+                let menu_slot = slot.clone();
+                crate::pointer_area::context_menu(layers, move || {
+                    use super::field::Act;
+                    use crate::app::context_menus::{grouped, keyed, plain, platform_key};
+                    let entry = |on: bool, label, letter: &str, act| {
+                        let ((plugin, panel), id) = menu_slot.clone();
+                        let message = Message::Plugin(PluginMsg::EditorAct(plugin, panel, id, act));
+                        keyed(on, label, platform_key(letter), message)
+                    };
+                    let entries = grouped(vec![
+                        vec![
+                            entry(selected && !read_only, t!("ctx.cut"), "X", Act::Cut),
+                            entry(selected, t!("ctx.copy"), "C", Act::Copy),
+                            entry(!read_only, t!("ctx.paste"), "V", Act::Paste),
+                        ],
+                        vec![entry(true, t!("ctx.select_all"), "A", Act::SelectAll)],
+                    ]);
+                    plain(&entries, 220.0, dark)
+                })
             };
             let over = plugins.attach_over.as_ref() == Some(&slot);
             let editor = container(editor)
@@ -722,16 +782,13 @@ fn draw<'a>(
             // The completions the plugin gave: under its editor, or above a
             // field one sends from, which is at the bottom. Always as many
             // children, as above.
-            let list = || match open {
+            // Above a field one sends from (at the bottom); over the text
+            // of the others (see the layers).
+            let above = match open.filter(|_| submit.is_some()) {
                 Some(open) => completion_list(open, dark),
                 None => Space::new().into(),
             };
-            let nothing = || Space::new().into();
-            let (above, under) = if submit.is_some() {
-                (list(), nothing())
-            } else {
-                (nothing(), list())
-            };
+            let under: Element<Message> = Space::new().into();
             column![above, edge, editor, under].into()
         }
         Node::Grid(grid) => {
@@ -934,7 +991,17 @@ fn draw<'a>(
             bottom,
             height,
         } => {
-            let s = scrollable(draw(plugins, key, child, dark, depth + 1))
+            // A little room above the first line: the accent of a capital
+            // (the É of "État") rises above it, and the edge of the scroll
+            // cut it off.
+            let content = container(draw(plugins, key, child, dark, depth + 1))
+                .padding(iced::Padding::ZERO.top(SCROLL_TOP));
+            // The bar beside the lines, not over them: the buttons at the
+            // end of a line stay whole.
+            let s = scrollable(content)
+                .direction(scrollable::Direction::Vertical(
+                    scrollable::Scrollbar::new().spacing(4.0),
+                ))
                 .style(se_theme::Scrollbar { dark }.style())
                 .height(height.map_or(Length::Fill, Length::Fixed))
                 .width(Length::Fill);
@@ -946,6 +1013,9 @@ fn draw<'a>(
         }
     }
 }
+
+/// The room above the first line of a scroll, for the accents of capitals.
+const SCROLL_TOP: f32 = 2.0;
 
 /// What finds an editor of a panel in the window.
 pub fn field_id(slot: &super::grid::GridKey) -> iced::widget::Id {
@@ -1125,16 +1195,21 @@ pub(crate) fn tone_of(tone: Tone) -> se_theme::Tone {
     }
 }
 
-/// A note across the panel: a warning in amber, the rest as information.
+/// A note across the panel: a warning in amber, a success in green, the
+/// rest as information.
 fn notice<'a>(dark: bool, label: &str, tone: Tone) -> Element<'a, Message> {
-    let warn = tone == Tone::Warn;
-    let ink = if warn {
-        se_theme::pill_ink(dark, se_theme::Tone::Warn)
-    } else {
-        se_theme::secondary(dark)
+    // A warning in amber, what went well in green with a check, the rest
+    // as information.
+    let (ink, picto) = match tone {
+        Tone::Warn => (
+            se_theme::pill_ink(dark, se_theme::Tone::Warn),
+            "triangle-alert",
+        ),
+        Tone::Good => (se_theme::pill_ink(dark, se_theme::Tone::Good), "check"),
+        _ => (se_theme::secondary(dark), "info"),
     };
     let mut line = row![].spacing(10).align_y(Alignment::Center);
-    if let Some(mark) = crate::popin::glyph(if warn { "triangle-alert" } else { "info" }, 15.0) {
+    if let Some(mark) = crate::popin::glyph(picto, 15.0) {
         line = line.push(mark.color(ink));
     }
     line = line.push(
@@ -1295,6 +1370,7 @@ pub fn tab_strip<'a>(
                     .size(13)
                     .font(se_theme::UI_MEDIUM)
                     .shaping(iced::widget::text::Shaping::Advanced)
+                    .wrapping(iced::widget::text::Wrapping::None)
             )
             .padding([9, 12])
             .on_press(ui(key, id, Some(json!(item.id))))
@@ -1303,6 +1379,9 @@ pub fn tab_strip<'a>(
                 .width(Length::Fill)
                 .style(se_theme::popin_tab_line(dark, open)),
         ]
+        // As wide as its label (the line under it too), not a share of the
+        // strip: a long label is not cut onto two lines.
+        .width(Length::Shrink)
         .into()
     }))
     .spacing(2)
@@ -1443,6 +1522,17 @@ fn plain_look(
     }
 }
 
+/// Which button's menu is open: its label and action, and what its menu
+/// does (two arrows named alike, one per line, are two buttons).
+fn dropdown_id(label: &str, action: &str, menu: &[ardoise_plugin::ui::MenuItem]) -> String {
+    let mut id = format!("{label}|{action}");
+    if let Some(first) = menu.first() {
+        id.push('|');
+        id.push_str(&first.action);
+    }
+    id
+}
+
 /// A button with a count on it, drawn lit, or with a menu (opened by the
 /// button itself when it has no action, else by an arrow beside it).
 #[allow(clippy::too_many_arguments)]
@@ -1462,7 +1552,7 @@ fn rich_button<'a>(
     menu: &'a [ardoise_plugin::ui::MenuItem],
     dark: bool,
 ) -> Element<'a, Message> {
-    let id = format!("{label}|{action}");
+    let id = dropdown_id(label, action, menu);
     let open = plugins
         .dropdown
         .as_ref()
@@ -1555,11 +1645,16 @@ fn rich_button<'a>(
         row![main, arrow].spacing(1).into()
     };
     let list = menu_card(key, menu, None, dark);
-    iced_aw::DropDown::new(under, list, open)
-        .width(Length::Fixed(280.0))
-        .on_dismiss(Message::Plugin(PluginMsg::Dropdown(None)))
-        .alignment(iced_aw::drop_down::Alignment::BottomStart)
-        .into()
+    // Anchored: in a window of a plugin too, the menu is under its button.
+    super::anchored::anchored(
+        iced_aw::DropDown::new(under, list, open)
+            .width(Length::Fixed(280.0))
+            .on_dismiss(Message::Plugin(PluginMsg::Dropdown(None)))
+            // Under the button (BottomStart of iced_aw opens at its left,
+            // over what is beside it).
+            .alignment(iced_aw::drop_down::Alignment::Bottom),
+        plugins.window,
+    )
 }
 
 /// A menu of a plugin: its items with their pictos, the lines between
@@ -1571,8 +1666,22 @@ pub(super) fn menu_card(
     value: Option<Value>,
     dark: bool,
 ) -> Element<'static, Message> {
+    menu_entries(entries, (280.0, 440.0), dark, |action| {
+        ui(key, action, value.clone())
+    })
+}
+
+/// The items of a context menu, each its picto (or its room), its label, in
+/// red when it cannot be undone, and its key; a line between groups. `on`
+/// is the message of an item, from its action; past `height`, it scrolls.
+pub(super) fn menu_entries(
+    entries: &[ardoise_plugin::ui::MenuItem],
+    (width, height): (f32, f32),
+    dark: bool,
+    on: impl Fn(&str) -> Message,
+) -> Element<'static, Message> {
     let p = se_theme::palette(dark);
-    let mut list = column![].spacing(1).padding(6).width(Length::Fixed(280.0));
+    let mut list = column![].spacing(1).padding(6).width(Length::Fixed(width));
     for entry in entries {
         if entry.separator {
             list = list.push(crate::menu_bar::separator(dark));
@@ -1611,7 +1720,7 @@ pub(super) fn menu_card(
         let item = button(line)
             .padding([6, 10])
             .width(Length::Fill)
-            .on_press_maybe(entry.enabled.then(|| ui(key, &entry.action, value.clone())))
+            .on_press_maybe(entry.enabled.then(|| on(&entry.action)))
             .style(
                 (se_theme::MenuItem {
                     dark,
@@ -1627,7 +1736,7 @@ pub(super) fn menu_card(
             .height(Length::Shrink)
             .style(se_theme::Scrollbar { dark }.style()),
     )
-    .max_height(440)
+    .max_height(height)
     .style(se_theme::card(dark))
     .into()
 }
@@ -1846,6 +1955,94 @@ fn offered(options: &[String], more: &[String], selected: Option<&str>) -> Vec<S
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn two_arrows_named_alike_open_their_own_menu() {
+        use ardoise_plugin::ui::MenuItem;
+        let first = [MenuItem::new("INTEGER", "type:0:int")];
+        let second = [MenuItem::new("INTEGER", "type:1:int")];
+        assert_ne!(
+            super::dropdown_id("Types", "", &first),
+            super::dropdown_id("Types", "", &second)
+        );
+        assert_eq!(super::dropdown_id("More", "", &[]), "More|");
+    }
+
+    #[test]
+    fn a_dialog_with_something_to_set_is_a_form_a_question_is_narrow() {
+        use ardoise_plugin::ui::{button, checkbox, column, footer, select, text};
+        let form = |node| super::has_form(&node, 0);
+        // A question: text and the buttons of its footer.
+        assert!(!form(column([
+            text("Empty the table?"),
+            footer([], [button("Empty", "empty")]),
+        ])));
+        // A file to pick (Import), boxes (Backup), a choice (Compare): forms,
+        // the width of the dialogs with fields.
+        assert!(form(column([button("Choose a file…", "pick")])));
+        assert!(form(column([checkbox("data", "Data only", false)])));
+        assert!(form(column([select(
+            "to",
+            vec!["a".to_string()],
+            None::<String>
+        )])));
+    }
+
+    #[test]
+    fn a_note_just_before_the_footer_of_a_window_is_kept_out_of_its_body() {
+        use ardoise_plugin::ui::{column, footer, input, notice, text, Tone};
+        let plugins = crate::plugins::Plugins::default();
+        let key = ("p".to_string(), "window".to_string());
+        let parts = |node| {
+            let parts = super::dialog_parts(&plugins, &key, &node, true);
+            (parts.status.is_some(), parts.footer.is_some())
+        };
+        let said = notice("Connection succeeded", Tone::Good);
+        // Before the footer: above it, out of the scroll.
+        assert_eq!(
+            parts(column([input("a", "", ""), said.clone(), footer([], [])])),
+            (true, true)
+        );
+        // Elsewhere, or without a footer, it is part of the body.
+        assert_eq!(
+            parts(column([said.clone(), input("a", "", ""), footer([], [])])),
+            (false, true)
+        );
+        assert_eq!(parts(column([input("a", "", ""), said])), (false, false));
+        assert_eq!(
+            parts(column([text("no note"), footer([], [])])),
+            (false, true)
+        );
+    }
+
+    #[test]
+    fn a_menu_has_lines_between_its_groups_and_its_items_send_their_action() {
+        use ardoise_plugin::ui::MenuItem;
+        let items = [
+            MenuItem::new("Copy", "menu:copy").icon("copy"),
+            MenuItem::separator(),
+            MenuItem::new("Mettre NULL", "menu:null"),
+            MenuItem::new("Off", "menu:off").enabled(false),
+            MenuItem::separator(),
+            MenuItem::new("Delete", "menu:delete")
+                .icon("trash-2")
+                .danger(),
+        ];
+        let sent = |label: &str| {
+            let menu = super::menu_entries(&items, (260.0, 680.0), true, |action| {
+                super::ui(&("p".into(), "panel".into()), action, None)
+            });
+            let mut ui = iced_test::Simulator::new(menu);
+            ui.click(label).expect(label);
+            ui.into_messages()
+                .map(|m| format!("{m:?}"))
+                .collect::<Vec<_>>()
+        };
+        assert!(sent("Delete")[0].contains("\"menu:delete\""));
+        assert!(sent("Mettre NULL")[0].contains("\"menu:null\""));
+        // What is off sends nothing.
+        assert!(sent("Off").is_empty());
+    }
+
     #[test]
     fn a_choice_of_font_lists_the_installed_ones_after_its_own_options() {
         let list = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();

@@ -1,5 +1,30 @@
 # Changelog
 
+## [2.23.0] - 2026-12-10
+
+### Added
+- Plugins: Cmd/Ctrl+Enter in the editor of a panel presses the button of that panel that names it (Run, in the SQL console of the Database plugin). The other keys stay the editor's.
+- Plugins: in a window, a note just before the footer stays above it, in sight however far the form is scrolled (the result of a connection test). A note that tells of a success is green, with a check.
+- Plugins: the editors of a panel have a right-click menu (cut, copy, paste, select all; copy and select all in one that is only read).
+- Plugins: an editor of a panel that completes asks what may come as a name is typed (`SEL`, the start of a table), as the editor of files does, unless completing as one types is off; the list stands over the text, under the line of the cursor, and no longer takes the height of the editor.
+- Plugins: in a grid, Tab in a cell being edited keeps what was typed and opens the next cell (Shift+Tab the one before), from the last column to the next row. A row added by a button of the panel is brought into sight, its first cell open, and the keyboard goes to the grid.
+
+### Fixed
+- Plugins: a file dialog of a plugin that offers some kinds of files opens: the portal of the desktop refused its filter, which had no name (the Import and Restore of the Database plugin).
+- Plugins: the bar that scrolls a list of a panel stands beside its lines, not over them: the buttons at the end of a line stay whole.
+- Plugins: a tab of a window is as wide as its label, which is no longer cut onto two lines.
+- Plugins: the menu of a button opens under it, also in a window of a plugin, where it opened above and on its left, over the button; two buttons named alike, one per line (the usual types of the table designer), each open their own menu, not both at once.
+- Plugins: a button of a panel with a text for a label shows its tooltip (the keys of Run in the SQL console, what `Σ` does): only a picto showed one.
+- Plugins: a column of a grid can leave out of the menu of its cells what is not for them (plugin SDK 0.24): the date picker of the Database plugin is no longer offered on a column of texts.
+- Plugins: Ctrl+A (and the other keys a text field takes) in a field of a panel no longer selects the grid of the panel too, once it was clicked.
+- Plugins: the bar that scrolls the rows of a grid stands at its right edge, not after its last column; the rows are striped up to it. Ctrl+A in a grid selects it all without going to its last row.
+- Plugins: an accented capital on the first line of a scrolling list (the É of "État") keeps its accent: the edge of the list cut it off.
+- Plugins: the numbers of the rows of a grid go on from a page to the next (501, 502… on the second page of 500) when the plugin says how many come before; they started again at 1 (plugin SDK 0.24).
+- Plugins: a dialog with a choice, a box or a button in its body has the width of a form, as one with fields: the dialogs of a plugin no longer change width from one to the next.
+- Plugins: a tab of a plugin in front when the editor closed comes back in front, shown: an empty editor stood in its place until a tab was clicked.
+- Plugins: a window with tabs keeps its size from one tab to the other (the table designer, the health of the Database plugin): it moved, and its tabs with it, under the mouse.
+- Plugins: the right-click menu of a cell of a grid draws the lines between groups, the pictos and what deletes in red, as the menus of the trees do: a line was an empty item.
+
 ## [2.22.0] - 2026-12-08
 
 ### Added

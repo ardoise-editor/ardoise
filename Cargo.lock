@@ -159,7 +159,7 @@ dependencies = [
 
 [[package]]
 name = "ardoise"
-version = "2.22.0"
+version = "2.23.0"
 dependencies = [
  "arboard",
  "ardoise-plugin",
@@ -199,8 +199,8 @@ dependencies = [
 
 [[package]]
 name = "ardoise-plugin"
-version = "0.23.0"
-source = "git+https://github.com/ardoise-editor/plugin-sdk?tag=v0.23.0#f47b7e60872e8a65fa940993307ee6548271f33a"
+version = "0.24.0"
+source = "git+https://github.com/ardoise-editor/plugin-sdk?tag=v0.24.0#dbaa8e365e05607e7dc47460d79e9a9a343f5273"
 dependencies = [
  "serde",
  "serde_json",

@@ -714,6 +714,9 @@ pub enum Message {
         ctrl: bool,
         shift: bool,
         alt: bool,
+        /// A widget took the key already (a text field selected all its
+        /// text): a grid that had the keyboard does not take it too.
+        captured: bool,
     },
     EscapePressed,
     /// Enter pressed while a search field might own it; `shift` goes back.
@@ -1331,7 +1334,7 @@ impl ArdoiseApp {
             is_formatting: false,
             status_message: t!("status.ready").to_string(),
             scratch: crate::scratch::Panel::new(&config.scratch_dir),
-            plugins: Default::default(),
+            plugins: crate::plugins::Plugins::sized(config.window_width, config.window_height),
             bookmark_panel: Default::default(),
             diff_tabs: HashMap::new(),
             diff_counter: 0,
@@ -1666,6 +1669,7 @@ impl ArdoiseApp {
                 ctrl: modifiers.command(),
                 shift: modifiers.shift(),
                 alt: modifiers.alt(),
+                captured: status == Status::Captured,
             })
         });
 
@@ -1761,6 +1765,7 @@ impl ArdoiseApp {
                     ctrl: false,
                     shift: modifiers.shift(),
                     alt: false,
+                    captured: true,
                 })
             }));
         }
@@ -4455,6 +4460,7 @@ impl ArdoiseApp {
                 Task::none()
             }
             Message::WindowResized(width, height) => {
+                self.plugins.window = Some(iced::Size::new(width, height));
                 // Remembered, and written with the next autosave tick.
                 if (self.config.window_width, self.config.window_height) != (width, height) {
                     self.config.window_width = width;
@@ -5100,6 +5106,7 @@ impl ArdoiseApp {
                 ctrl,
                 shift,
                 alt,
+                captured,
             } => {
                 // In shortcut capture mode: save the new binding
                 if let Some(target) = self.capturing {
@@ -5182,7 +5189,7 @@ impl ArdoiseApp {
                         return task;
                     }
                 }
-                if let Some(task) = self.plugin_grid_key(&key, ctrl, alt, shift) {
+                if let Some(task) = self.plugin_grid_key(&key, ctrl, alt, shift, captured) {
                     return task;
                 }
                 if let Some(task) = self.plugin_panel_key(&key, ctrl, alt, shift) {

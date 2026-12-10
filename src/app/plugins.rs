@@ -309,6 +309,7 @@ impl ArdoiseApp {
                         tabs: None,
                         body: self.plugin_panel_body(key, dark),
                         footer: None,
+                        status: None,
                         form: false,
                     },
                 };
@@ -334,6 +335,9 @@ impl ArdoiseApp {
                 });
                 frame.head = Some(head);
                 frame.on_close = Some(close());
+                // A window with tabs keeps its size from one tab to the
+                // other: it doesn't jump, and its tabs stay under the mouse.
+                let tabbed = parts.tabs.is_some();
                 frame.tabs = parts.tabs;
                 frame.footer = parts.footer;
                 let body = container(
@@ -344,8 +348,17 @@ impl ArdoiseApp {
                     .width(Length::Fill)
                     .style(se_theme::Scrollbar { dark }.style()),
                 )
+                .height(if tabbed {
+                    Length::Fixed(tabbed_body_height(self.config.window_height))
+                } else {
+                    Length::Shrink
+                })
                 .max_height(crate::popin::MAX_BODY);
-                (crate::popin::frame(dark, frame, body.into()), parts.form)
+                let body: Element<'a, Message> = match parts.status {
+                    Some(status) => iced::widget::column![body, status].spacing(12).into(),
+                    None => body.into(),
+                };
+                (crate::popin::frame(dark, frame, body), parts.form)
             });
             shown = crate::floating::modal(shown, card, (!form).then(close), dark, false);
         }
@@ -1625,6 +1638,32 @@ impl ArdoiseApp {
                 self.plugins.field_act = None;
                 Task::none()
             }
+            PluginMsg::EditorAct(plugin, panel, id, act) => {
+                use crate::plugins::field::Act;
+                use iced::widget::text_editor::{Action, Edit};
+                let slot = ((plugin.clone(), panel.clone()), id.clone());
+                let selected = self
+                    .plugins
+                    .editors
+                    .get(&slot)
+                    .and_then(|(content, _)| content.selection())
+                    .filter(|s| !s.is_empty());
+                let action =
+                    |action| Message::Plugin(PluginMsg::EditorAction(plugin, panel, id, action));
+                match act {
+                    Act::Copy => selected.map_or_else(Task::none, iced::clipboard::write),
+                    // An editor only read keeps its text: it is not deleted.
+                    Act::Cut => match selected {
+                        Some(text) => Task::batch([
+                            iced::clipboard::write(text),
+                            self.handle(action(Action::Edit(Edit::Delete))),
+                        ]),
+                        None => Task::none(),
+                    },
+                    Act::Paste => self.paste_in_field(slot),
+                    Act::SelectAll => self.handle(action(Action::SelectAll)),
+                }
+            }
             PluginMsg::FieldCancel(plugin, panel, action) => {
                 // The terminal of the panel takes the keyboard back.
                 let key = (plugin.clone(), panel.clone());
@@ -2357,7 +2396,10 @@ impl ArdoiseApp {
                                 dialog = dialog.set_title(p.title);
                             }
                             if !p.extensions.is_empty() {
-                                dialog = dialog.add_filter("", &p.extensions);
+                                // The portal refuses a filter without a name
+                                // (and the dialog then never opens).
+                                dialog =
+                                    dialog.add_filter(filter_name(&p.extensions), &p.extensions);
                             }
                             let picked = if p.folder {
                                 dialog.pick_folder().await
@@ -2876,6 +2918,12 @@ fn panel_icon(icon: Option<&str>, title: &str) -> String {
     }
 }
 
+/// The height of the body of a window of a plugin that has tabs: the most a
+/// body takes, or less in a low window (its head, tabs and footer stay in).
+fn tabbed_body_height(window_height: f32) -> f32 {
+    (window_height - 300.0).clamp(160.0, crate::popin::MAX_BODY)
+}
+
 /// The buttons of the panels of the plugins at a place: lit, name.
 #[cfg(test)]
 fn plugin_buttons(app: &ArdoiseApp, dock: Dock) -> Vec<(bool, String)> {
@@ -2891,6 +2939,15 @@ mod icon_tests {
     use super::panel_icon;
 
     #[test]
+    fn a_window_with_tabs_keeps_its_height_and_fits_a_low_window() {
+        // The same for every tab: the most a body is high.
+        assert_eq!(super::tabbed_body_height(900.0), crate::popin::MAX_BODY);
+        assert_eq!(super::tabbed_body_height(600.0), 300.0);
+        // Never squashed to nothing.
+        assert_eq!(super::tabbed_body_height(200.0), 160.0);
+    }
+
+    #[test]
     fn a_panel_without_a_glyph_shows_the_letter_of_its_title() {
         assert_eq!(panel_icon(Some("\u{e725}"), "Git"), "\u{e725}");
         assert_eq!(panel_icon(Some(""), "git"), "G");
@@ -2902,6 +2959,15 @@ mod icon_tests {
 
 #[cfg(all(test, unix))]
 mod tests {
+    #[test]
+    fn a_filter_of_a_file_dialog_has_a_name() {
+        // The portal refuses one without.
+        assert_eq!(
+            super::filter_name(&["csv".to_string(), "json".to_string()]),
+            "*.csv, *.json"
+        );
+    }
+
     use super::plugin_buttons;
     use super::*;
     use std::time::{Duration, Instant};
@@ -3431,6 +3497,15 @@ mod tab_tests {
             session.plugin_tabs,
             vec![renamed.to_string_lossy().into_owned()]
         );
+        // In front, it comes back in front at the next run, shown: not an
+        // empty editor in its place until it is clicked.
+        assert_eq!(
+            session.active_file,
+            Some(renamed.to_string_lossy().into_owned())
+        );
+        let mut next = app_with_plugin();
+        let _ = next.restore_session(session.clone());
+        assert_eq!(next.current_file.as_ref(), Some(&renamed));
         // A bad id is refused.
         from_plugin(
             &mut app,
@@ -4097,4 +4172,14 @@ mod tab_tests {
         let _ = app.update(Message::SendToTerminal);
         assert!(app.status_is_error, "the plugin is missing");
     }
+}
+
+/// The name of the filter of a file dialog: its extensions, as the portal
+/// needs one (`*.csv, *.json`).
+fn filter_name(extensions: &[String]) -> String {
+    extensions
+        .iter()
+        .map(|e| format!("*.{e}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }

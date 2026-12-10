@@ -222,6 +222,7 @@ mod tests {
             ctrl: false,
             shift: false,
             alt: false,
+            captured: false,
         });
     }
 

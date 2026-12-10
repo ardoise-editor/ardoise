@@ -447,6 +447,7 @@ mod tests {
                 ctrl: false,
                 shift: false,
                 alt: false,
+                captured: false,
             });
         };
         let _ = app.update(Message::TreePress(file.clone()));
