@@ -9,6 +9,8 @@
 - Plugins: an editor of a panel that completes asks what may come as a name is typed (`SEL`, the start of a table), as the editor of files does, unless completing as one types is off; the list stands over the text, under the line of the cursor, and no longer takes the height of the editor.
 
 ### Fixed
+- Plugins: a button of a panel with a text for a label shows its tooltip (the keys of Run in the SQL console, what `Σ` does): only a picto showed one.
+- Plugins: a column of a grid can leave out of the menu of its cells what is not for them (plugin SDK 0.24): the date picker of the Database plugin is no longer offered on a column of texts.
 - Plugins: Ctrl+A (and the other keys a text field takes) in a field of a panel no longer selects the grid of the panel too, once it was clicked.
 - Plugins: the bar that scrolls the rows of a grid stands at its right edge, not after its last column; the rows are striped up to it. Ctrl+A in a grid selects it all without going to its last row.
 - Plugins: an accented capital on the first line of a scrolling list (the É of "État") keeps its accent: the edge of the list cut it off.

@@ -369,10 +369,10 @@ fn laid_out<'a>(
                 });
             let hit =
                 iced::widget::mouse_area(base).on_double_click(msg(key, id, GridMsg::Open(r, c)));
-            let element: Element<Message> = if grid.menu.is_empty() {
+            let items = cell_menu(grid, c);
+            let element: Element<Message> = if items.is_empty() {
                 hit.into()
             } else {
-                let items = grid.menu.clone();
                 let k = key.clone();
                 // Drawn as the menus of the trees: pictos, lines between
                 // groups, what deletes in red.
@@ -548,6 +548,28 @@ pub fn key(grid: &Grid, key: &str, ctrl: bool, shift: bool) -> Option<GridEvent>
     }
 }
 
+/// The menu of a cell of column `col`: the grid's, without what the column
+/// leaves out, and without a line left at an end or next to another.
+pub fn cell_menu(grid: &Grid, col: usize) -> Vec<ardoise_plugin::ui::MenuItem> {
+    let off = grid
+        .columns
+        .get(col)
+        .map(|c| c.menu_off.as_slice())
+        .unwrap_or_default();
+    let mut items: Vec<ardoise_plugin::ui::MenuItem> = Vec::new();
+    for item in grid.menu.iter().filter(|i| !off.contains(&i.action)) {
+        let after_line = items.last().is_none_or(|last| last.separator);
+        if item.separator && after_line {
+            continue;
+        }
+        items.push(item.clone());
+    }
+    if items.last().is_some_and(|last| last.separator) {
+        items.pop();
+    }
+    items
+}
+
 /// The item of the menu of a grid that a key does, on the cell of the
 /// cursor: its action, row and column.
 pub fn menu_key(
@@ -561,7 +583,7 @@ pub fn menu_key(
         return None;
     }
     let (row, col) = grid.selection.map_or((0, 0), |s| s.cursor);
-    grid.menu
+    cell_menu(grid, col)
         .iter()
         .filter(|item| item.enabled)
         .find(|item| {
@@ -593,6 +615,49 @@ mod tests {
         // A row not saved yet has no number.
         g.rows[1].state = RowState::New;
         assert_eq!(row_number(&g, 1), "+");
+    }
+
+    #[test]
+    fn a_column_leaves_out_of_the_menu_of_its_cells_what_is_not_for_them() {
+        use ardoise_plugin::ui::MenuItem;
+        let mut g = three_by_two();
+        g.menu = vec![
+            MenuItem::new("Copy", "copy"),
+            MenuItem::separator(),
+            MenuItem::new("Pick a date", "pick").key("F3"),
+            MenuItem::separator(),
+            MenuItem::new("Delete", "delete"),
+        ];
+        g.columns[1].menu_off = vec!["pick".into()];
+        let actions = |col| {
+            cell_menu(&g, col)
+                .iter()
+                .map(|i| {
+                    if i.separator {
+                        "-".to_string()
+                    } else {
+                        i.action.clone()
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(actions(0), ["copy", "-", "pick", "-", "delete"]);
+        // Its group empty, one line stays between the others.
+        assert_eq!(actions(1), ["copy", "-", "delete"]);
+        // Nor does its key do it there.
+        g.selection = Some(GridSelection {
+            anchor: (0, 1),
+            cursor: (0, 1),
+        });
+        assert_eq!(menu_key(&g, "F3", false, false, false), None);
+        g.selection = Some(GridSelection {
+            anchor: (0, 0),
+            cursor: (0, 0),
+        });
+        assert_eq!(
+            menu_key(&g, "F3", false, false, false),
+            Some(("pick".into(), 0, 0))
+        );
     }
 
     fn three_by_two() -> Grid {

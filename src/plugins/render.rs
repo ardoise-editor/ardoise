@@ -363,7 +363,11 @@ fn draw<'a>(
                 .padding([5, 12])
                 .on_press_maybe(enabled.then(|| ui(key, action, None)))
                 .style(button_look(style, dark, false, on_card(plugins, key)));
-            b.into()
+            // What it does, when its label does not say it all (`Σ`, a key).
+            match tooltip {
+                Some(tip) => se_theme::with_tip(dark, Element::from(b), tip.clone()),
+                None => b.into(),
+            }
         }
         Node::Input {
             id,

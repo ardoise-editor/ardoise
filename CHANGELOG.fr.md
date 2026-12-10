@@ -9,6 +9,8 @@
 - Plugins : un éditeur de panneau qui complète propose la suite dès qu’on tape un nom (`SEL`, le début d’une table), comme l’éditeur de fichiers, sauf si la complétion à la frappe est désactivée ; la liste s’affiche par-dessus le texte, sous la ligne du curseur, et ne prend plus la hauteur de l’éditeur.
 
 ### Corrigé
+- Plugins : un bouton de panneau dont l’étiquette est un texte affiche son infobulle (le raccourci d’Exécuter dans la console SQL, ce que fait `Σ`) : seul un picto en avait une.
+- Plugins : une colonne de grille peut retirer du menu de ses cellules ce qui ne la concerne pas (SDK des plugins 0.24) : le sélecteur de date du plugin Base de données n’est plus proposé sur une colonne de textes.
 - Plugins : Ctrl+A (et les autres touches qu’un champ de texte prend) dans un champ d’un panneau ne sélectionne plus aussi la grille du panneau, une fois qu’on y a cliqué.
 - Plugins : la barre de défilement des lignes d’une grille se trouve à son bord droit, et non après sa dernière colonne ; les lignes sont rayées jusqu’à elle. Ctrl+A dans une grille la sélectionne entière sans aller à sa dernière ligne.
 - Plugins : une majuscule accentuée en première ligne d’une liste qui défile (le É de « État ») garde son accent : le bord de la liste le coupait.
