@@ -1334,7 +1334,7 @@ impl ArdoiseApp {
             is_formatting: false,
             status_message: t!("status.ready").to_string(),
             scratch: crate::scratch::Panel::new(&config.scratch_dir),
-            plugins: Default::default(),
+            plugins: crate::plugins::Plugins::sized(config.window_width, config.window_height),
             bookmark_panel: Default::default(),
             diff_tabs: HashMap::new(),
             diff_counter: 0,
@@ -4460,6 +4460,7 @@ impl ArdoiseApp {
                 Task::none()
             }
             Message::WindowResized(width, height) => {
+                self.plugins.window = Some(iced::Size::new(width, height));
                 // Remembered, and written with the next autosave tick.
                 if (self.config.window_width, self.config.window_height) != (width, height) {
                     self.config.window_width = width;

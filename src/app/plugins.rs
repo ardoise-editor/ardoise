@@ -2396,7 +2396,10 @@ impl ArdoiseApp {
                                 dialog = dialog.set_title(p.title);
                             }
                             if !p.extensions.is_empty() {
-                                dialog = dialog.add_filter("", &p.extensions);
+                                // The portal refuses a filter without a name
+                                // (and the dialog then never opens).
+                                dialog =
+                                    dialog.add_filter(filter_name(&p.extensions), &p.extensions);
                             }
                             let picked = if p.folder {
                                 dialog.pick_folder().await
@@ -2956,6 +2959,15 @@ mod icon_tests {
 
 #[cfg(all(test, unix))]
 mod tests {
+    #[test]
+    fn a_filter_of_a_file_dialog_has_a_name() {
+        // The portal refuses one without.
+        assert_eq!(
+            super::filter_name(&["csv".to_string(), "json".to_string()]),
+            "*.csv, *.json"
+        );
+    }
+
     use super::plugin_buttons;
     use super::*;
     use std::time::{Duration, Instant};
@@ -4160,4 +4172,14 @@ mod tab_tests {
         let _ = app.update(Message::SendToTerminal);
         assert!(app.status_is_error, "the plugin is missing");
     }
+}
+
+/// The name of the filter of a file dialog: its extensions, as the portal
+/// needs one (`*.csv, *.json`).
+fn filter_name(extensions: &[String]) -> String {
+    extensions
+        .iter()
+        .map(|e| format!("*.{e}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }

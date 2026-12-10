@@ -7,8 +7,13 @@
 - Plugins : dans une fenêtre, une note placée juste avant le pied reste au-dessus de lui, visible même quand le formulaire défile (le résultat d’un test de connexion). Une note qui annonce une réussite est verte, avec une coche.
 - Plugins : les éditeurs d’un panneau ont un menu au clic droit (couper, copier, coller, sélectionner tout ; copier et sélectionner tout dans un éditeur en lecture seule).
 - Plugins : un éditeur de panneau qui complète propose la suite dès qu’on tape un nom (`SEL`, le début d’une table), comme l’éditeur de fichiers, sauf si la complétion à la frappe est désactivée ; la liste s’affiche par-dessus le texte, sous la ligne du curseur, et ne prend plus la hauteur de l’éditeur.
+- Plugins : dans une grille, Tab dans une cellule en cours d’édition garde ce qui a été tapé et ouvre la cellule suivante (Maj+Tab la précédente), de la dernière colonne à la ligne suivante. Une ligne ajoutée par un bouton du panneau est amenée en vue, sa première cellule ouverte, et le clavier va à la grille.
 
 ### Corrigé
+- Plugins : une fenêtre de choix de fichier d’un plugin qui propose des types de fichiers s’ouvre : le portail du bureau refusait son filtre, qui n’avait pas de nom (Importer et Restaurer du plugin Base de données).
+- Plugins : la barre de défilement d’une liste de panneau se place à côté de ses lignes, et non plus par-dessus : les boutons en bout de ligne restent entiers.
+- Plugins : un onglet de fenêtre a la largeur de son libellé, qui n’est plus coupé sur deux lignes.
+- Plugins : le menu d’un bouton s’ouvre sous lui, y compris dans une fenêtre de plugin, où il s’ouvrait au-dessus et à gauche, par-dessus le bouton ; deux boutons de même nom, un par ligne (les types usuels du concepteur de tables), ouvrent chacun leur menu, et plus les deux à la fois.
 - Plugins : un bouton de panneau dont l’étiquette est un texte affiche son infobulle (le raccourci d’Exécuter dans la console SQL, ce que fait `Σ`) : seul un picto en avait une.
 - Plugins : une colonne de grille peut retirer du menu de ses cellules ce qui ne la concerne pas (SDK des plugins 0.24) : le sélecteur de date du plugin Base de données n’est plus proposé sur une colonne de textes.
 - Plugins : Ctrl+A (et les autres touches qu’un champ de texte prend) dans un champ d’un panneau ne sélectionne plus aussi la grille du panneau, une fois qu’on y a cliqué.

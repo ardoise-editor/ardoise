@@ -42,6 +42,9 @@ pub struct GridView {
     /// The cell being typed in as last drawn: its field takes the keyboard
     /// when it appears.
     pub editing: Option<(usize, usize)>,
+    /// That cell was out of view: its field is drawn, and takes the
+    /// keyboard, once the rows have scrolled to it.
+    pub focus_after_scroll: bool,
     /// What the field of that cell shows while it is typed in: the plugin's
     /// answer comes after the next key.
     pub typed: Option<String>,
@@ -482,6 +485,26 @@ fn row_number(grid: &Grid, r: usize) -> String {
     }
 }
 
+/// Where Tab goes from a cell: the next one (the next row after the last
+/// column), Shift+Tab back.
+pub fn tab_to(grid: &Grid, (r, c): (usize, usize), shift: bool) -> (usize, usize) {
+    let rows = grid.rows.len();
+    let cols = grid.columns.len();
+    if shift {
+        match (r, c) {
+            (_, c) if c > 0 => (r, c - 1),
+            (r, _) if r > 0 => (r - 1, cols.saturating_sub(1)),
+            _ => (r, c),
+        }
+    } else if c + 1 < cols {
+        (r, c + 1)
+    } else if r + 1 < rows {
+        (r + 1, 0)
+    } else {
+        (r, c)
+    }
+}
+
 /// What a key does to a grid that has the keyboard (none: not for it).
 pub fn key(grid: &Grid, key: &str, ctrl: bool, shift: bool) -> Option<GridEvent> {
     if grid.editing.is_some() {
@@ -515,22 +538,8 @@ pub fn key(grid: &Grid, key: &str, ctrl: bool, shift: bool) -> Option<GridEvent>
         "End" if ctrl => Some(moved((rows - 1, cols - 1))),
         "Home" => Some(moved((r, 0))),
         "End" => Some(moved((r, cols - 1))),
-        // Tab goes on to the next cell (the next row after the last
-        // column), Shift+Tab back.
         "Tab" => {
-            let to = if shift {
-                match (r, c) {
-                    (_, c) if c > 0 => (r, c - 1),
-                    (r, _) if r > 0 => (r - 1, cols - 1),
-                    _ => (r, c),
-                }
-            } else if c + 1 < cols {
-                (r, c + 1)
-            } else if r + 1 < rows {
-                (r + 1, 0)
-            } else {
-                (r, c)
-            };
+            let to = tab_to(grid, (r, c), shift);
             Some(GridEvent::Select {
                 anchor: to,
                 cursor: to,
@@ -725,6 +734,10 @@ mod tests {
         assert_eq!(key(&g, "Tab", false, false), to((2, 0)));
         at(&mut g, (2, 0));
         assert_eq!(key(&g, "Tab", false, true), to((1, 1)));
+        // From the cell typed in, the same way.
+        assert_eq!(tab_to(&g, (0, 1), false), (1, 0));
+        assert_eq!(tab_to(&g, (0, 0), true), (0, 0));
+        assert_eq!(tab_to(&g, (2, 1), false), (2, 1));
         at(&mut g, (1, 0));
         assert_eq!(key(&g, "c", true, false), Some(GridEvent::Copy));
         // All of it, the cursor at the top: the grid does not jump to the end.

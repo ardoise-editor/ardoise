@@ -7,8 +7,13 @@
 - Plugins: in a window, a note just before the footer stays above it, in sight however far the form is scrolled (the result of a connection test). A note that tells of a success is green, with a check.
 - Plugins: the editors of a panel have a right-click menu (cut, copy, paste, select all; copy and select all in one that is only read).
 - Plugins: an editor of a panel that completes asks what may come as a name is typed (`SEL`, the start of a table), as the editor of files does, unless completing as one types is off; the list stands over the text, under the line of the cursor, and no longer takes the height of the editor.
+- Plugins: in a grid, Tab in a cell being edited keeps what was typed and opens the next cell (Shift+Tab the one before), from the last column to the next row. A row added by a button of the panel is brought into sight, its first cell open, and the keyboard goes to the grid.
 
 ### Fixed
+- Plugins: a file dialog of a plugin that offers some kinds of files opens: the portal of the desktop refused its filter, which had no name (the Import and Restore of the Database plugin).
+- Plugins: the bar that scrolls a list of a panel stands beside its lines, not over them: the buttons at the end of a line stay whole.
+- Plugins: a tab of a window is as wide as its label, which is no longer cut onto two lines.
+- Plugins: the menu of a button opens under it, also in a window of a plugin, where it opened above and on its left, over the button; two buttons named alike, one per line (the usual types of the table designer), each open their own menu, not both at once.
 - Plugins: a button of a panel with a text for a label shows its tooltip (the keys of Run in the SQL console, what `Σ` does): only a picto showed one.
 - Plugins: a column of a grid can leave out of the menu of its cells what is not for them (plugin SDK 0.24): the date picker of the Database plugin is no longer offered on a column of texts.
 - Plugins: Ctrl+A (and the other keys a text field takes) in a field of a panel no longer selects the grid of the panel too, once it was clicked.

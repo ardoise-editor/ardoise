@@ -996,7 +996,12 @@ fn draw<'a>(
             // cut it off.
             let content = container(draw(plugins, key, child, dark, depth + 1))
                 .padding(iced::Padding::ZERO.top(SCROLL_TOP));
+            // The bar beside the lines, not over them: the buttons at the
+            // end of a line stay whole.
             let s = scrollable(content)
+                .direction(scrollable::Direction::Vertical(
+                    scrollable::Scrollbar::new().spacing(4.0),
+                ))
                 .style(se_theme::Scrollbar { dark }.style())
                 .height(height.map_or(Length::Fill, Length::Fixed))
                 .width(Length::Fill);
@@ -1365,6 +1370,7 @@ pub fn tab_strip<'a>(
                     .size(13)
                     .font(se_theme::UI_MEDIUM)
                     .shaping(iced::widget::text::Shaping::Advanced)
+                    .wrapping(iced::widget::text::Wrapping::None)
             )
             .padding([9, 12])
             .on_press(ui(key, id, Some(json!(item.id))))
@@ -1373,6 +1379,9 @@ pub fn tab_strip<'a>(
                 .width(Length::Fill)
                 .style(se_theme::popin_tab_line(dark, open)),
         ]
+        // As wide as its label (the line under it too), not a share of the
+        // strip: a long label is not cut onto two lines.
+        .width(Length::Shrink)
         .into()
     }))
     .spacing(2)
@@ -1513,6 +1522,17 @@ fn plain_look(
     }
 }
 
+/// Which button's menu is open: its label and action, and what its menu
+/// does (two arrows named alike, one per line, are two buttons).
+fn dropdown_id(label: &str, action: &str, menu: &[ardoise_plugin::ui::MenuItem]) -> String {
+    let mut id = format!("{label}|{action}");
+    if let Some(first) = menu.first() {
+        id.push('|');
+        id.push_str(&first.action);
+    }
+    id
+}
+
 /// A button with a count on it, drawn lit, or with a menu (opened by the
 /// button itself when it has no action, else by an arrow beside it).
 #[allow(clippy::too_many_arguments)]
@@ -1532,7 +1552,7 @@ fn rich_button<'a>(
     menu: &'a [ardoise_plugin::ui::MenuItem],
     dark: bool,
 ) -> Element<'a, Message> {
-    let id = format!("{label}|{action}");
+    let id = dropdown_id(label, action, menu);
     let open = plugins
         .dropdown
         .as_ref()
@@ -1625,11 +1645,16 @@ fn rich_button<'a>(
         row![main, arrow].spacing(1).into()
     };
     let list = menu_card(key, menu, None, dark);
-    iced_aw::DropDown::new(under, list, open)
-        .width(Length::Fixed(280.0))
-        .on_dismiss(Message::Plugin(PluginMsg::Dropdown(None)))
-        .alignment(iced_aw::drop_down::Alignment::BottomStart)
-        .into()
+    // Anchored: in a window of a plugin too, the menu is under its button.
+    super::anchored::anchored(
+        iced_aw::DropDown::new(under, list, open)
+            .width(Length::Fixed(280.0))
+            .on_dismiss(Message::Plugin(PluginMsg::Dropdown(None)))
+            // Under the button (BottomStart of iced_aw opens at its left,
+            // over what is beside it).
+            .alignment(iced_aw::drop_down::Alignment::Bottom),
+        plugins.window,
+    )
 }
 
 /// A menu of a plugin: its items with their pictos, the lines between
@@ -1930,6 +1955,18 @@ fn offered(options: &[String], more: &[String], selected: Option<&str>) -> Vec<S
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn two_arrows_named_alike_open_their_own_menu() {
+        use ardoise_plugin::ui::MenuItem;
+        let first = [MenuItem::new("INTEGER", "type:0:int")];
+        let second = [MenuItem::new("INTEGER", "type:1:int")];
+        assert_ne!(
+            super::dropdown_id("Types", "", &first),
+            super::dropdown_id("Types", "", &second)
+        );
+        assert_eq!(super::dropdown_id("More", "", &[]), "More|");
+    }
+
     #[test]
     fn a_dialog_with_something_to_set_is_a_form_a_question_is_narrow() {
         use ardoise_plugin::ui::{button, checkbox, column, footer, select, text};
