@@ -92,6 +92,9 @@ pub enum GridMsg {
     Scrolled(f32, f32),
     ScrolledAcross(f32, f32),
     Press(usize, usize),
+    /// A right click: on a cell of the block picked, the block stays (its
+    /// menu is for all of it).
+    RightPress(usize, usize),
     Open(usize, usize),
     Sort(usize),
     ResizeStart(usize),
@@ -135,6 +138,27 @@ fn msg(key: &PanelKey, id: &str, m: GridMsg) -> Message {
 }
 
 /// Whether a cell is in the block picked.
+/// What a click on a cell picks (none: what was picked stays). Shift
+/// stretches the block; a right click in the block leaves it, for its menu.
+pub fn pressed(
+    selection: Option<GridSelection>,
+    cell: (usize, usize),
+    shift: bool,
+    right: bool,
+) -> Option<GridSelection> {
+    if right && in_block(selection, cell.0, cell.1) {
+        return None;
+    }
+    let anchor = match (shift, selection) {
+        (true, Some(s)) => s.anchor,
+        _ => cell,
+    };
+    Some(GridSelection {
+        anchor,
+        cursor: cell,
+    })
+}
+
 fn in_block(selection: Option<GridSelection>, r: usize, c: usize) -> bool {
     selection.is_some_and(|s| {
         let (r0, r1) = (s.anchor.0.min(s.cursor.0), s.anchor.0.max(s.cursor.0));
@@ -203,7 +227,8 @@ fn laid_out<'a>(
             label = label.push(text(if asc { "▲" } else { "▼" }).size(10).color(p.accent));
         }
         header = header.push(
-            button(label)
+            // A button puts its content at the top: the title is centered.
+            button(container(label).center_y(Length::Fill))
                 .padding([0, 10])
                 .width(Length::Fixed(widths[c] - HANDLE))
                 .height(Length::Fixed(ROW_HEIGHT))
@@ -386,16 +411,13 @@ fn laid_out<'a>(
                     })
                 })
             };
-            // A click, left or right, picks the cell (the menu and the
-            // double click still get theirs).
+            // A click picks the cell, a right click too unless it is in the
+            // block picked (the menu and the double click still get theirs).
             let press = msg(key, id, GridMsg::Press(r, c));
             let element = crate::pointer_area::pointer_area(element)
                 .watching()
-                .on_press({
-                    let press = press.clone();
-                    move |_| press.clone()
-                })
-                .on_right_press(press);
+                .on_press(move |_| press.clone())
+                .on_right_press(msg(key, id, GridMsg::RightPress(r, c)));
             line = line.push(element);
         }
         if gap > 0.0 {
@@ -624,6 +646,33 @@ mod tests {
         // A row not saved yet has no number.
         g.rows[1].state = RowState::New;
         assert_eq!(row_number(&g, 1), "+");
+    }
+
+    #[test]
+    fn a_right_click_in_the_block_picked_leaves_it_for_its_menu() {
+        let block = Some(GridSelection {
+            anchor: (1, 0),
+            cursor: (3, 2),
+        });
+        let one = |cell| {
+            Some(GridSelection {
+                anchor: cell,
+                cursor: cell,
+            })
+        };
+        assert_eq!(pressed(block, (2, 1), false, true), None);
+        // Out of it, or a left click: the cell alone.
+        assert_eq!(pressed(block, (4, 1), false, true), one((4, 1)));
+        assert_eq!(pressed(block, (2, 1), false, false), one((2, 1)));
+        // Shift: the block goes on to the cell.
+        assert_eq!(
+            pressed(block, (5, 0), true, false),
+            Some(GridSelection {
+                anchor: (1, 0),
+                cursor: (5, 0)
+            })
+        );
+        assert_eq!(pressed(None, (0, 0), true, true), one((0, 0)));
     }
 
     #[test]

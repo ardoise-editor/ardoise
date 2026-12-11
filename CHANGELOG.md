@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.24.0] - 2026-12-11
+
+### Added
+- Plugins: an editor of a panel can be a field of one line (plugin SDK 0.25): Enter sends it, a hint shows while it is empty, and its completions open under it, over what follows (the WHERE of a table of the Database plugin, which completes its columns).
+- Plugins: a row of a tree, a tab and an editor of a plugin can be drawn on a color, faint, and the rows under that row with it (plugin SDK 0.25): everything of a data source of the Database plugin that has a color is drawn on it, as JetBrains does.
+
+### Fixed
+- Plugins: the titles of the columns of a grid are centered in their line, no longer stuck to its top.
+- Plugins: a right click in the cells picked in a grid keeps them picked, for its menu: it picked the one cell clicked.
+- Plugins: Ctrl+Enter in the editor of a panel (the SQL console) runs, and no longer also starts a new line.
+- Plugins: what is drawn by line over the editor of a panel (the statement framed in the SQL console, the word an error is about, the completions) follows its text when it scrolls: after Format, the frame stood over other lines.
+- A right-click menu keeps the arrow of the pointer as it opens: the pointer took the shape of a text until it moved.
+
 ## [2.23.0] - 2026-12-10
 
 ### Added

@@ -266,6 +266,105 @@ impl ArdoiseApp {
     }
 }
 
+impl ArdoiseApp {
+    /// Whether an editor of a panel scrolls in a frame of its own.
+    pub(super) fn plugin_editor_scrolls(&self, slot: &GridKey) -> bool {
+        matches!(
+            self.plugins.field(slot),
+            Some(Node::Editor { line, submit, .. })
+                if crate::plugins::render::scrolls(*line, submit)
+        )
+    }
+
+    /// Scrolls the frame of a code editor so that the line of its cursor is
+    /// in view, once each time that line changes.
+    pub(super) fn plugin_editor_follow(&mut self, slot: &GridKey) -> Task<Message> {
+        use crate::plugins::render::{editor_scroll_id, EDITOR_LINE, EDITOR_PAD};
+        if !self.plugin_editor_scrolls(slot) {
+            return Task::none();
+        }
+        let Some((content, _)) = self.plugins.editors.get(slot) else {
+            return Task::none();
+        };
+        let line = content.cursor().position.line;
+        if self.plugins.editor_followed.insert(slot.clone(), line) == Some(line) {
+            return Task::none();
+        }
+        // Not scrolled yet: the text has room.
+        let Some(&(top, height)) = self.plugins.editor_views.get(slot) else {
+            return Task::none();
+        };
+        let Some(y) = shown_from(top, height, line, EDITOR_LINE, EDITOR_PAD) else {
+            return Task::none();
+        };
+        self.plugins.editor_views.insert(slot.clone(), (y, height));
+        iced::widget::operation::scroll_to(
+            editor_scroll_id(slot),
+            iced::widget::scrollable::AbsoluteOffset { x: 0.0, y },
+        )
+    }
+
+    /// The code editors of a panel drawn again: the cursor the plugin moved
+    /// (a statement written at the end) comes into view.
+    pub(super) fn plugin_editors_follow(
+        &mut self,
+        key: &crate::plugins::PanelKey,
+    ) -> Task<Message> {
+        let slots: Vec<GridKey> = self
+            .plugins
+            .editors
+            .keys()
+            .filter(|slot| slot.0 == *key)
+            .cloned()
+            .collect();
+        // What the panel shows around an editor may have changed shape (the
+        // rows of a query under it): its frame, made again at the top, goes
+        // back where it was.
+        let kept = slots.iter().filter_map(|slot| {
+            let (top, _) = self.plugins.editor_views.get(slot)?;
+            Some(iced::widget::operation::scroll_to(
+                crate::plugins::render::editor_scroll_id(slot),
+                iced::widget::scrollable::AbsoluteOffset { x: 0.0, y: *top },
+            ))
+        });
+        let kept: Vec<_> = kept.collect();
+        let follow: Vec<_> = slots
+            .iter()
+            .map(|slot| self.plugin_editor_follow(slot))
+            .collect();
+        Task::batch(kept.into_iter().chain(follow))
+    }
+
+    /// A click under the text of a code editor: it takes the keyboard, its
+    /// cursor at the end.
+    pub(super) fn plugin_editor_below(&mut self, slot: GridKey) -> Task<Message> {
+        let Some((content, _)) = self.plugins.editors.get_mut(&slot) else {
+            return Task::none();
+        };
+        content.perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
+        let touched = self.plugin_editor_touched(slot.clone(), None, false);
+        Task::batch([
+            touched,
+            iced::widget::operation::focus(crate::plugins::render::editor_text_id(&slot)),
+            self.plugin_editor_follow(&slot),
+        ])
+    }
+}
+
+/// Where the view of a text scrolled to `top`, `height` high, goes so that
+/// `line` is in it (none: it is).
+fn shown_from(top: f32, height: f32, line: usize, line_height: f32, pad: f32) -> Option<f32> {
+    let start = pad + line as f32 * line_height;
+    let end = start + line_height;
+    if start < top {
+        Some((start - pad).max(0.0))
+    } else if end > top + height {
+        Some(end + pad - height)
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -428,6 +527,17 @@ mod tests {
     }
 
     #[test]
+    fn the_view_of_a_code_editor_goes_where_its_cursor_is() {
+        // Lines 10 high, 4 above the first; a view 50 high.
+        assert_eq!(shown_from(0.0, 50.0, 2, 10.0, 4.0), None);
+        // Under the view: its bottom just under the line.
+        assert_eq!(shown_from(0.0, 50.0, 6, 10.0, 4.0), Some(28.0));
+        // Above it: the line at its top.
+        assert_eq!(shown_from(60.0, 50.0, 3, 10.0, 4.0), Some(30.0));
+        assert_eq!(shown_from(60.0, 50.0, 0, 10.0, 4.0), Some(0.0));
+    }
+
+    #[test]
     fn the_keys_of_a_field_go_to_its_list_then_send_or_paste() {
         use crate::plugins::render::EditorKeys;
         use iced::keyboard::{key, Key, Modifiers};
@@ -446,6 +556,7 @@ mod tests {
             listed: true,
             submit: Some("send".into()),
             attach: true,
+            line: false,
         };
         assert!(matches!(
             keys.binding(enter(Modifiers::empty())),
@@ -487,6 +598,26 @@ mod tests {
         ));
         keys.attach = false;
         assert!(matches!(keys.binding(paste()), Some(Binding::Paste)));
+        // A field of one line sends with Shift+Enter too.
+        keys.line = true;
+        assert!(matches!(
+            keys.binding(enter(Modifiers::SHIFT)),
+            Some(Binding::Custom(Message::Plugin(PluginMsg::EditorSubmit(
+                ..
+            ))))
+        ));
+        // An editor one does not send from (a console): Ctrl+Enter runs,
+        // heard by the window, and is no new line; Enter alone is one.
+        keys.line = false;
+        keys.submit = None;
+        assert!(matches!(
+            keys.binding(enter(Modifiers::COMMAND)),
+            Some(Binding::Sequence(none)) if none.is_empty()
+        ));
+        assert!(matches!(
+            keys.binding(enter(Modifiers::empty())),
+            Some(Binding::Enter)
+        ));
     }
 
     #[test]

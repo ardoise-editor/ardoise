@@ -1,5 +1,18 @@
 # Journal des modifications
 
+## [2.24.0] - 2026-12-11
+
+### Ajouté
+- Plugins : un éditeur de panneau peut être un champ d’une ligne (SDK des plugins 0.25) : Entrée l’envoie, une indication s’affiche tant qu’il est vide, et ses complétions s’ouvrent dessous, par-dessus ce qui suit (le WHERE d’une table du plugin Base de données, qui complète ses colonnes).
+- Plugins : une ligne d’arbre, un onglet et un éditeur d’un plugin peuvent être dessinés sur une couleur, légère, et les lignes sous cette ligne avec elle (SDK des plugins 0.25) : tout ce qui appartient à une source de données colorée du plugin Base de données prend sa couleur, comme dans JetBrains.
+
+### Corrigé
+- Plugins : les titres des colonnes d’une grille sont centrés en hauteur, et non plus collés en haut.
+- Plugins : un clic droit dans les cellules sélectionnées d’une grille les garde sélectionnées, pour son menu : il ne sélectionnait plus que la cellule cliquée.
+- Plugins : Ctrl+Entrée dans l’éditeur d’un panneau (la console SQL) exécute, sans plus ajouter aussi un saut de ligne.
+- Plugins : ce qui est dessiné par ligne sur l’éditeur d’un panneau (la requête encadrée de la console SQL, le mot d’une erreur, les complétions) suit son texte quand il défile : après Formater, le cadre restait sur d’autres lignes.
+- Un menu du clic droit garde la flèche du pointeur à son ouverture : le pointeur prenait la forme d’un curseur de texte jusqu’à ce qu’on bouge.
+
 ## [2.23.0] - 2026-12-10
 
 ### Ajouté

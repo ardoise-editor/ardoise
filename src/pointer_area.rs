@@ -318,7 +318,9 @@ pub fn context_menu<'a>(
     menu: impl Fn() -> Element<'a, crate::app::Message> + 'a,
 ) -> Element<'a, crate::app::Message> {
     iced_aw::ContextMenu::new(base, move || -> Element<'a, crate::app::Message> {
-        pointer_area(menu()).quiet().into()
+        // The menu keeps the arrow: where none of its items is (its edges,
+        // under the pointer as it opens), not the shape of a text.
+        pointer_area(menu()).quiet().plain().into()
     })
     .into()
 }
