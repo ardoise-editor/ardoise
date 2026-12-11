@@ -141,7 +141,43 @@ fn asset_name(version: &str) -> String {
 
 #[cfg(target_os = "macos")]
 fn asset_name(version: &str) -> String {
-    format!("ardoise-v{}-aarch64-apple-darwin.tar.gz", version)
+    match macos_target() {
+        Some(MacTarget::Bundle(_)) => format!("ardoise-v{}-macos-aarch64.zip", version),
+        _ => format!("ardoise-v{}-aarch64-apple-darwin.tar.gz", version),
+    }
+}
+
+/// What this binary was installed as on macOS.
+#[cfg(target_os = "macos")]
+#[derive(Debug, PartialEq)]
+enum MacTarget {
+    /// `Ardoise.app`, as the Homebrew cask and the .zip of the release put it.
+    Bundle(PathBuf),
+    /// The bare binary `install.sh` puts in /usr/local/bin.
+    Binary,
+}
+
+/// The `Foo.app` a binary at `exe` runs from (`Foo.app/Contents/MacOS/<bin>`).
+#[cfg(target_os = "macos")]
+fn bundle_of(exe: &Path) -> Option<PathBuf> {
+    let macos = exe.parent()?;
+    let contents = macos.parent()?;
+    let app = contents.parent()?;
+    (macos.file_name()? == "MacOS"
+        && contents.file_name()? == "Contents"
+        && app.extension()? == "app")
+        .then(|| app.to_path_buf())
+}
+
+#[cfg(target_os = "macos")]
+fn macos_target() -> Option<MacTarget> {
+    // `current_exe` is already resolved through the symlink Homebrew puts in
+    // its bin directory, so it points inside the bundle.
+    let exe = std::env::current_exe().ok()?;
+    if exe == Path::new("/usr/local/bin/ardoise") {
+        return Some(MacTarget::Binary);
+    }
+    bundle_of(&exe).map(MacTarget::Bundle)
 }
 
 /// In-app install only works for the package this binary came from: a .deb
@@ -165,14 +201,27 @@ fn install_supported() -> Result<(), String> {
 #[cfg(target_os = "macos")]
 fn install_supported() -> Result<(), String> {
     let ok = cfg!(target_arch = "aarch64")
-        && std::env::current_exe()
-            .map(|p| p == Path::new("/usr/local/bin/ardoise"))
-            .unwrap_or(false);
+        && match macos_target() {
+            Some(MacTarget::Binary) => true,
+            // The bundle is replaced by the user, so its folder must be theirs
+            // to write (it is for /Applications and ~/Applications, where the
+            // cask puts it): nothing here asks for a password.
+            Some(MacTarget::Bundle(app)) => app.parent().is_some_and(dir_is_writable),
+            None => false,
+        };
     if ok {
         Ok(())
     } else {
         Err(t!("update.err_unsupported").to_string())
     }
+}
+
+#[cfg(target_os = "macos")]
+fn dir_is_writable(dir: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    std::ffi::CString::new(dir.as_os_str().as_bytes())
+        // SAFETY: `c` is a valid NUL-terminated string for the whole call.
+        .is_ok_and(|c| unsafe { libc::access(c.as_ptr(), libc::W_OK) } == 0)
 }
 
 /// The hash `SHA256SUMS` lists for `asset` (`<hash>  <name>` or
@@ -315,6 +364,89 @@ dpkg -i "$tmp/update.deb""#;
 
 #[cfg(target_os = "macos")]
 fn install_blocking(path: &Path, expected: &str) -> Result<(), String> {
+    match macos_target() {
+        Some(MacTarget::Bundle(app)) => install_bundle(path, expected, &app),
+        Some(MacTarget::Binary) => install_binary(path, expected),
+        None => Err(t!("update.err_unsupported").to_string()),
+    }
+}
+
+/// Replaces `Ardoise.app` with the one of the verified .zip. The archive is
+/// read once and checked in memory, and `ditto` unpacks those very bytes from
+/// its stdin into a private directory, so nothing read back from the disk is
+/// trusted. The new bundle is then copied next to the old one and swapped in
+/// by two renames: the running process keeps its open files, and a failure
+/// before the swap leaves the old app untouched.
+#[cfg(target_os = "macos")]
+fn install_bundle(path: &Path, expected: &str, app: &Path) -> Result<(), String> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let archive = std::fs::read(path).map_err(|e| e.to_string())?;
+    if sha256_hex(&archive) != expected {
+        return Err(t!("update.err_checksum").to_string());
+    }
+    let work = path
+        .parent()
+        .map(|d| d.join("extract"))
+        .ok_or_else(|| t!("update.err_extract").to_string())?;
+    std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+
+    let mut child = std::process::Command::new("ditto")
+        .args(["-x", "-k", "-"])
+        .arg(&work)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| t!("update.err_extract").to_string())?;
+    let feeder = std::thread::spawn(move || {
+        let _ = stdin.write_all(&archive);
+    });
+    let status = child.wait().map_err(|e| e.to_string())?;
+    let _ = feeder.join();
+
+    let new_app = work.join("Ardoise.app");
+    if !status.success() || !new_app.join("Contents/MacOS/ardoise").is_file() {
+        return Err(t!("update.err_extract").to_string());
+    }
+
+    let parent = app
+        .parent()
+        .ok_or_else(|| t!("update.err_unsupported").to_string())?;
+    let staged = parent.join(".Ardoise.app.new");
+    let old = parent.join(".Ardoise.app.old");
+    let _ = std::fs::remove_dir_all(&staged);
+    let _ = std::fs::remove_dir_all(&old);
+    let copied = std::process::Command::new("ditto")
+        .arg(&new_app)
+        .arg(&staged)
+        .status()
+        .map_err(|e| e.to_string())?
+        .success();
+    if !copied {
+        let _ = std::fs::remove_dir_all(&staged);
+        return Err(t!("update.err_install", tool = "ditto").to_string());
+    }
+    if let Err(e) = std::fs::rename(app, &old) {
+        let _ = std::fs::remove_dir_all(&staged);
+        return Err(e.to_string());
+    }
+    if let Err(e) = std::fs::rename(&staged, app) {
+        // Put the old app back rather than leave none.
+        let _ = std::fs::rename(&old, app);
+        let _ = std::fs::remove_dir_all(&staged);
+        return Err(e.to_string());
+    }
+    let _ = std::fs::remove_dir_all(&old);
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn install_binary(path: &Path, expected: &str) -> Result<(), String> {
     use std::io::Write;
     use std::process::Stdio;
     // The archive is read once and checked in memory; `tar` gets those very
@@ -468,6 +600,22 @@ mod tests {
         assert_eq!(
             sha256_hex(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_bundle_is_found_from_its_binary() {
+        assert_eq!(
+            bundle_of(Path::new(
+                "/Applications/Ardoise.app/Contents/MacOS/ardoise"
+            )),
+            Some(PathBuf::from("/Applications/Ardoise.app"))
+        );
+        assert_eq!(bundle_of(Path::new("/usr/local/bin/ardoise")), None);
+        assert_eq!(
+            bundle_of(Path::new("/opt/Ardoise/Contents/MacOS/ardoise")),
+            None
         );
     }
 }

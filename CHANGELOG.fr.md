@@ -1,5 +1,10 @@
 # Journal des modifications
 
+## [2.25.0] - 2026-12-11
+
+### Ajouté
+- La mise à jour depuis l’app fonctionne maintenant pour l’app macOS installée avec Homebrew (ou depuis le .zip) : elle remplace `Ardoise.app` et met à jour les plugins avec elle, sans passer par `brew upgrade`.
+
 ## [2.24.1] - 2026-12-11
 
 ### Corrigé

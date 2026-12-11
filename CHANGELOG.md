@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.25.0] - 2026-12-11
+
+### Added
+- Updating from the app now works for the macOS app installed with Homebrew (or from the .zip): it replaces `Ardoise.app` and updates the plugins with it, with no need for `brew upgrade`.
+
 ## [2.24.1] - 2026-12-11
 
 ### Fixed
