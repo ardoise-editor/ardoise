@@ -180,6 +180,24 @@ fn macos_target() -> Option<MacTarget> {
     bundle_of(&exe).map(MacTarget::Bundle)
 }
 
+/// In-app install only works for the package this binary came from: a .deb
+/// in /usr/bin on Linux, the copy in /usr/local/bin on macOS. Anything else
+/// (snap, AppImage, Homebrew cask, another architecture) would have the
+/// update installed somewhere the running app isn't.
+#[cfg(target_os = "linux")]
+fn install_supported() -> Result<(), String> {
+    let ok = cfg!(target_arch = "x86_64")
+        && Path::new("/usr/bin/dpkg").exists()
+        && std::env::current_exe()
+            .map(|p| p.starts_with("/usr/bin"))
+            .unwrap_or(false);
+    if ok {
+        Ok(())
+    } else {
+        Err(t!("update.err_unsupported").to_string())
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn install_supported() -> Result<(), String> {
     let ok = cfg!(target_arch = "aarch64")
