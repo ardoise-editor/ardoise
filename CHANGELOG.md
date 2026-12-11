@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.24.1] - 2026-12-11
+
+### Fixed
+- Updating Ardoise now waits for the plugins updated with it before restarting: the restart cut their download, and they stayed at their old version.
+
 ## [2.24.0] - 2026-12-11
 
 ### Added

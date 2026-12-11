@@ -395,6 +395,9 @@ pub struct Plugins {
     /// The check of the plugins was asked with the app's: the newer ones
     /// install as soon as they are known.
     pub update_all: bool,
+    /// The app's update is installed: it restarts once the plugins updated
+    /// with it are, as a restart would cut their download.
+    pub restart_wanted: bool,
     pub repo_input: String,
     pub review: Option<Review>,
     /// What each panel shows, as the plugin last sent it.
