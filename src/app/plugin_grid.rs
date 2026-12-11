@@ -132,23 +132,20 @@ impl ArdoiseApp {
                 self.plugins.grids.entry(key).or_default().across = (offset, width);
                 Task::none()
             }
-            GridMsg::Press(row, col) => {
+            GridMsg::Press(row, col) | GridMsg::RightPress(row, col) => {
                 self.plugins.grid_focus = Some(key.clone());
                 self.plugins.editor_focus = None;
-                let anchor = match (
-                    self.mod_shift,
-                    self.grid_node(&key).and_then(|g| g.selection),
-                ) {
-                    (true, Some(s)) => s.anchor,
-                    _ => (row, col),
-                };
-                self.grid_tell(
-                    &key,
-                    GridEvent::Select {
-                        anchor,
-                        cursor: (row, col),
-                    },
-                );
+                let right = matches!(m, GridMsg::RightPress(..));
+                let selection = self.grid_node(&key).and_then(|g| g.selection);
+                if let Some(picked) = grid::pressed(selection, (row, col), self.mod_shift, right) {
+                    self.grid_tell(
+                        &key,
+                        GridEvent::Select {
+                            anchor: picked.anchor,
+                            cursor: picked.cursor,
+                        },
+                    );
+                }
                 Task::none()
             }
             GridMsg::Open(row, col) => {

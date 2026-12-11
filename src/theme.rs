@@ -541,6 +541,22 @@ pub fn tab_bar(dark: bool) -> impl Fn(&Theme) -> container::Style {
 }
 
 /// A tab: the open one has the editor's color and joins it.
+/// A color laid faintly over a background (none: over nothing): what
+/// belongs to a data source of that color, as JetBrains draws it.
+pub fn tinted(under: Option<Background>, tint: [u8; 3], dark: bool) -> Background {
+    let alpha = if dark { 0.22 } else { 0.16 };
+    let [r, g, b] = tint.map(|c| f32::from(c) / 255.0);
+    match under {
+        Some(Background::Color(c)) => Background::Color(Color {
+            r: c.r + (r - c.r) * alpha,
+            g: c.g + (g - c.g) * alpha,
+            b: c.b + (b - c.b) * alpha,
+            a: c.a.max(alpha),
+        }),
+        _ => Background::Color(Color::from_rgba(r, g, b, alpha)),
+    }
+}
+
 pub fn tab_frame(dark: bool, open: bool) -> impl Fn(&Theme) -> container::Style {
     let p = palette(dark);
     move |_theme: &Theme| container::Style {

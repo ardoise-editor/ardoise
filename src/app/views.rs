@@ -964,6 +964,7 @@ impl ArdoiseApp {
                             tab,
                             dirty: false,
                             asked: false,
+                            tint: None,
                         },
                     );
                     self.sidebar.add_file(path);
@@ -991,6 +992,7 @@ impl ArdoiseApp {
                             tab,
                             dirty: true,
                             asked: false,
+                            tint: None,
                         },
                     );
                     self.sidebar.add_file(path);
@@ -1198,9 +1200,18 @@ impl ArdoiseApp {
                 );
                 // The open tab has the editor's color, over the bar's bottom
                 // hairline: it joins the editor. A hairline splits the tabs.
+                // A tab of a data source with a color is drawn on it.
+                let tint = self.plugins.tabs.get(path).and_then(|t| t.tint);
+                let frame = se_theme::tab_frame(dark, active);
                 let framed = container(with_menu)
                     .height(Length::Fixed(TAB_HEIGHT))
-                    .style(se_theme::tab_frame(dark, active));
+                    .style(move |theme| {
+                        let mut look = frame(theme);
+                        if let Some(tint) = tint {
+                            look.background = Some(se_theme::tinted(look.background, tint, dark));
+                        }
+                        look
+                    });
                 row![
                     self.with_project_line(framed.into(), path),
                     container(Space::new().width(1).height(Length::Fixed(TAB_HEIGHT)))

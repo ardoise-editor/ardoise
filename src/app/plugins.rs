@@ -411,10 +411,14 @@ impl ArdoiseApp {
                         tab: p.tab,
                         dirty: false,
                         asked: true,
+                        tint: None,
                     },
                 );
                 self.sidebar.add_file(path.clone());
             }
+        }
+        if let Some(tab) = self.plugins.tabs.get_mut(&path) {
+            tab.tint = p.tint;
         }
         Ok(self.activate(path))
     }
@@ -1442,6 +1446,7 @@ impl ArdoiseApp {
                     return Task::none();
                 }
                 let slot = ((plugin.clone(), panel.clone()), id.clone());
+                let scrolls = self.plugin_editor_scrolls(&slot);
                 let Some((content, _)) = self.plugins.editors.get_mut(&slot) else {
                     return Task::none();
                 };
@@ -1452,8 +1457,21 @@ impl ArdoiseApp {
                     ) => Some(*c),
                     _ => None,
                 };
+                // The wheel over a code editor scrolls its frame.
+                if let iced::widget::text_editor::Action::Scroll { lines } = action {
+                    if scrolls {
+                        return iced::widget::operation::scroll_by(
+                            crate::plugins::render::editor_scroll_id(&slot),
+                            iced::widget::scrollable::AbsoluteOffset {
+                                x: 0.0,
+                                y: lines as f32 * crate::plugins::render::EDITOR_LINE,
+                            },
+                        );
+                    }
+                }
                 content.perform(action);
                 let touched = self.plugin_editor_touched(slot.clone(), typed, edit);
+                let touched = Task::batch([touched, self.plugin_editor_follow(&slot)]);
                 let Some((content, _)) = self.plugins.editors.get_mut(&slot) else {
                     return touched;
                 };
@@ -1472,6 +1490,11 @@ impl ArdoiseApp {
                 }
                 touched
             }
+            PluginMsg::EditorScrolled(slot, top, height) => {
+                self.plugins.editor_views.insert(slot, (top, height));
+                Task::none()
+            }
+            PluginMsg::EditorBelow(slot) => self.plugin_editor_below(slot),
             PluginMsg::FieldPaste(slot) => self.paste_in_field(slot),
             PluginMsg::FieldPasted(slot, pasted) => self.pasted_in_field(slot, pasted),
             PluginMsg::FieldResizeStart(slot) => {
@@ -2154,6 +2177,7 @@ impl ArdoiseApp {
                                 self.plugins.set_view(key.clone(), p.root);
                                 follow = Task::batch([
                                     self.plugin_grids_follow(&key),
+                                    self.plugin_editors_follow(&key),
                                     self.screen_follows(&key),
                                     self.plugins.diff_line_shown(&key),
                                     self.plugin_pictures(),

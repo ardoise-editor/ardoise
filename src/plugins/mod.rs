@@ -64,6 +64,8 @@ pub struct PluginTab {
     pub dirty: bool,
     /// The plugin was asked what it shows (or showed it already).
     pub asked: bool,
+    /// The color it is drawn on (a table of a data source of that color).
+    pub tint: Option<[u8; 3]>,
 }
 
 /// The path a tab of a plugin goes by: `plugin://<plugin>/<tab>/<title>`.
@@ -176,6 +178,11 @@ pub enum PluginMsg {
     /// Something done in an editor of a panel: the plugin, the panel, the
     /// editor, the action.
     EditorAction(String, String, String, iced::widget::text_editor::Action),
+    /// The text of an editor of a panel was scrolled: where its top is, and
+    /// how high its view.
+    EditorScrolled(grid::GridKey, f32, f32),
+    /// A click under the text of an editor: the cursor goes to its end.
+    EditorBelow(grid::GridKey),
     /// A command of a plugin, run from the search for actions.
     Run(String, String),
     /// A command of a plugin, run from the context menu of a file or folder.
@@ -483,6 +490,11 @@ pub struct Plugins {
     /// The text of the editors of the panels, and the value each had in the
     /// last render.
     pub editors: HashMap<(PanelKey, String), (iced::widget::text_editor::Content, String)>,
+    /// Where the text of each editor that scrolls in a frame of its own is
+    /// scrolled to, and how high its view (see `render::scrolls`).
+    pub editor_views: HashMap<(PanelKey, String), (f32, f32)>,
+    /// The line of the cursor each of them last showed.
+    pub editor_followed: HashMap<(PanelKey, String), usize>,
     /// The diff each panel of a plugin shows (a panel out of sight may be
     /// rendered too: it has its own).
     pub diffs: HashMap<PanelKey, PluginDiff>,

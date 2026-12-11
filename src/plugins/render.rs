@@ -605,11 +605,21 @@ fn draw<'a>(
         .into(),
         Node::Tree { id, items } => {
             let mut rows = Vec::new();
-            flatten(items, 0, &mut rows);
-            column(
-                rows.into_iter()
-                    .map(|(item, level)| tree_row(key, id, item, level, dark)),
-            )
+            flatten(items, 0, None, &mut rows);
+            column(rows.into_iter().map(|(item, level, tint)| {
+                let row = tree_row(key, id, item, level, dark);
+                match tint {
+                    // The row and all under it on the color of its source.
+                    Some(tint) => container(row)
+                        .width(Length::Fill)
+                        .style(move |_: &iced::Theme| container::Style {
+                            background: Some(se_theme::tinted(None, tint, dark)),
+                            ..container::Style::default()
+                        })
+                        .into(),
+                    None => row,
+                }
+            }))
             .width(Length::Fill)
             .into()
         }
@@ -623,8 +633,16 @@ fn draw<'a>(
             submit,
             resize,
             attach,
+            line,
+            placeholder,
+            tint,
             ..
         } => {
+            let (line, tint) = (*line, *tint);
+            // The text of a code editor is drawn whole in a frame that
+            // scrolls: what is drawn over it by line (the statement framed,
+            // the mark, the list) goes up and down with it.
+            let scrolled = scrolls(line, submit);
             let slot = (key.clone(), id.clone());
             let Some((content, _)) = plugins.editors.get(&slot) else {
                 return Space::new().into();
@@ -634,6 +652,7 @@ fn draw<'a>(
             let (k, id) = (key.clone(), id.clone());
             let read_only = *read_only;
             let editor = iced::widget::text_editor(content)
+                .id(editor_text_id(&slot))
                 .on_action(move |action| {
                     Message::Plugin(PluginMsg::EditorAction(
                         k.0.clone(),
@@ -644,8 +663,20 @@ fn draw<'a>(
                 })
                 .font(se_theme::MONO)
                 .size(EDITOR_SIZE)
-                .padding(EDITOR_PAD)
-                .height(height.map_or(Length::Fill, Length::Fixed))
+                .placeholder(placeholder.as_str())
+                // One line: as high as the fields beside it.
+                .padding(if line {
+                    iced::Padding::from([LINE_PAD, 10.0])
+                } else {
+                    iced::Padding::from(EDITOR_PAD)
+                })
+                .height(if line {
+                    Length::Fixed(EDITOR_LINE + 2.0 * LINE_PAD)
+                } else if scrolled {
+                    Length::Shrink
+                } else {
+                    height.map_or(Length::Fill, Length::Fixed)
+                })
                 .highlight_with::<crate::editor::highlighter::Highlighter>(
                     crate::editor::highlighter::Settings {
                         dark,
@@ -653,6 +684,24 @@ fn draw<'a>(
                     },
                     crate::editor::highlighter::to_format,
                 );
+            // Its frame is the one that scrolls (drawn as the editor's).
+            let editor = if scrolled {
+                editor.style(|theme, status| iced::widget::text_editor::Style {
+                    background: iced::Background::Color(iced::Color::TRANSPARENT),
+                    border: iced::Border::default(),
+                    ..iced::widget::text_editor::default(theme, status)
+                })
+            } else if let Some(tint) = tint {
+                editor.style(move |theme, status| {
+                    let look = iced::widget::text_editor::default(theme, status);
+                    iced::widget::text_editor::Style {
+                        background: se_theme::tinted(Some(look.background), tint, dark),
+                        ..look
+                    }
+                })
+            } else {
+                editor
+            };
             // The list open takes its keys; in a chat, Enter sends and
             // Shift+Enter starts a line; what takes files has its own paste.
             let keys = EditorKeys {
@@ -660,11 +709,12 @@ fn draw<'a>(
                 listed: open.is_some(),
                 submit: submit.clone(),
                 attach: attach.is_some(),
+                line,
             };
             let editor = editor.key_binding(move |press| keys.binding(press));
             // A frame or a mark is placed by logical line, which wrapping
             // would shift.
-            let placed = !regions.is_empty() || mark.is_some();
+            let placed = !regions.is_empty() || mark.is_some() || line;
             let editor = if placed {
                 editor.wrapping(iced::widget::text::Wrapping::None)
             } else {
@@ -713,7 +763,7 @@ fn draw<'a>(
                 // The completions, over the text under the line of the
                 // cursor: the editor keeps its height (in a short console the
                 // list under it left no room for the text).
-                if let Some(open) = open.filter(|_| submit.is_none()) {
+                if let Some(open) = open.filter(|_| submit.is_none() && !line) {
                     layers = layers.push(container(completion_list(open, dark)).padding(
                         iced::Padding {
                             top: EDITOR_PAD
@@ -766,6 +816,43 @@ fn draw<'a>(
                     plain(&entries, 220.0, dark)
                 })
             };
+            let editor: Element<Message> = if scrolled {
+                let (seen, below) = (slot.clone(), slot.clone());
+                let view = iced::widget::scrollable(editor)
+                    .id(editor_scroll_id(&slot))
+                    .height(height.map_or(Length::Fill, Length::Fixed))
+                    .on_scroll(move |v| {
+                        Message::Plugin(PluginMsg::EditorScrolled(
+                            seen.clone(),
+                            v.absolute_offset().y,
+                            v.bounds().height,
+                        ))
+                    });
+                let view = iced::widget::mouse_area(view)
+                    .on_press(Message::Plugin(PluginMsg::EditorBelow(below)));
+                let focused = plugins.editor_focus.as_ref() == Some(&slot);
+                container(view)
+                    .style(move |theme: &iced::Theme| {
+                        let status = if focused {
+                            iced::widget::text_editor::Status::Focused { is_hovered: false }
+                        } else {
+                            iced::widget::text_editor::Status::Active
+                        };
+                        let look = iced::widget::text_editor::default(theme, status);
+                        let background = match tint {
+                            Some(tint) => se_theme::tinted(Some(look.background), tint, dark),
+                            None => look.background,
+                        };
+                        container::Style {
+                            background: Some(background),
+                            border: look.border,
+                            ..container::Style::default()
+                        }
+                    })
+                    .into()
+            } else {
+                editor
+            };
             let over = plugins.attach_over.as_ref() == Some(&slot);
             let editor = container(editor)
                 .id(field_id(&slot))
@@ -784,11 +871,28 @@ fn draw<'a>(
             // children, as above.
             // Above a field one sends from (at the bottom); over the text
             // of the others (see the layers).
-            let above = match open.filter(|_| submit.is_some()) {
+            let above = match open.filter(|_| submit.is_some() && !line) {
                 Some(open) => completion_list(open, dark),
                 None => Space::new().into(),
             };
             let under: Element<Message> = Space::new().into();
+            // A field of one line: its list under it, over what follows (a
+            // grid under a condition does not move).
+            let editor: Element<Message> = if line {
+                let list: Element<Message> = match open {
+                    Some(open) => completion_list(open, dark),
+                    None => Space::new().into(),
+                };
+                super::anchored::anchored(
+                    // As wide as the field (its width when none is said).
+                    iced_aw::DropDown::new(editor, list, open.is_some())
+                        .on_dismiss(Message::Plugin(PluginMsg::CompletionKey("Escape")))
+                        .alignment(iced_aw::drop_down::Alignment::Bottom),
+                    plugins.window,
+                )
+            } else {
+                editor.into()
+            };
             column![above, edge, editor, under].into()
         }
         Node::Grid(grid) => {
@@ -1018,6 +1122,22 @@ fn draw<'a>(
 const SCROLL_TOP: f32 = 2.0;
 
 /// What finds an editor of a panel in the window.
+/// Whether an editor scrolls in a frame of its own (a code editor, not a
+/// field one sends from).
+pub fn scrolls(line: bool, submit: &Option<String>) -> bool {
+    !line && submit.is_none()
+}
+
+pub fn editor_scroll_id(slot: &super::grid::GridKey) -> iced::widget::Id {
+    let ((plugin, panel), id) = slot;
+    iced::widget::Id::from(format!("editor-scroll:{plugin}:{panel}:{id}"))
+}
+
+pub fn editor_text_id(slot: &super::grid::GridKey) -> iced::widget::Id {
+    let ((plugin, panel), id) = slot;
+    iced::widget::Id::from(format!("editor-text:{plugin}:{panel}:{id}"))
+}
+
 pub fn field_id(slot: &super::grid::GridKey) -> iced::widget::Id {
     let ((plugin, panel), id) = slot;
     iced::widget::Id::from(format!("field:{plugin}:{panel}:{id}"))
@@ -1050,6 +1170,8 @@ pub(crate) struct EditorKeys {
     pub listed: bool,
     pub submit: Option<String>,
     pub attach: bool,
+    /// A field of one line: never a new line.
+    pub line: bool,
 }
 
 impl EditorKeys {
@@ -1080,11 +1202,16 @@ impl EditorKeys {
             }
         }
         if let (Some(action), Key::Named(Named::Enter)) = (&self.submit, &press.key) {
-            if modifiers.shift() {
+            if modifiers.shift() && !self.line {
                 return Some(Binding::Enter);
             }
             let ((plugin, panel), id) = self.slot.clone();
             return custom(PluginMsg::EditorSubmit(plugin, panel, id, action.clone()));
+        }
+        // Ctrl+Enter presses the button of the panel (Run, heard by the
+        // window): it is not a new line too.
+        if press.key == Key::Named(Named::Enter) && (modifiers.command() || self.line) {
+            return Some(Binding::Sequence(Vec::new()));
         }
         let pastes = self.attach
             && modifiers.command()
@@ -1450,11 +1577,19 @@ pub fn footer_bar<'a>(
 
 /// The rows of a tree that show: the children of the open ones, with
 /// their depth.
-fn flatten<'a>(items: &'a [TreeItem], level: usize, out: &mut Vec<(&'a TreeItem, usize)>) {
+/// The rows of a tree as they are shown, with their depth and the color
+/// they are drawn on (theirs, or that of a row above them).
+fn flatten<'a>(
+    items: &'a [TreeItem],
+    level: usize,
+    tint: Option<[u8; 3]>,
+    out: &mut Vec<(&'a TreeItem, usize, Option<[u8; 3]>)>,
+) {
     for item in items {
-        out.push((item, level));
+        let tint = item.tint.or(tint);
+        out.push((item, level, tint));
         if item.expanded && level < MAX_DEPTH {
-            flatten(&item.children, level + 1, out);
+            flatten(&item.children, level + 1, tint, out);
         }
     }
 }
@@ -1462,9 +1597,11 @@ fn flatten<'a>(items: &'a [TreeItem], level: usize, out: &mut Vec<(&'a TreeItem,
 /// The size of the text of an editor of a panel, and so the height of its
 /// lines, the width of its characters (monospace) and its padding.
 const EDITOR_SIZE: f32 = 12.5;
-const EDITOR_LINE: f32 = EDITOR_SIZE * 1.3;
+pub(crate) const EDITOR_LINE: f32 = EDITOR_SIZE * 1.3;
 const EDITOR_CHAR: f32 = EDITOR_SIZE * 0.6;
-const EDITOR_PAD: f32 = 8.0;
+pub(crate) const EDITOR_PAD: f32 = 8.0;
+/// Above and under the text of an editor of one line (as in a field).
+const LINE_PAD: f32 = 6.0;
 
 /// The span of lines (both ends in) to frame: the one the cursor is in,
 /// else the next one, else the last (what a Run would run).
@@ -2105,9 +2242,21 @@ mod tests {
             tree_item("b", "B").children([tree_item("b/1", "1")]),
         ];
         let mut rows = Vec::new();
-        flatten(&items, 0, &mut rows);
-        let shown: Vec<(&str, usize)> = rows.iter().map(|(i, l)| (i.id.as_str(), *l)).collect();
+        flatten(&items, 0, None, &mut rows);
+        let shown: Vec<(&str, usize)> = rows.iter().map(|(i, l, _)| (i.id.as_str(), *l)).collect();
         assert_eq!(shown, vec![("a", 0), ("a/1", 1), ("a/2", 1), ("b", 0)]);
+        // A color: the row and those under it.
+        let items = vec![
+            tree_item("a", "A")
+                .tint([200, 0, 0])
+                .expanded(true)
+                .children([tree_item("a/1", "1")]),
+            tree_item("b", "B"),
+        ];
+        let mut rows = Vec::new();
+        flatten(&items, 0, None, &mut rows);
+        let tints: Vec<_> = rows.iter().map(|(_, _, t)| *t).collect();
+        assert_eq!(tints, vec![Some([200, 0, 0]), Some([200, 0, 0]), None]);
     }
 
     fn size_of(node: &Node, dark: bool) -> iced::Size<Length> {
