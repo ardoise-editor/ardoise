@@ -1265,6 +1265,32 @@ impl ArdoiseApp {
         }
     }
 
+    /// Whether the restart after the app's update can happen: no plugin is
+    /// still being looked up for it, installed or removed.
+    pub(super) fn restart_due(&self) -> bool {
+        let plugins = &self.plugins;
+        plugins.restart_wanted
+            && !(plugins.update_all && plugins.checking_updates)
+            && plugins.busy.is_empty()
+    }
+
+    /// Restarts into the new version of the app, once it is due.
+    pub(super) fn restart_if_due(&mut self) {
+        if !self.restart_due() {
+            return;
+        }
+        self.plugins.restart_wanted = false;
+        if let Err(e) = self.save_session_now() {
+            self.overlay = ActiveOverlay::UpdateError(e);
+            return;
+        }
+        self.config.save();
+        // On success this never returns — the process re-execs and exits.
+        if let Err(e) = crate::updater::restart() {
+            self.overlay = ActiveOverlay::UpdateError(e);
+        }
+    }
+
     pub(super) fn plugin_update(&mut self, msg: PluginMsg) -> Task<Message> {
         match msg {
             PluginMsg::SplitStart(plugin, panel, id, length, ratio, vertical) => {

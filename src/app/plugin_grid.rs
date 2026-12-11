@@ -1029,6 +1029,18 @@ mod tests {
         let _ = app.update(newer());
         assert!(app.plugins.busy.contains("test.old"), "being updated");
         assert!(!app.plugins.update_all);
+        // The app installed meanwhile: it waits for the plugin to restart.
+        let _ = app.update(Message::UpdateInstalled(Ok(())));
+        assert!(app.plugins.restart_wanted && !app.restart_due());
+        // Done, failed here: nothing is left to wait for. (Sent past
+        // `update`, which would restart the tests.)
+        let done = PluginMsg::Installed("test.old".into(), Box::new(Err("offline".into())));
+        let _ = app.plugin_update(done);
+        assert!(app.restart_due());
+        // Nor before the check has said which plugins are newer.
+        app.plugins.update_all = true;
+        app.plugins.checking_updates = true;
+        assert!(!app.restart_due());
     }
 
     #[test]

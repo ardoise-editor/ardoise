@@ -1,5 +1,10 @@
 # Journal des modifications
 
+## [2.24.1] - 2026-12-11
+
+### Corrigé
+- La mise à jour d’Ardoise attend la fin de celle des plugins avant de redémarrer : le redémarrage coupait leur téléchargement et ils restaient à l’ancienne version.
+
 ## [2.24.0] - 2026-12-11
 
 ### Ajouté

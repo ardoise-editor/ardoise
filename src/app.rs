@@ -4293,7 +4293,12 @@ impl ArdoiseApp {
             Message::FindUndoReplace => self.undo_replacement(),
             Message::FindToWindow => self.finder_to_window(),
             Message::Results(msg) => self.results_update(msg),
-            Message::Plugin(msg) => self.plugin_update(msg),
+            Message::Plugin(msg) => {
+                let task = self.plugin_update(msg);
+                // The last plugin updated with the app may just have been.
+                self.restart_if_due();
+                task
+            }
             Message::OpenTabList(at) => {
                 self.tab_list = Some(at);
                 Task::none()
@@ -5949,15 +5954,8 @@ impl ArdoiseApp {
                 Task::none()
             }
             Message::UpdateInstalled(Ok(())) => {
-                if let Err(e) = self.save_session_now() {
-                    self.overlay = ActiveOverlay::UpdateError(e);
-                    return Task::none();
-                }
-                self.config.save();
-                // On success this never returns — the process re-execs and exits.
-                if let Err(e) = crate::updater::restart() {
-                    self.overlay = ActiveOverlay::UpdateError(e);
-                }
+                self.plugins.restart_wanted = true;
+                self.restart_if_due();
                 Task::none()
             }
             Message::UpdateInstalled(Err(e)) => {
