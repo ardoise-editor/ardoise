@@ -1,5 +1,11 @@
 # Journal des modifications
 
+## [2.25.1] - 2026-12-14
+
+### Modifié
+
+- Mise à jour des bibliothèques avec lesquelles Ardoise est construite.
+
 ## [2.25.0] - 2026-12-11
 
 ### Ajouté
