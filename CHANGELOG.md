@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.25.1] - 2026-12-14
+
+### Changed
+
+- Updated the libraries Ardoise is built with.
+
 ## [2.25.0] - 2026-12-11
 
 ### Added
