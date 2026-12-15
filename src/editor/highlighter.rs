@@ -59,6 +59,9 @@ fn build_theme(dark: bool) -> highlighting::Theme {
             rule("constant.numeric, constant.language, constant.character.escape, support.constant", s.number),
             rule("comment, punctuation.definition.comment, punctuation.definition.raw, constant.other.language-name", s.comment),
             rule("entity.name.type, entity.name.class, entity.name.struct, entity.name.enum, entity.name.trait, entity.other.inherited-class, support.type, support.class, storage.type.primitive, storage.type.rust, storage.type.js, entity.other.attribute-name", s.type_),
+            // The keys of a mapping (JSON, YAML) are strings to the grammar: they
+            // get the blue of a name, so they read apart from the values.
+            rule("meta.mapping.key string, meta.mapping.key punctuation.definition.string, support.type.property-name, punctuation.definition.string.begin.json support.type, entity.name.tag.yaml", s.function),
         ],
     }
 }
@@ -430,6 +433,20 @@ mod tests {
     await updateDomainNameData(currentVideo.domainId, parsedJson?.advertiser);
   }
 "#;
+
+    #[test]
+    fn the_keys_of_a_json_object_are_colored_apart_from_its_values() {
+        let s = crate::theme::syntax(true);
+        let lines = colors_of_lines("json", "{\n  \"method\": \"GET\",\n  \"n\": 12\n}");
+        assert_eq!(
+            color_of(&lines[1], "method"),
+            Some(s.function),
+            "{:?}",
+            lines[1]
+        );
+        assert_eq!(color_of(&lines[1], "GET"), Some(s.string), "{:?}", lines[1]);
+        assert_eq!(color_of(&lines[2], "12"), Some(s.number), "{:?}", lines[2]);
+    }
 
     #[test]
     fn code_after_a_template_literal_is_not_colored_as_a_string() {

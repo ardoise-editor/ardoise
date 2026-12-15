@@ -1,5 +1,15 @@
 # Journal des modifications
 
+## [2.26.0] - 2026-12-15
+
+### Ajouté
+- Les plugins peuvent dessiner des pastilles et des notes rouges et violettes, écrire en couleur l’option choisie d’une liste, mettre une pastille à droite d’une ligne d’arbre, afficher une colonne de tableau en police à chasse fixe et cacher la marge de numéros d’un tableau.
+- Le plugin API (1.6.0) s’en sert : la méthode de chaque requête en couleur (DELETE en rouge, PATCH en violet), des tableaux pour les en-têtes et les cookies d’une réponse, les `{{variables}}` proposées dans l’adresse et le corps.
+
+### Corrigé
+- Les champs de texte des plugins affichaient une barre de défilement même vides ou à moitié remplis : elle n’apparaît plus que si le texte dépasse.
+- Les clés d’un objet JSON (ou YAML) sont colorées à part de leurs valeurs.
+
 ## [2.25.1] - 2026-12-14
 
 ### Modifié

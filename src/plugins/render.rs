@@ -542,6 +542,7 @@ fn draw<'a>(
             placeholder,
             monospace_fonts,
             width,
+            tone,
         } => {
             let (k, id) = (key.clone(), id.clone());
             let fonts: &[String] = if *monospace_fonts {
@@ -556,7 +557,7 @@ fn draw<'a>(
             .placeholder(placeholder.as_str())
             .padding([6, 12])
             .text_size(13)
-            .style(se_theme::Select { dark }.style())
+            .style(se_theme::Select { dark }.inked(tone.map(tone_of)))
             .menu_style(se_theme::Select { dark }.menu_style())
             .width(width.map_or(Length::Shrink, Length::Fixed))
             .into()
@@ -818,7 +819,10 @@ fn draw<'a>(
             };
             let editor: Element<Message> = if scrolled {
                 let (seen, below) = (slot.clone(), slot.clone());
-                let view = iced::widget::scrollable(editor)
+                // A column in between: it gives its child no minimum height. Alone,
+                // a field that shrinks to its text was made as high as the frame
+                // (plus its padding) and always showed a scrollbar.
+                let view = iced::widget::scrollable(column![editor])
                     .id(editor_scroll_id(&slot))
                     .height(height.map_or(Length::Fill, Length::Fixed))
                     .on_scroll(move |v| {
@@ -1319,6 +1323,8 @@ pub(crate) fn tone_of(tone: Tone) -> se_theme::Tone {
         Tone::Warn => se_theme::Tone::Warn,
         Tone::Accent => se_theme::Tone::Accent,
         Tone::Info => se_theme::Tone::Info,
+        Tone::Danger => se_theme::Tone::Danger,
+        Tone::Violet => se_theme::Tone::Violet,
     }
 }
 
@@ -1995,6 +2001,13 @@ fn tree_row<'a>(
         } else {
             label.push(pill(dark, &status.text, status.tone))
         };
+    }
+    // Its badge, at the right edge whatever its length.
+    if let Some(badge) = &item.badge {
+        label =
+            label
+                .push(Space::new().width(Length::Fill))
+                .push(pill(dark, &badge.text, badge.tone));
     }
     let mut line = row![
         Space::new().width(level.min(MAX_DEPTH) as f32 * 14.0),

@@ -196,14 +196,20 @@ fn laid_out<'a>(
     let widths: Vec<f32> = (0..grid.columns.len())
         .map(|c| width_of(grid, view, c))
         .collect();
-    let total: f32 = widths.iter().sum::<f32>() + GUTTER;
+    // A plain grid has no margin of numbers.
+    let gutter = if grid.plain { 0.0 } else { GUTTER };
+    let total: f32 = widths.iter().sum::<f32>() + gutter;
     let gutter_cell = |label: String, color: iced::Color| {
-        container(text(label).size(11.5).color(color))
-            .width(Length::Fixed(GUTTER))
-            .height(Length::Fixed(ROW_HEIGHT))
-            .padding([0, 10])
-            .center_y(Length::Fixed(ROW_HEIGHT))
-            .align_x(iced::alignment::Horizontal::Right)
+        container(
+            text(if grid.plain { String::new() } else { label })
+                .size(11.5)
+                .color(color),
+        )
+        .width(Length::Fixed(gutter))
+        .height(Length::Fixed(ROW_HEIGHT))
+        .padding([0, if grid.plain { 0 } else { 10 }])
+        .center_y(Length::Fixed(ROW_HEIGHT))
+        .align_x(iced::alignment::Horizontal::Right)
     };
 
     // The titles: a click sorts, the edge is dragged.
@@ -354,6 +360,11 @@ fn laid_out<'a>(
                     .into(),
                 (None, Some(cell)) => text(one_line(&cell.text))
                     .size(12.5)
+                    .font(if grid.columns.get(c).is_some_and(|k| k.mono) {
+                        se_theme::MONO
+                    } else {
+                        iced::Font::DEFAULT
+                    })
                     .color(if state == RowState::Deleted {
                         p.muted
                     } else {

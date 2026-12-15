@@ -1179,6 +1179,10 @@ pub enum Tone {
     Quiet,
     /// What comes in: blue.
     Info,
+    /// What fails or cannot be undone: red.
+    Danger,
+    /// A change in place: violet.
+    Violet,
 }
 
 /// A small pill that tells a state: the ink of the tone on a wash of it.
@@ -1211,6 +1215,9 @@ pub fn pill_ink(dark: bool, tone: Tone) -> Color {
         (Tone::Quiet, _) => muted_strong(dark),
         (Tone::Info, true) => rgb(0x6B, 0xA6, 0xFF),
         (Tone::Info, false) => rgb(0x2F, 0x6F, 0xD6),
+        (Tone::Danger, _) => error_color(dark),
+        (Tone::Violet, true) => rgb(0xC4, 0xA6, 0xFF),
+        (Tone::Violet, false) => rgb(0x6B, 0x45, 0xC4),
     }
 }
 
@@ -1673,6 +1680,14 @@ pub struct Select {
 
 impl Select {
     pub fn style(self) -> impl Fn(&Theme, pick_list::Status) -> pick_list::Style {
+        self.inked(None)
+    }
+
+    /// The same, the option chosen written in the ink of a tone.
+    pub fn inked(
+        self,
+        tone: Option<Tone>,
+    ) -> impl Fn(&Theme, pick_list::Status) -> pick_list::Style {
         let r = r_control();
         move |_theme, status| {
             let p = palette(self.dark);
@@ -1681,7 +1696,7 @@ impl Select {
                 _ => p.border_strong,
             };
             pick_list::Style {
-                text_color: p.text,
+                text_color: tone.map_or(p.text, |t| pill_ink(self.dark, t)),
                 placeholder_color: p.muted,
                 handle_color: p.muted,
                 background: Background::Color(p.bg),
@@ -1983,6 +1998,17 @@ mod tests {
         for bytes in font_files() {
             assert!(bytes.len() > 10_000);
             assert_eq!(&bytes[..4], &[0, 1, 0, 0], "not a TrueType file");
+        }
+    }
+
+    #[test]
+    fn the_red_and_violet_tones_have_their_own_ink_in_both_modes() {
+        for dark in [true, false] {
+            assert_eq!(pill_ink(dark, Tone::Danger), error_color(dark));
+            let violet = pill_ink(dark, Tone::Violet);
+            for other in [Tone::Good, Tone::Warn, Tone::Info, Tone::Danger] {
+                assert_ne!(violet, pill_ink(dark, other));
+            }
         }
     }
 }

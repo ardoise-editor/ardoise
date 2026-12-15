@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.26.0] - 2026-12-15
+
+### Added
+- Plugins can draw red and violet pills and notes, write the option chosen in a choice in a color, put a pill at the right of a tree row, show a column of a table in a fixed-width font and hide the margin of numbers of a table.
+- The API plugin (1.6.0) uses them: the method of each request in color (DELETE red, PATCH violet), tables for the headers and cookies of an answer, the `{{variables}}` offered in the address and the body.
+
+### Fixed
+- The text fields of the plugins showed a scrollbar even when they were empty or not full: it now shows only when the text does not fit.
+- The keys of a JSON (or YAML) object are colored apart from their values.
+
 ## [2.25.1] - 2026-12-14
 
 ### Changed

@@ -51,6 +51,7 @@ const LUCIDE: &[(&str, u32)] = &[
     ("cloud-download", 0xe08d),
     ("code-xml", 0xe206),
     ("columns-2", 0xe09c),
+    ("cookie", 0xe26b),
     ("copy", 0xe0a2),
     ("database", 0xe0b1),
     ("download", 0xe0b6),
