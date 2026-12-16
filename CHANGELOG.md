@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.27.0] - 2026-12-15
+
+### Added
+- A plugin hears when one of its tabs comes in front: the API plugin lights, in its list, the request of the tab shown.
+
 ## [2.26.0] - 2026-12-15
 
 ### Added

@@ -212,8 +212,24 @@ impl ArdoiseApp {
     /// with the session): its plugin is asked for it.
     pub(super) fn plugins_follow_tab(&mut self) {
         let Some(path) = self.current_file.clone() else {
+            self.plugins.shown_tab = None;
             return;
         };
+        // A tab that comes in front is told to its plugin, each time.
+        match self.plugins.tabs.get(&path).cloned() {
+            Some(tab) if self.plugins.shown_tab.as_ref() != Some(&path) => {
+                self.plugins.shown_tab = Some(path.clone());
+                if self.plugin_ensure(&tab.plugin) {
+                    host::notify(
+                        &tab.plugin,
+                        methods::TAB_ACTIVATED,
+                        PanelParams { panel: tab.tab },
+                    );
+                }
+            }
+            Some(_) => {}
+            None => self.plugins.shown_tab = None,
+        }
         let Some(tab) = self.plugins.tabs.get(&path).filter(|t| !t.asked).cloned() else {
             return;
         };
@@ -3394,6 +3410,34 @@ mod tab_tests {
             Message::PanelShown(PanelId::Plugin(key), false)
                 if key.0 == "acme.api" && key.1 == "api"
         ));
+    }
+
+    #[test]
+    fn a_tab_of_a_plugin_that_comes_in_front_is_told_once_and_again_when_it_comes_back() {
+        let mut app = app_with_plugin();
+        let open = |tab: &str| {
+            Rpc::request(
+                9,
+                methods::OPEN_TAB,
+                serde_json::json!({"tab": tab, "title": tab}),
+            )
+        };
+        from_plugin(&mut app, open("req-1"));
+        app.plugins_follow_tab();
+        let first = app.current_file.clone().unwrap();
+        assert_eq!(app.plugins.shown_tab.as_ref(), Some(&first));
+        from_plugin(&mut app, open("req-2"));
+        app.plugins_follow_tab();
+        let second = app.current_file.clone().unwrap();
+        assert_ne!(first, second);
+        assert_eq!(app.plugins.shown_tab.as_ref(), Some(&second));
+        // A file in front: no tab of a plugin is shown; back on one, it is told again.
+        app.current_file = None;
+        app.plugins_follow_tab();
+        assert!(app.plugins.shown_tab.is_none());
+        app.current_file = Some(first.clone());
+        app.plugins_follow_tab();
+        assert_eq!(app.plugins.shown_tab.as_ref(), Some(&first));
     }
 
     #[test]

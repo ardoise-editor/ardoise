@@ -1,5 +1,10 @@
 # Journal des modifications
 
+## [2.27.0] - 2026-12-15
+
+### Ajouté
+- Un plugin est prévenu quand l’un de ses onglets passe au premier plan : le plugin API surligne, dans sa liste, la requête de l’onglet affiché.
+
 ## [2.26.0] - 2026-12-15
 
 ### Ajouté

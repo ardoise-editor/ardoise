@@ -522,6 +522,8 @@ pub struct Plugins {
     pub sent_workspace: Option<Vec<PathBuf>>,
     /// The settings the plugins were last told.
     pub sent_settings: Option<Settings>,
+    /// The tab of a plugin in front that its plugin was told of.
+    pub shown_tab: Option<PathBuf>,
     /// The changes that wait in the settings panel of a plugin, by id: the
     /// plugins that tell it keep their changes until Apply.
     pub settings_pending: HashMap<String, usize>,
