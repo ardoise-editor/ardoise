@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.27.1] - 2026-12-16
+
+### Fixed
+- The button of a plugin with a menu (Up, Down…) is now one piece: its arrow is in the same block, as high as the button and centred, no longer a small separate button.
+- The marks of a state in the lists of the plugins are colored: `●` green, `‖` amber, `⬤` red.
+
+
 ## [2.27.0] - 2026-12-15
 
 ### Added

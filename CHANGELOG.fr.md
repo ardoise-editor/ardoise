@@ -1,5 +1,12 @@
 # Journal des modifications
 
+## [2.27.1] - 2026-12-16
+
+### Corrigé
+- Le bouton d’un plugin avec un menu (Up, Down…) ne fait plus qu’un bloc : sa flèche est dans le même pavé, à la hauteur du bouton et centrée, et non plus un petit bouton séparé.
+- Les marques d’état des listes des plugins sont en couleur : `●` vert, `‖` ambre, `⬤` rouge.
+
+
 ## [2.27.0] - 2026-12-15
 
 ### Ajouté

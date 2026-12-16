@@ -1264,6 +1264,15 @@ fn completion_list<'a>(open: &'a super::NodeCompletion, dark: bool) -> Element<'
 
 /// One character before a label, in the font of the icons.
 fn glyph(icon: &Option<String>, color: iced::Color) -> Element<'static, Message> {
+    // The marks of a state wear its colour: `●` good, `‖` to look at,
+    // `⬤` wrong; `○` stays as the row's own.
+    let dark = color.r + color.g + color.b > 1.5;
+    let color = match icon.as_deref() {
+        Some("●") => se_theme::pill_ink(dark, tone_of(Tone::Good)),
+        Some("‖") => se_theme::pill_ink(dark, tone_of(Tone::Warn)),
+        Some("⬤") => se_theme::error_color(dark),
+        _ => color,
+    };
     // A Lucide name (`file`, `folder-tree`), else a glyph of the Nerd Fonts.
     if let Some(lucide) = icon
         .as_deref()
@@ -1665,6 +1674,34 @@ fn plain_look(
     }
 }
 
+/// A half of a split button: no frame of its own (the pill around has it),
+/// only a veil when the pointer is on it.
+fn inside_look(
+    style: ButtonStyle,
+    dark: bool,
+    lit: bool,
+    card: bool,
+    theme: &iced::Theme,
+    status: iced::widget::button::Status,
+) -> iced::widget::button::Style {
+    let base = button_look(style, dark, lit, card)(theme, iced::widget::button::Status::Active);
+    let mut look = iced::widget::button::Style {
+        text_color: base.text_color,
+        border: iced::Border {
+            radius: 6.0.into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    if matches!(
+        status,
+        iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed
+    ) {
+        look.background = Some(iced::Background::Color(base.text_color.scale_alpha(0.14)));
+    }
+    look
+}
+
 /// Which button's menu is open: its label and action, and what its menu
 /// does (two arrows named alike, one per line, are two buttons).
 fn dropdown_id(label: &str, action: &str, menu: &[ardoise_plugin::ui::MenuItem]) -> String {
@@ -1740,10 +1777,18 @@ fn rich_button<'a>(
     } else {
         [5, 12]
     };
+    // Beside an arrow, the button is joined to it: no round corners there.
+    let split = !menu.is_empty() && !whole_menu;
+    let card = on_card(plugins, key);
     let main: Element<'a, Message> = button(inside)
         .padding(padding)
         .on_press_maybe(press)
-        .style(button_look(style, dark, active, on_card(plugins, key)))
+        .style(move |theme: &iced::Theme, status| {
+            if split {
+                return inside_look(style, dark, active, card, theme, status);
+            }
+            button_look(style, dark, active, card)(theme, status)
+        })
         .into();
     let tip = tooltip.as_deref().unwrap_or(label).to_string();
     let main = se_theme::with_tip(dark, main, tip);
@@ -1778,14 +1823,34 @@ fn rich_button<'a>(
     let under: Element<'a, Message> = if whole_menu {
         main
     } else {
+        // Centred in the height of the button, and a little bolder.
         let arrow = button(
-            crate::popin::glyph("chevron-down", 12.0)
-                .map_or_else(|| Element::from(text("▾").size(11)), Element::from),
+            container(
+                crate::popin::glyph("chevron-down", 15.0)
+                    .map_or_else(|| Element::from(text("▾").size(13)), Element::from),
+            )
+            .center_y(Length::Fill),
         )
-        .padding([5, 5])
+        .padding([5, 8])
+        .height(Length::Fill)
         .on_press_maybe(enabled.then(|| toggle.clone()))
-        .style(button_look(style, dark, active, on_card(plugins, key)));
-        row![main, arrow].spacing(1).into()
+        .style(move |theme: &iced::Theme, status| {
+            inside_look(style, dark, active, card, theme, status)
+        });
+        // One pill, the look of the button, with two places to press.
+        container(row![main, arrow].height(Length::Shrink))
+            .style(move |theme: &iced::Theme| {
+                let base = button_look(style, dark, active, card)(
+                    theme,
+                    iced::widget::button::Status::Active,
+                );
+                iced::widget::container::Style {
+                    background: base.background,
+                    border: base.border,
+                    ..Default::default()
+                }
+            })
+            .into()
     };
     let list = menu_card(key, menu, None, dark);
     // Anchored: in a window of a plugin too, the menu is under its button.
