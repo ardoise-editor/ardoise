@@ -18,9 +18,12 @@ A fast, stable, cross-platform text editor for **macOS** and **Linux**. Built in
 - **Auto-save** — modified files are written to disk a moment after you stop typing (Preferences › Save files automatically)
 - **Plugins** — a fresh install is a simple editor; Preferences › Plugins installs (and removes) what you need. The official plugins, each in its own repository of [ardoise-editor](https://github.com/ardoise-editor), are signed:
   - **Git** — changed files, diffs, commit and push, stash, log with its graph, blame in the gutter, change markers, conflicts settled in a three-column merge
-  - **Database** — PostgreSQL, MySQL / MariaDB and SQLite: tree of data sources, editable tables in tabs, SQL console with completion, table designer, imports, exports, backups, diagram
+  - **Database** — PostgreSQL, MySQL / MariaDB, SQLite and DuckDB: tree of data sources, editable tables in tabs, SQL console with completion, table designer, imports, exports, backups, diagram
   - **API** — HTTP requests and collections
   - **Lint** — the linters of a project, with their fixes
+  - **Docker** — containers, images, volumes, networks and registries, Compose projects, Dockerfile and compose files with problems and completion, dev containers
+  - **AI** — Claude Code (and other agents that speak the Agent Client Protocol) in a panel at the right of the editor
+  - **GitHub** and **GitLab** — pull / merge requests, Actions / pipelines, tags and releases, in tabs of the Git panel
   - **Spell check**, **Local history**, **Tasks**, **Remote files** over SSH, **Terminal**
 
   The tools you used before plugins existed install themselves on the first launch. Anyone can write a plugin, in any language: see [Write a plugin](https://ardoise-editor.github.io/ardoise/plugins.html)

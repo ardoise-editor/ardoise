@@ -44,10 +44,15 @@ Ne modifie ni les pages HTML ni `docs/plugins.html`.
 | 1 | `welcome-first-launch.mp4` | vidéo | La fenêtre d'accueil : langue, thème, taille du texte, puis installation de plugins en un clic. | 16/10 | index.html |
 | 1 | `welcome.png` | capture | La fenêtre d'accueil du premier lancement (« Bienvenue dans Ardoise ») avec la liste des plugins à installer. Pour la revoir : désinstaller avec le script, ou lancer avec un dossier de données vide. | 16/10 | install.html |
 | 1 | `workspace.png` | capture | Barre latérale avec le panneau Projets déplié et le panneau Scratch ouvert, deux fichiers côte à côte en éditeur divisé. | 16/10 | index.html |
+| 2 | `plugin-ai-chat.png` | capture | Le panneau IA à droite de l'éditeur : une conversation avec ses outils, la liste des tâches et le champ de saisie. | 16/10 | plugin-ai.html |
+| 2 | `plugin-ai-permission.png` | capture | Une demande de permission dans la conversation : la commande entière, Autoriser et Refuser. | 16/10 | plugin-ai.html |
 | 2 | `plugin-api-collections.png` | capture | Panneau des collections et environnements, avec une variable {{base_url}}. | 16/10 | plugin-api.html |
 | 2 | `plugin-api-tests.png` | capture | Résultat des tests d'une collection exécutée. | 16/10 | plugin-api.html |
 | 2 | `plugin-database-designer.png` | capture | Concepteur de table ouvert (colonnes, index) avec le SQL généré. | 16/10 | plugin-database.html |
 | 2 | `plugin-database-diagram.png` | capture | Diagramme ER d'un schéma d'exemple. | 16/10 | plugin-database.html |
+| 2 | `plugin-docker-compose.png` | capture | Un fichier compose.yml avec le ▶ dans la marge sur chaque service et ses problèmes signalés. | 16/10 | plugin-docker.html |
+| 2 | `plugin-docker-container.png` | capture | Onglet d'un conteneur : informations, statistiques en direct (courbes de CPU et de mémoire) et fichiers. | 16/10 | plugin-docker.html |
+| 2 | `plugin-docker-panel.png` | capture | Panneau Docker : l'arbre des projets Compose, conteneurs, images, volumes et réseaux, avec l'état de chaque conteneur. | 16/10 | plugin-docker.html |
 | 2 | `plugin-git-merge.png` | capture | Résolution d'un conflit dans la vue à trois colonnes. | 16/10 | plugin-git.html |
 | 2 | `plugin-git-tabs.png` | capture | Le panneau Git avec les onglets Git, GitHub et GitLab, et un seul bouton Git dans la barre d'activité. | 16/10 | plugin-git.html |
 | 2 | `plugin-github-connect.png` | capture | L'onglet GitHub du panneau Git avant la connexion : le jeton demandé pour github.com. | 16/10 | plugin-github.html |

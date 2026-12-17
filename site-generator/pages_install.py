@@ -119,7 +119,11 @@ $ ./target/release/ardoise""")}
 {H(2, "Lancer depuis le terminal", "Launch from the terminal", "cli")}
 {code("""$ ardoise                  # ouvre la dernière session
 $ ardoise chemin/fichier   # ouvre un fichier précis (plusieurs fichiers : un onglet chacun)
-$ ardoise nouveau.txt      # un fichier qui n'existe pas s'ouvre vide ; enregistrer le crée""")}
+$ ardoise nouveau.txt      # un fichier qui n'existe pas s'ouvre vide ; enregistrer le crée
+$ ardoise src/a.rs:12:5    # ouvre à la ligne 12, colonne 5 (dans la fenêtre déjà ouverte)
+$ ardoise mon-projet       # ouvre un dossier comme projet
+$ ardoise -n fichier       # --new-window : dans une fenêtre à part
+$ ardoise --version        # affiche la version ; --help affiche l'aide""")}
 {H(2, "Mettre à jour", "Update", "update")}
 {P("Menu <b>Aide › Vérifier les mises à jour…</b> : Ardoise compare sa version à la dernière publiée, télécharge la mise à jour, en vérifie la somme de contrôle et la signature (elle est refusée si elle n'a pas été publiée par les mainteneurs), puis redémarre. Selon le mode d'installation, il se peut que la mise à jour intégrée ne soit pas disponible : téléchargez alors la nouvelle version à la main (ou <code>brew upgrade --cask ardoise</code>).", "Menu <b>Help › Check for updates…</b>: Ardoise compares its version to the latest one, downloads the update, verifies its checksum and signature (it is refused if it was not published by the maintainers), then restarts. Depending on how it was installed, the in-app update may be unavailable: download the new version by hand (or <code>brew upgrade --cask ardoise</code>).")}
 {slot("update.png", "La fenêtre « Mise à jour » (« Vous êtes à jour ! » ou « La version X est disponible »).", "The Update window (“You're up to date!” or “Version X is available”).", ratio="16/10", page="install.html", title="Mise à jour")}

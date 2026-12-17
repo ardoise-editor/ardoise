@@ -31,7 +31,7 @@ Déposez chaque fichier dans ce dossier (`docs/media/`) **avec exactement le nom
 | 3 | `guide-everywhere-tabs.mp4` | Ouvrir Rechercher partout, taper un nom, parcourir les onglets Fichiers / Symboles / Actions, ouvrir un résultat. | guide-search.html |
 | 3 | `guide-theme-switch.mp4` | Basculer du thème sombre au thème clair dans Préférences › Apparence, puis activer le contraste élevé. | guide-preferences.html |
 
-## Captures d'écran (42)
+## Captures d'écran (47)
 
 | Prio | Fichier | À montrer | Ratio | Page |
 |---|---|---|---|---|
@@ -63,6 +63,11 @@ Déposez chaque fichier dans ce dossier (`docs/media/`) **avec exactement le nom
 | 2 | `plugin-history-panel.png` | Panneau d'historique d'un fichier : liste des révisions avec labels, diff avec l'état actuel. | 16/10 | plugin-history.html |
 | 2 | `plugin-tasks-panel.png` | Panneau Tâches d'un projet Rust (build, test, run) avec une erreur de compilation cliquable. | 16/10 | plugin-tasks.html |
 | 2 | `plugin-remote-panel.png` | Panneau Fichiers distants : un dossier d'une machine, un fichier ouvert dans un onglet, un terminal sur la machine. | 16/10 | plugin-remote.html |
+| 2 | `plugin-docker-panel.png` | Panneau Docker : l'arbre des projets Compose, conteneurs, images, volumes et réseaux, avec l'état de chaque conteneur. | 16/10 | plugin-docker.html |
+| 2 | `plugin-docker-container.png` | Onglet d'un conteneur : informations, statistiques en direct (courbes de CPU et de mémoire) et fichiers. | 16/10 | plugin-docker.html |
+| 2 | `plugin-docker-compose.png` | Un fichier compose.yml avec le ▶ dans la marge sur chaque service et ses problèmes signalés. | 16/10 | plugin-docker.html |
+| 2 | `plugin-ai-chat.png` | Le panneau IA à droite de l'éditeur : une conversation avec ses outils, la liste des tâches et le champ de saisie. | 16/10 | plugin-ai.html |
+| 2 | `plugin-ai-permission.png` | Une demande de permission dans la conversation : la commande entière, Autoriser et Refuser. | 16/10 | plugin-ai.html |
 | 3 | `update.png` | La fenêtre « Mise à jour » (« Vous êtes à jour ! » ou « La version X est disponible »). | 16/10 | install.html |
 | 3 | `guide-window-tour.png` | La fenêtre entière avec un projet ouvert, où l'on distingue les menus, la barre latérale, les onglets, la marge, la minimap et la barre d'état. | 16/10 | guide-start.html |
 | 3 | `guide-palette.png` | La recherche d'actions ouverte avec « trier » tapé : les actions de tri de lignes et leurs raccourcis. | 16/10 | guide-start.html |
